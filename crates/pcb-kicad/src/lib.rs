@@ -166,6 +166,7 @@ mod fixed_route_comparison;
 pub mod free_dimension;
 mod generated_dangling;
 mod local_pour_repair;
+mod next_lines;
 mod placement_retry;
 mod relocated_open_repair;
 pub use generated_dangling::{
@@ -210,6 +211,7 @@ pub use free_dimension::{
     KiCadFreeDimensionStep,
 };
 pub use local_pour_repair::{LocalPourRepair, repair_kicad_local_pour};
+pub use next_lines::{NEXT_ACTIONS_KEY, NEXT_LINE_CHARS, next_lines};
 pub use placement_retry::{KiCadPlacementRetryEvidence, RetryNativeCheck, verify_body_near_reseat};
 pub use reference_keepouts::{
     KiCadKeepoutPose, KiCadReferenceKeepoutOverlap, note_reference_keepouts,
@@ -236,11 +238,11 @@ pub use verdict::{
     KiCadSchematicNetMismatch, KiCadSchematicPinConnection, KiCadSchematicPinEvidence,
     KiCadVerdict, KiCadViaCostRetry, KiCadViaInPadRetry, board_items, custom_rules_line, decide,
     decoupling_needs_attention, drc_finding, error_verdict, footprint_findings_note,
-    footprint_own_unreferenced, input_findings_note, input_items, input_own, is_cosmetic, judge,
-    kept_parts_actions, kicad_drc_report, load_drc_tally, read_drc_tally, reference_findings,
-    room_action, route_candidate_ranker, route_facts, set_build_version, split_findings, tally_drc,
-    unassigned_mask_action, unreferenced_apart, wall_cuts, walled_pad_finding, walled_pad_line,
-    walled_pads_actions, with_input_observations,
+    footprint_own_unreferenced, input_findings_note, input_items, input_own, input_warning_lines,
+    is_cosmetic, judge, kept_parts_actions, kicad_drc_report, load_drc_tally, read_drc_tally,
+    reference_findings, room_action, route_candidate_ranker, route_facts, set_build_version,
+    split_findings, tally_drc, unassigned_mask_action, unreferenced_apart, wall_cuts,
+    walled_pad_finding, walled_pad_line, walled_pads_actions, with_input_observations,
 };
 pub use zone_island::{
     KiCadZoneIslandRecovery, KiCadZoneIslandRepair, KiCadZoneIslandTrial, stitch_zone_island,

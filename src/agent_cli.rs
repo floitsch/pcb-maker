@@ -162,6 +162,16 @@ fn write_verdict(
     )
 }
 
+/// Prints a report's next actions, one `next:` line each: ranked, short,
+/// those of one kind merged, the input's own folded into the last
+/// (`pcb_kicad::next_lines`). The report's `next_actions` has every line
+/// in full, and a printed line that was cut or merged names its entries.
+pub(crate) fn print_next(actions: &[String]) {
+    for line in pcb_kicad::next_lines(actions, pcb_kicad::NEXT_ACTIONS_KEY) {
+        println!("next: {line}");
+    }
+}
+
 /// Prints the verdict: its line and next actions on stdout, and for a
 /// result that is not complete one line on stderr.
 fn announce(verdict: &KiCadVerdict, report: &Path) {
@@ -190,9 +200,7 @@ fn announce(verdict: &KiCadVerdict, report: &Path) {
         verdict.exit_code,
         verdict.reason
     );
-    for action in &verdict.next_actions {
-        println!("next: {action}");
-    }
+    print_next(&verdict.next_actions);
     if verdict.status != KiCadRunStatus::Complete {
         eprintln!("{}; see {}", verdict.reason, report.display());
     }
@@ -1134,7 +1142,7 @@ fn check_constraints(
     };
     let warnings = pcb_kicad::placement_input_warnings(Path::new(source), board_id, placer)
         .map_err(Failure::Usage)?;
-    for warning in &warnings {
+    for warning in pcb_kicad::input_warning_lines(&warnings) {
         eprintln!("warning: {warning}");
     }
     Ok(warnings)
@@ -2549,9 +2557,19 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             project.unmodelled.join("; ")
         ));
     }
-    for line in pcb_kicad::with_input_observations(actions, &observations) {
-        println!("next: {line}");
+    // The report keeps the lines in full; the printed ones name them.
+    let actions = pcb_kicad::with_input_observations(actions, &observations);
+    if !actions.is_empty()
+        && let Ok(mut content) = read_json::<serde_json::Value>(&path_text(&report))
+        && content.is_object()
+    {
+        content[pcb_kicad::NEXT_ACTIONS_KEY] = serde_json::json!(actions);
+        if let Ok(mut json) = serde_json::to_vec_pretty(&content) {
+            json.push(b'\n');
+            pcb_kicad::write_atomically(&report, &json).map_err(Failure::Internal)?;
+        }
     }
+    print_next(&actions);
     Ok(if !failed {
         KiCadRunStatus::Complete
     } else {
