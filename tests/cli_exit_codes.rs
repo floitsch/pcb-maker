@@ -400,6 +400,88 @@ fn a_layout_stopped_by_placement_reports_reuse_as_skipped() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A change request through the CLI: the previous board, one part moved
+/// by `place` onto another part's place. The layout says at once which
+/// parts keep their poses and which it places anew and why; the one net
+/// has a moved pad, so no copper can be kept, the board is laid out from
+/// nothing, and the verdict records the attempt.
+#[test]
+fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
+    let root = scratch("change-request");
+    let project = project(&root);
+    let prior = root.join("prior.kicad_pcb");
+    fs::copy(project.join("t.kicad_pcb"), &prior).unwrap();
+    let config = root.join("layout.json");
+    fs::write(
+        &config,
+        r#"{
+            "total_seconds": 6,
+            "placer": {
+                "constraints": {
+                    "version": 1,
+                    "move_all": true,
+                    "place": [{"part": "J1", "x": 18, "y": 10, "origin": "absolute"}]
+                },
+                "tuning": {"placement_seeds": 1}
+            },
+            "tuning": {"congestion_score": "none"}
+        }"#,
+    )
+    .unwrap();
+    let destination = root.join("layout");
+    let output = binary()
+        .env("PCB_SKIP_NATIVE", "1")
+        .env("PCB_WORK_RATE", "3.15e6,150e6")
+        .env("PCB_ROUTER_NO_WALL_GUARD", "1")
+        .arg("layout-kicad-board")
+        .arg(&project)
+        .arg("t")
+        .arg(&destination)
+        .arg("auto")
+        .arg(&config)
+        .arg("--reuse-routes")
+        .arg(&prior)
+        .output()
+        .unwrap();
+    let log = stderr(&output);
+    assert!(![2, 4].contains(&code(&output)), "{log}");
+    // The decision, when it is made: J2 stays, J3 lies where J1 goes.
+    let decision = log
+        .lines()
+        .find(|line| line.starts_with("layout: reuse: 1 part(s) keep their previous poses"))
+        .unwrap_or_else(|| panic!("no decision line in {log}"));
+    assert!(
+        decision.contains("1 held by the request")
+            && decision.contains("1 placed anew: J3 (J1 is now where it was)"),
+        "{decision}"
+    );
+    // Why the copper was not kept, also when it is decided.
+    assert!(
+        log.contains(
+            "layout: reuse: no trial (no prior copper passed the current route reuse checks)"
+        ),
+        "{log}"
+    );
+    let verdict: serde_json::Value =
+        serde_json::from_slice(&fs::read(destination.join("verdict.json")).unwrap()).unwrap();
+    let attempt = &verdict["route_reuse"]["incremental"];
+    assert_eq!(attempt["status"], "fallback", "{verdict}");
+    assert_eq!(attempt["kept_poses"], 1);
+    assert_eq!(
+        attempt["replaced"],
+        serde_json::json!([{"part": "J3", "why": "J1 is now where it was"}])
+    );
+    assert_eq!(
+        attempt["reason"],
+        "no prior copper passed the current route reuse checks"
+    );
+    // The attempt's files are kept with the layout's; its input copy is gone.
+    assert!(destination.join("reuse-attempt/placed").is_dir());
+    assert!(!root.join("layout.reuse-input").exists());
+    assert!(!root.join("layout.reuse-attempt").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn version_prints_the_commit_and_the_build_date() {
     let output = binary().arg("--version").output().unwrap();
