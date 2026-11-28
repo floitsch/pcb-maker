@@ -503,6 +503,58 @@ pub(super) fn add_footprint_rule_areas(
     Ok(())
 }
 
+/// Adds the copper a continuing layout keeps (`kept_copper`) as pad
+/// keepouts: each outline excludes the pads of every movable part on its
+/// side, exactly (a pad rule area: no edge margin on top, the outline
+/// already has the clearance), and no body (a part may sit over a track
+/// between its pads). The parts kept with the copper are held and are not
+/// judged against it.
+pub(super) fn add_kept_copper(context: &LowerContext, builder: &mut ProblemBuilder) {
+    use crate::board_placer::KiCadKeptCopperSide;
+    for copper in &context.config.kept_copper {
+        let Some(bounds) = copper
+            .outline
+            .iter()
+            .map(|xy| pcb_router::geometry::Aabb {
+                minimum: *xy,
+                maximum: *xy,
+            })
+            .reduce(pcb_router::geometry::Aabb::union)
+        else {
+            continue;
+        };
+        let component = core::Component {
+            copper_only: true,
+            cutout_outline: copper.outline.clone(),
+            ..fixed_obstacle(
+                "kept copper",
+                [
+                    bounds.maximum[0] - bounds.minimum[0],
+                    bounds.maximum[1] - bounds.minimum[1],
+                ],
+                match copper.side {
+                    KiCadKeptCopperSide::Front => core::Side::Front,
+                    KiCadKeptCopperSide::Back => core::Side::Back,
+                    KiCadKeptCopperSide::Both => core::Side::Both,
+                },
+            )
+        };
+        let pose = core::Pose {
+            position: [
+                (bounds.minimum[0] + bounds.maximum[0]) / 2.0,
+                (bounds.minimum[1] + bounds.maximum[1]) / 2.0,
+            ],
+            angle: 0.0,
+        };
+        builder
+            .problem
+            .constraints
+            .pad_rule_areas
+            .push(builder.problem.components.len());
+        builder.push_obstacle(component, pose, "kept copper");
+    }
+}
+
 /// The box of an obstacle (`component` at `pose`, in board coordinates)
 /// in the frame of a footprint at `at`.
 pub(super) fn local_box(component: &core::Component, pose: core::Pose, at: [f64; 3]) -> [f64; 4] {

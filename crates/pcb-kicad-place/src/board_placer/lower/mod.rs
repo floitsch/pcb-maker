@@ -383,6 +383,7 @@ pub fn lower_placement(
     let on_marks_warnings = holds::fixed_on_marks_warnings(&context, &builder, &marks);
     obstacles::add_fabrication_rails(&context, &mut builder);
     obstacles::add_footprint_rule_areas(&context, &mut builder)?;
+    obstacles::add_kept_copper(&context, &mut builder);
     add_decoupling(&context, &mut builder.problem)?;
     let (array_rooms, length_rules) = router_rules::apply_router_rules(&context, &mut builder);
     let footprint_count = builder.footprints.count();

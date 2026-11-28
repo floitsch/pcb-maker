@@ -1600,14 +1600,34 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
   off the board or outside its region now; and a part that carries board
   marks the input placed for another pose. Those parts, and the parts the
   previous board lacks, are placed anew by the placer around the kept
-  ones, with all its rules. The parts the request holds stay where the
+  ones, with all its rules, and off the copper that stays: the previous
+  board's tracks and vias on the outer layers, grown by the board's
+  clearance, keep the pads of the parts placed anew out (the copper of
+  copper that hung on a pad of a part placed anew excepted, since it
+  goes with the pad; a body may lie over a track). Where that costs a
+  constraint or leaves a part without a place, the parts are placed
+  again without the copper as an obstacle and that placement is taken if
+  it misses less: a rule of the request outranks a track, and the copper
+  under a pad then gives way (next point). The log says so. The parts the request holds stay where the
   request puts them. A previous pose that misses a rule costs that part
   its pose and no other part anything.
 - **Copper.** A net none of whose pads moved keeps its previous tracks
-  and vias (the eligibility rules below). KiCad then checks the board
-  with that copper before anything is routed: a net it names in a finding
-  the board without the copper does not have (a track under the moved
-  part) gives its copper up and is routed anew (`withheld_nets`). The
+  and vias (the eligibility rules below). A net some of whose pads moved
+  keeps what does not hang on a moved pad: the copper from that pad up to
+  the first junction, via with other copper, pour or pad that stayed is
+  taken away, the rest stays (`partial_nets`, with the moved pads as
+  `pruned_terminal`), and the router joins the moved pads to it. This
+  holds for any shape of copper, in `route-kicad-board --reuse-routes`
+  too; the single moved leaf of a straight-segment tree is still spliced
+  as before. Likewise a net whose pads all stayed but whose copper now
+  lies under a pad of another net (a part moved or placed onto a track)
+  loses the pieces under that pad and what then hangs, and keeps the
+  rest (`pruned_terminal` then reads `(a pad of another net lies on its
+  copper)`). KiCad then checks the board
+  with that copper before anything is routed: a net whose track or via it
+  names in a finding the board without the copper does not have gives
+  its copper up and is routed anew (`withheld_nets`; the nets of the pads
+  and pours such a finding also names are not blamed). The
   router routes the nets without copper and whatever the previous board
   left open, with at most a fifth of the work that is left.
 - **Kept when** KiCad finds no new error on the routed board (new

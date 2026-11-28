@@ -79,13 +79,65 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     if let Some(line) = router_seeds_note(ctx.seeds, config, &placer_config) {
         eprintln!("{line}");
     }
-    let placement = crate::board_placer::place_kicad_board_with_rear_retry(
+    let mut placement = crate::board_placer::place_kicad_board_with_rear_retry(
         ctx.source_directory,
         ctx.board_id,
         &ctx.placed_directory,
         &placer_config,
         Some(ledger.left(ctx.work_deadline) - ctx.check_seconds),
     )?;
+    // The kept copper keeps the pads of the parts placed anew off it, but
+    // it must not cost a constraint or a part its place: where the
+    // placement misses anything, the parts are placed again without it,
+    // and that placement is taken where it misses less (the copper under
+    // a pad then gives way, `route_reuse`'s `prune`).
+    if continuing && !placer_config.kept_copper.is_empty() {
+        let missed = |placement: &KiCadBoardPlacerResult| {
+            placement
+                .constraints
+                .iter()
+                .filter(|status| !status.requirement_satisfied())
+                .count()
+                + placement.unplaced.len()
+                + placement.illegal.len()
+        };
+        let first = missed(&placement);
+        if first > 0 {
+            let aside = ctx.placed_directory.with_extension("off-kept-copper");
+            let _ = fs::remove_dir_all(&aside);
+            fs::rename(&ctx.placed_directory, &aside)
+                .map_err(|error| format!("failed to set the placement aside: {error}"))?;
+            let mut free = placer_config.clone();
+            free.kept_copper.clear();
+            let again = crate::board_placer::place_kicad_board_with_rear_retry(
+                ctx.source_directory,
+                ctx.board_id,
+                &ctx.placed_directory,
+                &free,
+                Some(ledger.left(ctx.work_deadline) - ctx.check_seconds),
+            );
+            match again {
+                Ok(second) if missed(&second) < first => {
+                    eprintln!(
+                        "layout: reuse: off the kept copper the placement misses {first} constraint(s) or part(s), on it {}: the parts placed anew may lie on kept copper, which then gives way",
+                        missed(&second)
+                    );
+                    ledger.work += placement.work_seconds;
+                    let _ = fs::remove_dir_all(&aside);
+                    placement = second;
+                    placer_config.kept_copper.clear();
+                }
+                other => {
+                    if let Ok(second) = other {
+                        ledger.work += second.work_seconds;
+                    }
+                    let _ = fs::remove_dir_all(&ctx.placed_directory);
+                    fs::rename(&aside, &ctx.placed_directory)
+                        .map_err(|error| format!("failed to restore the placement: {error}"))?;
+                }
+            }
+        }
+    }
     ledger.work += placement.work_seconds;
     ledger.pool_excess += (placement.pool_work_seconds - placement.work_seconds).max(0.0);
     let work = ledger.work;

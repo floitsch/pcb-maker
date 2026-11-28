@@ -39,7 +39,7 @@ The environment variables are indexed in the hand-over
 | [Router report: rules from the project](#router-report-rules-from-the-project) | 20 | - | 9 | 20 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
-| [Placer settings](#placer-settings) | 38 | 29 | 9 | 38 | 23 |
+| [Placer settings](#placer-settings) | 39 | 29 | 10 | 39 | 23 |
 | [Placer settings: tuning](#placer-settings-tuning) | 24 | 24 | 0 | 24 | 22 |
 | [Layout settings](#layout-settings) | 18 | 13 | 5 | 18 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
@@ -400,6 +400,7 @@ The placer config file of `place-kicad-board`, and the `placer` object of the la
 | `fixed` | `Vec<String>` | `[]` | router.md, placer.md | References that must keep their pose, in addition to locked footprints, footprints without nets, and footprints on the board edge. |
 | `fixed_patterns` | `Vec<String>` | `[]` | placer.md | Glob patterns (`*` and `?`) of references that stay fixed. |
 | `kept_poses` (internal) | `Vec<String>` | `[]` (internal) | - | References a layout continuing a previous board (`--reuse-routes`) keeps at the poses the input has them: placed already, by the previous run. Held like `fixed` ones, but not the request's holds: the warnings about fixed parts on each other or on the board's marks leave them out, and the reports count them apart. |
+| `kept_copper` (internal) | `Vec<KiCadKeptCopper>` | `[]` (internal) | - | The copper a layout continuing a previous board keeps (tracks and vias of the nets that keep theirs), each as the outline no pad of a part placed anew may enter: the copper grown by the board's clearance. The placer does not see tracks otherwise; these are lowered as pad keepouts on their sides (`add_kept_copper`). |
 | `free` | `Vec<String>` | `[]` | placer.md | References that may move even though a default rule would fix them. |
 | `allow_back` | `Vec<String>` | unset | - | Reference patterns of movable front-side SMD footprints the placer may put on the back to relieve overcrowding, a same-side region conflict, or a single unplaced part. Defaults to empty. Explicit sides and held poses still apply. |
 | `signal_anchor_seed` | `bool` | unset | - | Try one placement seed with the initial pose of a movable, signal-dense footprint estimated from the held interfaces. |

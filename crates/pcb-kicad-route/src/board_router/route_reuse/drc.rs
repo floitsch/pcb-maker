@@ -171,10 +171,20 @@ pub(super) fn new_finding_nets(
             .into_iter()
             .flatten()
             .filter_map(|item| {
-                // (A witness-neutral item is its net.)
-                item["net"]
-                    .as_str()
-                    .or_else(|| reported_net(item["description"].as_str()?))
+                // (A witness-neutral item is its net.) Only tracks, arcs
+                // and vias are prior copper: a pad or a pour a finding
+                // names beside them is the current board's, and its net
+                // has done nothing (a moved part's GND pad on another
+                // net's track blames that track's net, not GND).
+                item["net"].as_str().or_else(|| {
+                    let description = item["description"].as_str()?;
+                    (!description.starts_with("Pad ")
+                        && !description.starts_with("PTH pad ")
+                        && !description.starts_with("NPTH pad ")
+                        && !description.starts_with("Zone "))
+                    .then(|| reported_net(description))
+                    .flatten()
+                })
             })
             .collect();
         if named.is_empty() {
@@ -621,10 +631,8 @@ mod tests {
         let baseline = report(vec![old.clone()]);
         let candidate = report(vec![old, short, courtyard]);
         let (nets, unnamed) = new_finding_nets(&baseline, &candidate).unwrap();
-        assert_eq!(
-            nets.into_iter().collect::<Vec<_>>(),
-            ["/BTN".to_string(), "/SCK".to_string()]
-        );
+        // The track's net, not the moved pad's.
+        assert_eq!(nets.into_iter().collect::<Vec<_>>(), ["/SCK".to_string()]);
         assert_eq!(unnamed, 1);
         let (nets, unnamed) = new_finding_nets(&candidate, &candidate).unwrap();
         assert!(nets.is_empty() && unnamed == 0);

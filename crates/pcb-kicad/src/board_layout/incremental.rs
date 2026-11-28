@@ -326,6 +326,146 @@ pub(super) fn decide(
     }
 }
 
+/// The previous board's copper as the placer keeps the pads of the parts
+/// placed anew off it (`KiCadBoardPlacerConfig::kept_copper`): on the
+/// outer layers, every track, arc and via that stays once the pads are
+/// `pads` (the current board's without the parts placed anew:
+/// `prior_copper_that_stays` takes away what hung on a pad that moved,
+/// as the route reuse will), grown by `clearance`. A track is a rectangle
+/// around its centre line, an arc two such along its chords, a via an
+/// octagon on both sides; inner layers hold no pad of a surface part and
+/// are left out (a through-hole part placed anew is not kept off inner
+/// tracks). `zones` names, per net, the layers it has a pour on.
+pub(super) fn kept_copper(
+    previous: &Expr,
+    pads: &[crate::board_router::RouteReusePad],
+    zones: &BTreeMap<String, BTreeSet<String>>,
+    clearance: f64,
+) -> Vec<crate::board_placer::KiCadKeptCopper> {
+    // The previous board's pads that are not among `pads`: gone.
+    let same = |a: &[f64; 4], b: &[f64; 4]| (0..4).all(|i| (a[i] - b[i]).abs() <= 1.0e-6);
+    let gone: Vec<crate::board_router::RouteReusePad> = previous
+        .children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+        .flat_map(|footprint| {
+            pcb_kicad_file::footprint_bodies::named_pad_boxes(footprint).unwrap_or_default()
+        })
+        .filter(|(_, (bounds, _, _, net))| {
+            !pads
+                .iter()
+                .any(|pad| pad.net == *net && same(&pad.bounds, bounds))
+        })
+        .map(
+            |(_, (bounds, layers, shape, net))| crate::board_router::RouteReusePad {
+                bounds,
+                layers,
+                shape,
+                net,
+            },
+        )
+        .collect();
+    use crate::board_placer::{KiCadKeptCopper, KiCadKeptCopperSide};
+    let codes = pcb_kicad_file::kicad_nets::net_codes(previous);
+    let xy = |item: &Expr, key: &str| -> Option<[f64; 2]> {
+        let form = item.child(key)?;
+        let coordinate = |index: usize| -> Option<f64> {
+            form.children()
+                .get(index)?
+                .atom()?
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+        };
+        Some([coordinate(1)?, coordinate(2)?])
+    };
+    let number = |item: &Expr, key: &str| -> Option<f64> {
+        form_atom(item, key, 1)?
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    let around = |a: [f64; 2], b: [f64; 2], half: f64| -> Vec<[f64; 2]> {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = dx.hypot(dy);
+        let (ux, uy) = if length > 0.0 {
+            (dx / length, dy / length)
+        } else {
+            (1.0, 0.0)
+        };
+        let (nx, ny) = (-uy, ux);
+        vec![
+            [a[0] - (ux + nx) * half, a[1] - (uy + ny) * half],
+            [b[0] + (ux - nx) * half, b[1] + (uy - ny) * half],
+            [b[0] + (ux + nx) * half, b[1] + (uy + ny) * half],
+            [a[0] - (ux - nx) * half, a[1] - (uy - ny) * half],
+        ]
+    };
+    let mut by_net: BTreeMap<&str, Vec<&Expr>> = BTreeMap::new();
+    for item in previous.children() {
+        if matches!(item.head(), Some("segment" | "arc" | "via"))
+            && let Some(net) = pcb_kicad_file::kicad_nets::item_net(item, &codes)
+            && !net.is_empty()
+        {
+            by_net.entry(net).or_default().push(item);
+        }
+    }
+    let none = BTreeSet::new();
+    let staying = by_net.iter().flat_map(|(net, items)| {
+        crate::board_router::prior_copper_that_stays(
+            items,
+            pads,
+            net,
+            zones.get(*net).unwrap_or(&none),
+            &gone,
+        )
+    });
+    let mut copper = Vec::new();
+    for item in staying {
+        let kind = item.head();
+        if kind == Some("via") {
+            let (Some(at), Some(size)) = (xy(item, "at"), number(item, "size")) else {
+                continue;
+            };
+            // An octagon around the via's copper and clearance.
+            let radius = (size / 2.0 + clearance) / (std::f64::consts::PI / 8.0).cos();
+            copper.push(KiCadKeptCopper {
+                outline: (0..8)
+                    .map(|corner| {
+                        let angle = std::f64::consts::PI / 8.0
+                            + f64::from(corner) * std::f64::consts::PI / 4.0;
+                        [at[0] + radius * angle.cos(), at[1] + radius * angle.sin()]
+                    })
+                    .collect(),
+                side: KiCadKeptCopperSide::Both,
+            });
+            continue;
+        }
+        let side = match form_atom(item, "layer", 1) {
+            Some("F.Cu") => KiCadKeptCopperSide::Front,
+            Some("B.Cu") => KiCadKeptCopperSide::Back,
+            _ => continue,
+        };
+        let (Some(start), Some(end), Some(width)) =
+            (xy(item, "start"), xy(item, "end"), number(item, "width"))
+        else {
+            continue;
+        };
+        let half = width / 2.0 + clearance;
+        let chords = match xy(item, "mid").filter(|_| kind == Some("arc")) {
+            Some(mid) => vec![(start, mid), (mid, end)],
+            None => vec![(start, end)],
+        };
+        for (a, b) in chords {
+            copper.push(KiCadKeptCopper {
+                outline: around(a, b, half),
+                side,
+            });
+        }
+    }
+    copper
+}
+
 /// Plans the attempt for a layout of `source_directory`'s board with the
 /// previous board at `prior`: `Ok(Ok(plan))` with the project to lay out,
 /// `Ok(Err(report))` where no part keeps its pose (`skipped`, with why),
@@ -417,7 +557,91 @@ pub(super) fn plan(
         )
         .map_err(|error| format!("failed to write the reuse input board: {error}"))?;
     }
+    // The copper that stays, which the pads of the parts placed anew
+    // keep off: judged with the board's pads where the request has them
+    // and without the parts placed anew.
+    let replaced: BTreeSet<&str> = decision
+        .replaced
+        .iter()
+        .map(|part| part.part.as_str())
+        .collect();
     let mut config = config.clone();
+    if !replaced.is_empty() {
+        let mut posed = prepared.pcb.clone();
+        {
+            let mut footprints = footprint_items(&mut posed)?;
+            for (index, footprint) in footprints.iter_mut().enumerate() {
+                let Some(component) = prepared.lowered.problem.components.get(index) else {
+                    break;
+                };
+                let pose = prepared.lowered.problem.poses[index];
+                let at = form_at(footprint)?;
+                let current = placer::Pose {
+                    position: [at[0], at[1]],
+                    angle: at[2],
+                };
+                if component.fixed && !same_pose(current, pose) {
+                    write_footprint_pose(footprint, pose)?;
+                }
+            }
+        }
+        let pads: Vec<crate::board_router::RouteReusePad> = posed
+            .children()
+            .iter()
+            .filter(|item| {
+                item.head() == Some("footprint")
+                    && !footprint_reference(item)
+                        .is_some_and(|name| replaced.contains(name.as_str()))
+            })
+            .flat_map(|footprint| {
+                pcb_kicad_file::footprint_bodies::named_pad_boxes(footprint).unwrap_or_default()
+            })
+            .map(
+                |(_, (bounds, layers, shape, net))| crate::board_router::RouteReusePad {
+                    bounds,
+                    layers,
+                    shape,
+                    net,
+                },
+            )
+            .collect();
+        let codes = pcb_kicad_file::kicad_nets::net_codes(&posed);
+        let mut zones: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for zone in posed
+            .children()
+            .iter()
+            .filter(|item| item.head() == Some("zone"))
+        {
+            let Some(net) = pcb_kicad_file::kicad_nets::item_net(zone, &codes)
+                .or_else(|| form_atom(zone, "net_name", 1))
+                .filter(|net| !net.is_empty())
+            else {
+                continue;
+            };
+            let layers = zone
+                .child("layers")
+                .map(|layers| {
+                    layers
+                        .children()
+                        .iter()
+                        .skip(1)
+                        .filter_map(Expr::atom)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .or_else(|| form_atom(zone, "layer", 1).map(|layer| vec![layer.to_string()]))
+                .unwrap_or_default();
+            zones.entry(net.to_string()).or_default().extend(layers);
+        }
+        for pour in &board_settings.as_ref().add_pours {
+            zones
+                .entry(pour.net.clone())
+                .or_default()
+                .extend(pour.layers.iter().cloned());
+        }
+        let clearance = placer_config.copper_clearance_mm.unwrap_or(0.2);
+        config.placer.kept_copper = kept_copper(&previous, &pads, &zones, clearance);
+    }
     config.placer.kept_poses = decision
         .kept
         .keys()
@@ -590,6 +814,80 @@ mod tests {
             "another footprint or side than on the previous board"
         );
         assert_eq!(why.len(), 2);
+    }
+
+    #[test]
+    fn kept_copper_keeps_the_pads_of_parts_placed_anew_off_other_nets_tracks() {
+        // A track of another net and a via where the cap would otherwise
+        // be legal; the cap's own net's track is no obstacle.
+        let board = BOARD.replace(
+            r#"(footprint "switch""#,
+            r#"(segment (start 10 4) (end 22 4) (width 0.2) (layer "F.Cu") (net "BTN"))
+      (segment (start 10 6) (end 16 6) (width 0.2) (layer "F.Cu") (net "VCC"))
+      (segment (start 10 8) (end 16 8) (width 0.2) (layer "In1.Cu") (net "BTN"))
+      (via (at 22 4) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "BTN"))
+      (footprint "switch""#,
+        );
+        let previous = parse(&board).unwrap();
+        // The board's pads without the part placed anew (C2): the BTN
+        // copper ends in no pad here, so a pour of BTN anchors it.
+        let pads = |board: &Expr| -> Vec<crate::board_router::RouteReusePad> {
+            board
+                .children()
+                .iter()
+                .filter(|item| {
+                    item.head() == Some("footprint")
+                        && footprint_reference(item).as_deref() != Some("C2")
+                })
+                .flat_map(|footprint| {
+                    pcb_kicad_file::footprint_bodies::named_pad_boxes(footprint).unwrap()
+                })
+                .map(
+                    |(_, (bounds, layers, shape, net))| crate::board_router::RouteReusePad {
+                        bounds,
+                        layers,
+                        shape,
+                        net,
+                    },
+                )
+                .collect()
+        };
+        let all = BTreeSet::from(["F.Cu".to_string(), "In1.Cu".to_string()]);
+        let zones = BTreeMap::from([("BTN".to_string(), all)]);
+        let copper = kept_copper(&previous, &pads(&previous), &zones, 0.2);
+        // The BTN track on the front and the via stay and are outer
+        // copper; the inner track is left out; the VCC track hangs (it
+        // ends in no pad): it would go, and is no obstacle.
+        assert_eq!(copper.len(), 2);
+        assert_eq!(copper[0].outline.len(), 4);
+        assert_eq!(copper[1].outline.len(), 8);
+        let mut placer = config(r#"{"version": 1}"#);
+        placer.kept_copper = copper;
+        let lowered = lower_placement(&previous, &placer).unwrap();
+        let cap = lowered.references.iter().position(|r| r == "C2").unwrap();
+        let at = |x: f64, y: f64| placer::Pose {
+            position: [x, y],
+            angle: 0.0,
+        };
+        let legal = |pose| {
+            placer::legal::is_legal(
+                &lowered.problem,
+                &lowered.problem.poses,
+                cap,
+                pose,
+                0..lowered.problem.components.len(),
+            )
+        };
+        // On the other net's track (0.3 mm of copper and clearance each
+        // way, the pad 0.5 mm): not legal up to 0.8 mm from its line.
+        assert!(!legal(at(13.0, 4.0)));
+        assert!(!legal(at(13.0, 4.7)));
+        assert!(legal(at(13.0, 5.0)));
+        // On the track that goes, and over the inner track: legal.
+        assert!(legal(at(13.0, 6.0)));
+        assert!(legal(at(13.0, 8.0)));
+        // On the via: not legal.
+        assert!(!legal(at(22.0, 4.0)));
     }
 
     #[test]
