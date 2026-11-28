@@ -153,7 +153,7 @@ need, then calls `route_kicad_board` (crates/pcb-kicad-route/src/board_router/ro
 | 4 | The attempt ladder | `Ladder::new` and `Ladder::run`, board_router/ladder.rs, over `KiCadRunner` (route.rs). Rungs are pour modes (`ladder_rungs`), pitches the regular one then 0.075 and 0.05 mm (`ladder_pitches`). In order: probe every rung (75 s each, three rungs or more) and continue the leader; the leader's variants first, then other rungs, finer pitches and seed rounds; last the narrow-signal and minimum-clearance steps while connections stay open. Each attempt runs isolated (a panic is recorded, not fatal); KiCad checks are gated (`CheckGate`, budget.rs). | the best attempt's directory, a `KiCadBoardRouterResult` |
 | 5 | Starved thermals, neck repair | `solidify_starved_thermals`, `repair_necks` | the board, rechecked |
 | 5a | Open repair (not in a layout's own ladders, a provisional reroute or a run without KiCad; skipped with `tuning.post_route_repairs` off) | `after_ladder`, board_router/route_open_repair.rs, over `repair_layout_opens` (open_repair.rs) | each net KiCad still finds open routed alone against the kept copper (up to four), kept where KiCad finds the board better; `open_repair` in `board-router.json` |
-| 6 | Report | route.rs | `board-router.json`; `<out>.partial` renamed to `<out>` |
+| 6 | Report | route.rs | `board-router.json`; the staging directory beside `<out>` renamed to `<out>` |
 | 7 | Verdict | `route_facts`, `judge`, `write_verdict` | `verdict.json`, the exit code |
 
 One attempt (board_router/attempt.rs, `route_kicad_board_once`, or the
