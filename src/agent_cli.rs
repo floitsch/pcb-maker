@@ -78,7 +78,15 @@ fn clear_target() {
 /// internal error creates it. The run's own report (board-router.json,
 /// ...) is left as it is, or absent.
 pub fn report_failure(status: KiCadRunStatus, message: &str) {
-    pcb_kicad::run_status::finish("failed", None);
+    // After this function: the error's verdict may create the directory
+    // the status file moves into.
+    struct Failed;
+    impl Drop for Failed {
+        fn drop(&mut self) {
+            pcb_kicad::run_status::finish("failed", None);
+        }
+    }
+    let _failed = Failed;
     let Some(target) = TARGET.lock().ok().and_then(|mut target| target.take()) else {
         return;
     };
@@ -739,7 +747,7 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             .ok()
         })
         .and_then(|duration| started.checked_add(duration));
-    pcb_kicad::run_status::begin(output, "route", None);
+    pcb_kicad::run_status::begin(output, pcb_kicad::run_status::Place::Beside, "route", None);
     pcb_kicad::run_status::phase("routing", None);
     let result = match reuse {
         Some(previous) => pcb_kicad::route_kicad_board_reusing(
@@ -1631,7 +1639,12 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let report = output.join("board-layout.json");
     set_target(command, report.clone(), outputs.clone());
     let started = Instant::now();
-    pcb_kicad::run_status::begin(output, "layout", Some(config.total_seconds));
+    pcb_kicad::run_status::begin(
+        output,
+        pcb_kicad::run_status::Place::InDirectory,
+        "layout",
+        Some(config.total_seconds),
+    );
     let result = match pcb_kicad::layout_kicad_board(
         Path::new(source),
         board_id,
@@ -3603,6 +3616,43 @@ same as verdict.status and verdict.exit_code):
   A process killed by a signal (the harness's timeout, out of memory) has no verdict; its exit
   status is the signal's (128 + n in a shell).";
 
+/// What a command's own help says of the exit codes: `pcb-maker --help`
+/// has each in full (`EXIT_CODES`).
+pub const EXIT_CODES_SHORT: &str = "\
+Exit codes (unless said otherwise above): 0 complete, 1 incomplete, 2 usage or input error,
+3 incomplete and cut short by the wall clock, 4 internal error. `pcb-maker --help` describes each;
+the JSON report carries the same as verdict.status and verdict.exit_code.";
+
+/// What a layout's and a route's help say of the status file
+/// (`pcb_kicad::run_status`).
+const STATUS_HELP: &str = "\
+While it runs, a status file says where the run is: <out-dir>/status.json for a layout;
+<out-dir>.status.json beside the output for a route, whose output directory appears only at the end
+(the file moves to <out-dir>/status.json then). It holds state (running, done, failed), phase,
+step, work_seconds of work_budget_seconds (work units, as the budgets are), attempts_judged,
+best_attempt (the ladder's best so far: kicad_unconnected_items where KiCad checked it,
+router_unconnected_terminals, ranking_count), started and updated. It is rewritten whole at each
+phase change, each step of the router's ladder and each attempt judged, and every 30 s otherwise
+(then only updated moves: a file that stopped moving is a run that stopped). The log has a
+`layout:` or `route:` line at the same points. A free_dimension search writes none.";
+
+/// How to read a run's result: the printed lines and verdict.json.
+const VERDICT_HELP: &str = "\
+Reading the result: stdout ends with one `verdict:` line and the `next:` lines, ranked: what decides
+the verdict first, then quality, and in one last line what the input brought along on parts and
+marks the run does not move. A line is cut near 160 characters and lines of one kind are merged
+into one with their count; `(next_actions[3])` at a line's end names the entries of verdict.json's
+next_actions that have the full text. In verdict.json read status, exit_code and reason first, then
+kicad_unconnected_items (KiCad's unconnected items: the verdict's count; unconnected_terminals and
+open_connections are the router's own counts), new_findings, constraints_missed, unplaced and cut.
+The other keys are the evidence the next actions name.";
+
+/// How the thread count is chosen.
+const THREADS_HELP: &str = "\
+Threads: the router's and the placer's searches use every logical core; RAYON_NUM_THREADS=N in the
+environment sets another count. The budgets count work, not wall time: with fewer threads the same
+budget takes longer on the clock.";
+
 const ROUTE_HELP: &str = "\
 Routes a placed KiCad board: every net, with the project's rules, then KiCad's ERC and DRC.
 
@@ -3706,6 +3756,9 @@ usage or input errors (no board-router.json, an unknown net or pad), 4 on intern
 const LAYOUT_HELP: &str = "\
 Places and routes a KiCad board: parts not locked, not netless and not fixed are placed anew, the
 board is routed, parts are moved where nets fight for room, and KiCad checks the result.
+The input board's tracks, arcs and vias are always removed first, because the parts move; its copper
+zones stay. To keep copper, route a placed board with route-kicad-board, or continue a previous
+layout with --reuse-routes.
 
 usage: pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> [router-config.json|auto] [layout-config.json] [--reference <project-dir>|none] [--reuse-routes <previous.kicad_pcb>] [--placement-seed N] [--check-sub-boards]
 
@@ -3971,10 +4024,18 @@ pub fn help(command: &str) -> Option<String> {
         .iter()
         .find(|(name, ..)| *name == command)
         .map(|(_, _, help)| {
+            let run = matches!(command, "layout-kicad-board" | "route-kicad-board");
             if command == "repair-kicad-opens" {
                 help.to_string()
+            } else if run || command == "place-kicad-board" {
+                let status = if run {
+                    format!("\n\n{STATUS_HELP}")
+                } else {
+                    String::new()
+                };
+                format!("{help}{status}\n\n{VERDICT_HELP}\n\n{THREADS_HELP}\n\n{EXIT_CODES_SHORT}")
             } else {
-                format!("{help}\n\n{EXIT_CODES}")
+                format!("{help}\n\n{EXIT_CODES_SHORT}")
             }
         })
 }

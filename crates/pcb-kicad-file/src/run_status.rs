@@ -4,6 +4,12 @@
 //! what an agent reads while the run works (the log between two phases is
 //! the router's iterations).
 //!
+//! A layout writes it into its output directory. A route stages its
+//! output beside the directory it publishes at the end (an exclusive
+//! `mkdir` and a rename, which a file in it would break), so while it runs
+//! its status is `<out-dir>.status.json` beside the output, and moves to
+//! `<out-dir>/status.json` when the run ends with the directory there.
+//!
 //! The file is written whole and atomically at each phase change, at each
 //! attempt of the router's ladder, and otherwise every `HEARTBEAT` while
 //! the process lives (only `updated` moves then). It records what the run
@@ -58,8 +64,30 @@ impl Attempt {
     }
 }
 
+/// Where a run's status file lies while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `<out-dir>/status.json`, once the run has created the directory.
+    InDirectory,
+    /// `<out-dir>.status.json` beside an output directory that appears
+    /// only at the end; `<out-dir>/status.json` once the run has ended.
+    Beside,
+}
+
+/// `<out-dir>.status.json`: a route's status file while it runs.
+pub fn beside(output_directory: &Path) -> PathBuf {
+    let mut name = output_directory
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    name.push(".");
+    name.push(STATUS_FILE);
+    output_directory.with_file_name(name)
+}
+
 struct Status {
-    path: PathBuf,
+    directory: PathBuf,
+    place: Place,
     command: String,
     started: SystemTime,
     updated: SystemTime,
@@ -83,10 +111,17 @@ struct Status {
 }
 
 impl Status {
-    fn new(path: PathBuf, command: &str, budget: Option<f64>, generation: u64) -> Self {
+    fn new(
+        directory: PathBuf,
+        place: Place,
+        command: &str,
+        budget: Option<f64>,
+        generation: u64,
+    ) -> Self {
         let now = SystemTime::now();
         Status {
-            path,
+            directory,
+            place,
             command: command.to_string(),
             started: now,
             updated: now,
@@ -171,16 +206,25 @@ impl Status {
     /// write's to repair.
     fn write(&mut self) {
         self.updated = SystemTime::now();
-        if !self.path.parent().is_some_and(Path::is_dir) {
-            return;
-        }
+        let inside = self.directory.join(STATUS_FILE);
+        let sibling = beside(&self.directory);
+        // A running route never writes into its output directory: the
+        // route publishes it with a rename onto an empty directory.
+        let path = match self.place {
+            Place::Beside if self.state == "running" || !self.directory.is_dir() => &sibling,
+            _ if self.directory.is_dir() => &inside,
+            _ => return,
+        };
         let Ok(mut text) = serde_json::to_vec_pretty(&self.json()) else {
             return;
         };
         text.push(b'\n');
-        if crate::fs_util::write_atomically(&self.path, &text).is_ok() {
+        if crate::fs_util::write_atomically(path, &text).is_ok() {
             self.written = true;
             self.last_write = Instant::now();
+            if self.place == Place::Beside && path == &inside {
+                let _ = std::fs::remove_file(&sibling);
+            }
         }
     }
 
@@ -236,16 +280,22 @@ fn with<T>(act: impl FnOnce(&mut Status) -> T) -> Option<T> {
     STATUS.lock().ok()?.as_mut().map(act)
 }
 
-/// Starts the status of a run of `command` (`layout`, `route`) that
-/// writes into `output_directory`, with its work budget when it has one.
-/// The file appears once the directory exists.
-pub fn begin(output_directory: &Path, command: &str, work_budget_seconds: Option<f64>) {
+/// Starts the status of a run of `command` (`layout`, `route`) whose
+/// output is `output_directory`, with its work budget when it has one and
+/// where the file lies meanwhile (`Place`).
+pub fn begin(
+    output_directory: &Path,
+    place: Place,
+    command: &str,
+    work_budget_seconds: Option<f64>,
+) {
     let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     let Ok(mut status) = STATUS.lock() else {
         return;
     };
     let mut new = Status::new(
-        output_directory.join(STATUS_FILE),
+        output_directory.to_path_buf(),
+        place,
         command,
         work_budget_seconds,
         generation,
@@ -364,7 +414,8 @@ pub fn attempt(attempt: Attempt, ladder_work_seconds: f64) {
 }
 
 /// The run ended (`done`, `failed`), with its work when the caller has it.
-/// A run whose directory never existed leaves no file.
+/// A layout whose directory never existed leaves no file; a route's file
+/// moves into its directory, or stays beside where none was published.
 pub fn finish(state: &str, work_seconds: Option<f64>) {
     with(|status| {
         if status.state != "running" {
@@ -413,7 +464,13 @@ mod tests {
 
     #[test]
     fn the_best_attempt_is_the_lowest_ranking_count_and_the_work_adds_to_the_layouts() {
-        let mut status = Status::new(PathBuf::from("/nowhere/status.json"), "layout", None, 0);
+        let mut status = Status::new(
+            PathBuf::from("/nowhere/out"),
+            Place::InDirectory,
+            "layout",
+            None,
+            0,
+        );
         status.work_before_ladder = 273.0;
         assert!(status.note_attempt(attempt("probe", 85, Some(42)), 100.0));
         assert!(!status.note_attempt(attempt("rung", 85, None), 150.0));
@@ -442,7 +499,13 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&directory);
         let path = directory.join(STATUS_FILE);
-        let mut status = Status::new(path.clone(), "route", Some(1500.0), 0);
+        let mut status = Status::new(
+            directory.clone(),
+            Place::InDirectory,
+            "layout",
+            Some(1500.0),
+            0,
+        );
         status.write();
         assert!(!path.exists() && !status.written);
         std::fs::create_dir_all(&directory).unwrap();
@@ -468,5 +531,31 @@ mod tests {
             .collect();
         assert_eq!(names, [std::ffi::OsString::from(STATUS_FILE)]);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_routes_file_lies_beside_its_output_until_the_run_ends() {
+        let root = std::env::temp_dir().join(format!(
+            "pcb-maker-run-status-beside-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let output = root.join("routed");
+        let sibling = root.join("routed.status.json");
+        assert_eq!(beside(&output), sibling);
+        let mut status = Status::new(output.clone(), Place::Beside, "route", None, 0);
+        status.write();
+        assert!(sibling.is_file() && !output.exists());
+        // The route publishes its directory: a running route's status
+        // stays out of it (the publication renames onto an empty one).
+        std::fs::create_dir(&output).unwrap();
+        status.write();
+        assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+        status.state = "done".into();
+        status.write();
+        assert!(output.join(STATUS_FILE).is_file() && !sibling.exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

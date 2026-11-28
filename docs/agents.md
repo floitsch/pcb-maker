@@ -830,7 +830,8 @@ placed after it. What you can influence, by the code since 2026-11-04:
   the cell's depth and at least a quarter of its width remains within the
   cell along the edge. The board outline, cutouts and clearance still
   apply to every proposed pose.
-- `describe-kicad-board` lists each footprint's `uuid` and position, and
+- `describe-kicad-board` lists each footprint's `uuid` and its place
+  (`at`: `[x, y, angle]`, mm and degrees), and
   `panel_copies.copies[]` each copy's region and its references in the
   first copy's order: the r-th reference of every copy is the same part.
   A panel's frames, tabs and V-cuts take no parts ([placer.md](placer.md),

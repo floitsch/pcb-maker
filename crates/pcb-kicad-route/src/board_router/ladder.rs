@@ -473,6 +473,16 @@ pub(crate) fn leader_gate_admits(count: Option<usize>, leader: Option<usize>) ->
     }
 }
 
+/// How the run's status names a step of `count` attempts of a `kind`
+/// (`3 rungs side by side`, `1 probe`).
+fn side_by_side_step(count: usize, kind: &str) -> String {
+    if count == 1 {
+        format!("1 {kind}")
+    } else {
+        format!("{count} {kind}s side by side")
+    }
+}
+
 /// How an attempt's line names an open count KiCad did not check.
 fn by_router(judged: &Option<Opens>) -> &'static str {
     if judged.is_none() {
@@ -1992,7 +2002,7 @@ impl<'a> Ladder<'a> {
                 rungs.len() - next
             );
             pcb_kicad_file::run_status::ladder_step(
-                &format!("{side_by_side} probes side by side"),
+                &side_by_side_step(side_by_side, "probe"),
                 self.work,
             );
             let wave = &rungs[next..next + side_by_side];
@@ -3000,7 +3010,7 @@ impl<'a> Ladder<'a> {
                     let (count, why) = Self::side_by_side_for(runner, each, wanted);
                     eprintln!("ladder: {count} of {wanted} rungs side by side ({why})");
                     pcb_kicad_file::run_status::ladder_step(
-                        &format!("{count} rungs side by side"),
+                        &side_by_side_step(count, "rung"),
                         self.work,
                     );
                     count
