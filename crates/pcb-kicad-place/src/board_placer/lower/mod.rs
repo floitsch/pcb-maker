@@ -377,9 +377,10 @@ pub fn lower_placement(
         builder.problem.constraints.sides =
             core::constraints::outline_sides(&context.loops.piece_loops);
     }
+    holds::refuse_requested_shorts(&context, &builder)?;
     let overlap_warnings = holds::fixed_overlap_warnings(&context, &builder);
     let (attached, attached_report) = holds::attach_marks_to_parts(&context, &mut builder, &marks);
-    let on_marks_warnings = holds::fixed_on_marks_warnings(&builder, &marks);
+    let on_marks_warnings = holds::fixed_on_marks_warnings(&context, &builder, &marks);
     obstacles::add_fabrication_rails(&context, &mut builder);
     obstacles::add_footprint_rule_areas(&context, &mut builder)?;
     add_decoupling(&context, &mut builder.problem)?;

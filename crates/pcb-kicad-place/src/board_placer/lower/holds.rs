@@ -14,6 +14,13 @@ fn fixed_by_config(config: &KiCadBoardPlacerConfig, reference: &str) -> bool {
             .fixed_patterns
             .iter()
             .any(|pattern| glob_matches(pattern, reference))
+        || kept_pose(config, reference)
+}
+
+/// Whether a layout continuing a previous board keeps `reference` where
+/// it is (`kept_poses`): held, but by the previous run, not the request.
+fn kept_pose(config: &KiCadBoardPlacerConfig, reference: &str) -> bool {
+    config.kept_poses.iter().any(|kept| kept == reference)
 }
 
 /// Fixes the footprints the rules hold: those `fixed` names or a
@@ -209,9 +216,13 @@ pub(super) fn fixed_overlap_warnings(
     let footprints: Vec<_> = context.footprints().collect();
     let mut geometry = BTreeMap::new();
     let mut warnings = Vec::new();
+    // (Not the parts a previous run placed, `kept_poses`: they lie as that
+    // run's legality left them, which is not the request's to review.)
     let fixed: Vec<usize> = (0..builder.footprints.count())
         .filter(|index| {
-            problem.components[*index].fixed && !problem.components[*index].pins.is_empty()
+            problem.components[*index].fixed
+                && !problem.components[*index].pins.is_empty()
+                && !kept_pose(context.config, &references[*index])
         })
         .collect();
     for (a, first) in fixed.iter().enumerate() {
@@ -250,6 +261,152 @@ pub(super) fn fixed_overlap_warnings(
     warnings
 }
 
+/// How far apart two poses of a held part count as the same pose.
+const SAME_POSE: f64 = 1.0e-6;
+
+/// The step of the search for how far a held part can move, mm.
+const TRAVEL_STEP_MM: f64 = 0.05;
+
+/// Refuses a short the constraints ask for: a held part that a `place`
+/// entry puts elsewhere than the input has it, with a pad on a pad of
+/// another held part, the two on different nets (`shorting_pads`). Both
+/// parts are held, so no placement can undo it, and the board cannot be
+/// built: an input error (exit 2), as every constraint no placement can
+/// keep. Says which parts and pads, and, where the part keeps its angle,
+/// how far it can go from its input position towards the place asked
+/// before the first pads touch (in steps of `TRAVEL_STEP_MM`).
+///
+/// Held parts that short at the poses the input itself gives them stay a
+/// warning (`fixed_overlap_warnings`, the verdict's "review held
+/// placement"): designers stack alternative footprints on purpose
+/// (0xcb-static's MX40 and MX40_1, ErgoSNM's two TRRS jacks), and what the
+/// input has is the input's. Only what the request adds is refused.
+pub(super) fn refuse_requested_shorts(
+    context: &LowerContext,
+    builder: &ProblemBuilder,
+) -> Result<(), String> {
+    use crate::placement_constraints::{pads_at, shorting_pads};
+    let problem = &builder.problem;
+    let references = &builder.references;
+    let footprints: Vec<_> = context.footprints().collect();
+    let held: Vec<usize> = (0..builder.footprints.count())
+        .filter(|index| {
+            problem.components[*index].fixed
+                && !problem.components[*index].pins.is_empty()
+                && !kept_pose(context.config, &references[*index])
+        })
+        .collect();
+    let moved = |index: usize| {
+        let (pose, at) = (problem.poses[index], builder.source_at[index]);
+        (pose.position[0] - at[0]).abs() > SAME_POSE
+            || (pose.position[1] - at[1]).abs() > SAME_POSE
+            || (pose.angle - at[2]).abs() > SAME_POSE
+    };
+    if !held.iter().any(|index| moved(*index)) {
+        return Ok(());
+    }
+    let mut pads = BTreeMap::new();
+    for &index in &held {
+        // A footprint whose pads cannot be read proves no short.
+        if let Ok(read) = pads_at(footprints[index], problem.poses[index]) {
+            pads.insert(index, read);
+        }
+    }
+    let mut refusals = Vec::new();
+    for &part in held.iter().filter(|index| moved(**index)) {
+        let Some(own) = pads.get(&part) else { continue };
+        for &other in &held {
+            // Two moved parts: once, from the first.
+            if other == part || (moved(other) && other < part) {
+                continue;
+            }
+            let Some(theirs) = pads.get(&other) else {
+                continue;
+            };
+            let shorts = shorting_pads(own, theirs);
+            let Some([pad, net, other_pad, other_net]) = shorts.first() else {
+                continue;
+            };
+            let pose = problem.poses[part];
+            let at = builder.source_at[part];
+            let asked = (pose.position[0] - at[0]).hypot(pose.position[1] - at[1]);
+            let travel = free_travel(footprints[part], at, pose, &held, part, &pads);
+            refusals.push(format!(
+                "`place` puts {part_name} at ({x:.3}, {y:.3}), {asked:.2} mm from where the board has it, and there its pads lie on pads of {other_name} on other nets ({count} pad pair(s), {part_name}.{pad} on {net} over {other_name}.{other_pad} on {other_net}); both parts are held, so the board would short{travel}",
+                part_name = references[part],
+                other_name = references[other],
+                x = pose.position[0],
+                y = pose.position[1],
+                count = shorts.len(),
+                travel = match travel {
+                    Some(free) => format!(
+                        ": towards that place {part_name} can move {free:.2} mm before pads of two nets touch (less the copper clearance)",
+                        part_name = references[part],
+                    ),
+                    None => String::new(),
+                },
+            ));
+        }
+    }
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "constraints: {}. Move the part less, or move or release the other part (take it out of `fixed`, or give it a `place` of its own).",
+        refusals.join("; ")
+    ))
+}
+
+/// How far (mm) the held part `part` can go from its input pose `at`
+/// straight towards `pose` before one of its pads shorts with a pad of
+/// another held part: the last multiple of `TRAVEL_STEP_MM` without a
+/// short. `None` where the part turns on the way, does not move, or
+/// already shorts where the input has it.
+fn free_travel(
+    footprint: &Expr,
+    at: [f64; 3],
+    pose: core::Pose,
+    held: &[usize],
+    part: usize,
+    pads: &BTreeMap<usize, Vec<(String, crate::footprint_bodies::PadBox)>>,
+) -> Option<f64> {
+    use crate::placement_constraints::{pads_at, shorting_pads};
+    let delta = [pose.position[0] - at[0], pose.position[1] - at[1]];
+    let asked = delta[0].hypot(delta[1]);
+    if (pose.angle - at[2]).abs() > SAME_POSE || asked <= SAME_POSE {
+        return None;
+    }
+    let shorts_at = |distance: f64| -> Option<bool> {
+        let own = pads_at(
+            footprint,
+            core::Pose {
+                position: [
+                    at[0] + delta[0] * distance / asked,
+                    at[1] + delta[1] * distance / asked,
+                ],
+                angle: at[2],
+            },
+        )
+        .ok()?;
+        Some(held.iter().any(|other| {
+            *other != part
+                && pads
+                    .get(other)
+                    .is_some_and(|theirs| !shorting_pads(&own, theirs).is_empty())
+        }))
+    };
+    if shorts_at(0.0)? {
+        return None;
+    }
+    let steps = (asked / TRAVEL_STEP_MM).ceil() as usize;
+    for step in 1..=steps {
+        if shorts_at((step as f64 * TRAVEL_STEP_MM).min(asked))? {
+            return Some((step - 1) as f64 * TRAVEL_STEP_MM);
+        }
+    }
+    None
+}
+
 /// Gives the board marks on movable parts to those parts (`attach_marks`,
 /// or the config's `attached_marks`): such a mark occupies neither side
 /// and neither yields nor keeps a halo free. Returns the attachments
@@ -284,6 +441,7 @@ pub(super) fn attach_marks_to_parts(
 /// The warnings for fixed parts whose bodies lie on board marks of their
 /// side, one per part.
 pub(super) fn fixed_on_marks_warnings(
+    context: &LowerContext,
     builder: &ProblemBuilder,
     marks: &[(usize, BoardMark)],
 ) -> Vec<String> {
@@ -304,7 +462,10 @@ pub(super) fn fixed_on_marks_warnings(
             .take(builder.footprints.count())
         {
             let component = &problem.components[part];
-            if !component.fixed || !component.side.collides(mark_side) {
+            if !component.fixed
+                || !component.side.collides(mark_side)
+                || kept_pose(context.config, &references[part])
+            {
                 continue;
             }
             let pose = problem.poses[part];

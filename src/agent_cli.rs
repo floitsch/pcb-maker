@@ -1680,6 +1680,12 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
                 .as_ref()
                 .map_or(0, |placement| placement.moved_to_previous),
         );
+        reuse.note_incremental(
+            result
+                .route_reuse_placement
+                .as_ref()
+                .and_then(|placement| placement.incremental.as_ref()),
+        );
     }
     note_placement_constraints(
         &mut facts,
@@ -3668,9 +3674,13 @@ usage: pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> [router-c
                        every error counts. On a panel of different boards sharing net names, where
                        its footprints lie also says which board each part belongs to (sub_boards).
                        An explicit directory also supplies the missing-pour comparison.
-  --reuse-routes PCB   try legal previous poses and matching prior copper in a bounded trial.
-                       KiCad checks the result under the current project rules. If the trial
-                       fails, the ordinary layout continues with the remaining work budget.
+  --reuse-routes PCB   continue a previous board after a change (a part moved, a rule added):
+                       parts keep their previous poses unless a constraint or a held part
+                       says otherwise, nets whose pads did not move keep their copper where
+                       KiCad finds it legal, the rest is placed and routed. Kept when KiCad
+                       finds nothing new and no more unconnected items than on PCB; else
+                       the board is laid out from nothing with the remaining work budget.
+                       The log's `layout: reuse:` lines say each decision.
   --plane-escape-budget SECONDS
                        reserve this part of total_seconds for one protected-escape retry when
                        the normal layout leaves one eligible native open. Ordinary layout uses

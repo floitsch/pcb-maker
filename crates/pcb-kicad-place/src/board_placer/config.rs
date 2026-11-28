@@ -28,6 +28,13 @@ pub struct KiCadBoardPlacerConfig {
     pub fixed: Vec<String>,
     /// Glob patterns (`*` and `?`) of references that stay fixed.
     pub fixed_patterns: Vec<String>,
+    /// References a layout continuing a previous board (`--reuse-routes`)
+    /// keeps at the poses the input has them: placed already, by the
+    /// previous run. Held like `fixed` ones, but not the request's holds:
+    /// the warnings about fixed parts on each other or on the board's
+    /// marks leave them out, and the reports count them apart.
+    #[serde(skip)]
+    pub kept_poses: Vec<String>,
     /// References that may move even though a default rule would fix them.
     pub free: Vec<String>,
     /// Reference patterns of movable front-side SMD footprints the placer
@@ -527,6 +534,7 @@ impl Default for KiCadBoardPlacerConfig {
         Self {
             fixed: Vec::new(),
             fixed_patterns: Vec::new(),
+            kept_poses: Vec::new(),
             free: Vec::new(),
             allow_back: Vec::new(),
             signal_anchor_seed: false,

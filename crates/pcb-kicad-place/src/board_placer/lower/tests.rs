@@ -374,7 +374,7 @@ fn pad_near_uses_mirrored_rotated_pad_centres_in_report_and_legal_repair() {
 }
 
 #[test]
-fn pad_near_reports_a_strict_limit_with_unrounded_distance_and_pad_ids() {
+fn pad_near_reports_one_answer_with_unrounded_distance_and_pad_ids() {
     use crate::placement_constraints::{
         KiCadConstraintStatus, KiCadConstraintsSource, constraint_report,
     };
@@ -413,12 +413,15 @@ fn pad_near_reports_a_strict_limit_with_unrounded_distance_and_pad_ids() {
         .position(|name| name == "C1")
         .unwrap();
     let mut poses = lowered.problem.poses.clone();
-    for (distance, strict) in [
-        (6.005814, false),
+    // The limit is kept within the placer's tolerance (0.05 mm), and the
+    // row and its pad evidence say the same.
+    for (distance, kept) in [
+        (6.005814, true),
         (5.999814, true),
         (6.0, true),
-        (6.0000008, true),
-        (6.0000012, false),
+        (6.0499, true),
+        (6.0501, false),
+        (6.2, false),
     ] {
         poses[source].position[0] = 10.0 + distance;
         let rows = constraint_report(&lowered.problem, &poses, &lowered.references);
@@ -426,18 +429,25 @@ fn pad_near_reports_a_strict_limit_with_unrounded_distance_and_pad_ids() {
             .iter()
             .find(|status| status.pad_near.is_some())
             .unwrap();
-        assert_eq!((near.satisfied, near.violation_mm), (true, 0.0));
+        assert_eq!(near.satisfied, kept, "{distance}");
+        assert_eq!(near.requirement_satisfied(), kept, "{distance}");
+        if kept {
+            assert_eq!(near.violation_mm, 0.0);
+        } else {
+            assert!((near.violation_mm - (distance - 6.0)).abs() < 1.0e-3);
+        }
         let pair = near.pad_near.as_ref().unwrap();
         assert_eq!((&*pair.pad, &*pair.pin_of), ("1", "U1:3"));
         assert_eq!(pair.max_mm, Some(6.0));
         assert!((pair.distance_mm - distance).abs() < 1.0e-12);
         assert!((pair.overage_mm.unwrap() - (distance - 6.0).max(0.0)).abs() < 1.0e-12);
-        assert_eq!(pair.satisfied, Some(strict), "{distance}");
+        assert_eq!(pair.satisfied, Some(kept), "{distance}");
         assert!(pair.refinable);
         let json = serde_json::to_value(near).unwrap();
         if distance == 6.005814 {
             assert_eq!(json["distance_mm"], 6.006);
-            assert_eq!(json["pad_near"]["satisfied"], false);
+            assert_eq!(json["pad_near"]["satisfied"], true);
+            assert_eq!(json["satisfied"], true);
         }
         let body = rows
             .iter()
@@ -832,4 +842,110 @@ fn fabrication_rails_keep_parts_off_unless_the_brief_uses_them() {
             .iter()
             .any(|name| name == "fabrication rail")
     );
+}
+
+/// Two held connectors three millimetres apart, each with two pads on two
+/// nets; `nets` names J2's.
+fn two_held_connectors(nets: [&str; 2]) -> Expr {
+    parse(&format!(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts"))
+        (footprint "J" (layer "F.Cu") (at 10 10)
+            (property "Reference" "J1")
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "VBUS"))
+            (pad "2" smd rect (at 0 2) (size 1 1) (layers "F.Cu") (net "GND")))
+        (footprint "J" (layer "F.Cu") (at 13 10)
+            (property "Reference" "J2")
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "{}"))
+            (pad "2" smd rect (at 0 2) (size 1 1) (layers "F.Cu") (net "{}")))
+        (footprint "R" (layer "F.Cu") (at 20 5)
+            (property "Reference" "R1")
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "VBUS"))))"#,
+        nets[0], nets[1]
+    ))
+    .unwrap()
+}
+
+fn held_with(brief: &str) -> KiCadBoardPlacerConfig {
+    KiCadBoardPlacerConfig {
+        fixed: vec!["J2".into()],
+        constraints: Some(
+            crate::placement_constraints::KiCadConstraintsSource::Inline(
+                serde_json::from_str(brief).unwrap(),
+            ),
+        ),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_place_that_shorts_two_held_parts_is_refused_with_both_names_and_the_free_travel() {
+    let pcb = two_held_connectors(["SDA", "SCL"]);
+    // J1 moved 3 mm onto J2: pads of other nets on each other.
+    let shorting =
+        held_with(r#"{"version":1,"place":[{"part":"J1","x":13,"y":10,"origin":"absolute"}]}"#);
+    let refusal = lower_placement(&pcb, &shorting).err().unwrap();
+    assert!(
+        refusal.contains("J1") && refusal.contains("J2"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("J1.1 on VBUS over J2.1 on SDA"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("2 pad pair(s)"), "{refusal}");
+    // Pads 1 mm wide, 3 mm apart: 2 mm of free travel, found in 0.05 mm
+    // steps (the pads touch at 2 mm, and meet 0.02 mm into each other).
+    assert!(
+        refusal.contains("J1 can move 2.00 mm before pads of two nets touch"),
+        "{refusal}"
+    );
+    // The same place with J2 on J1's nets: the pads are joined, no short.
+    let joined = two_held_connectors(["VBUS", "GND"]);
+    assert!(lower_placement(&joined, &shorting).is_ok());
+    // A place that stops short of J2 is kept.
+    let clear =
+        held_with(r#"{"version":1,"place":[{"part":"J1","x":11.5,"y":10,"origin":"absolute"}]}"#);
+    assert!(lower_placement(&pcb, &clear).is_ok());
+    // A movable part is not held: the placer places it elsewhere.
+    let mut movable = shorting.clone();
+    movable.fixed.clear();
+    movable.free = vec!["J2".into()];
+    assert!(lower_placement(&pcb, &movable).is_ok());
+}
+
+#[test]
+fn held_parts_the_input_itself_stacks_are_not_refused() {
+    // The designer's own stack (alternative footprints on one place): both
+    // held where the input has them, pads of other nets on each other.
+    let stacked =
+        parse(&encode(&two_held_connectors(["SDA", "SCL"])).replace("(at 13 10)", "(at 10 10)"))
+            .unwrap();
+    let config = KiCadBoardPlacerConfig {
+        fixed: vec!["J1".into(), "J2".into()],
+        ..Default::default()
+    };
+    assert!(lower_placement(&stacked, &config).is_ok());
+    // Also where the request places another part: R1 moves, J1 and J2 stay.
+    let other = KiCadBoardPlacerConfig {
+        fixed: vec!["J1".into(), "J2".into()],
+        ..held_with(r#"{"version":1,"place":[{"part":"R1","x":22,"y":5,"origin":"absolute"}]}"#)
+    };
+    assert!(lower_placement(&stacked, &other).is_ok());
+    // A part the previous run placed (`kept_poses`) is not the request's
+    // hold: a place onto it is the continuing layout's to resolve.
+    let pcb = two_held_connectors(["SDA", "SCL"]);
+    let kept = KiCadBoardPlacerConfig {
+        fixed: Vec::new(),
+        kept_poses: vec!["J2".into()],
+        ..held_with(r#"{"version":1,"place":[{"part":"J1","x":13,"y":10,"origin":"absolute"}]}"#)
+    };
+    let lowered = lower_placement(&pcb, &kept).unwrap();
+    let j2 = lowered
+        .references
+        .iter()
+        .position(|name| name == "J2")
+        .unwrap();
+    assert!(lowered.problem.components[j2].fixed);
 }

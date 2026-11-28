@@ -1157,13 +1157,27 @@ pub fn clamp_center(problem: &Problem, index: usize, center: &mut Point, half: P
     }
 }
 
-/// Search tolerates this much relation error for grid snapping.
+/// The one tolerance of every distance limit a relation states (`near`'s
+/// `max_mm`, `apart`'s minimum, a `relative` gap), mm: half a step of the
+/// 0.1 mm grid the placer's last levels snap origins to
+/// (`relaxation_levels`' `fine`), which is how far snapping a pose to that
+/// grid moves it along an axis. A limit missed by no more than this is
+/// kept: the search (`relation_violation`), the reports (`report`,
+/// `near_limit_kept`) and through them the verdict and the eligibility of
+/// a previous board's poses all decide by `limit_kept`, so no stage calls
+/// missed what the search itself took as kept and did not try to improve.
 pub const RELATION_TOLERANCE: f64 = 0.05;
 
-/// How far (mm) a relation is missed.
+/// Whether a limit missed by `violation` mm (0 where it holds exactly)
+/// counts as kept: the one predicate, see `RELATION_TOLERANCE`.
+pub fn limit_kept(violation: f64) -> bool {
+    violation <= RELATION_TOLERANCE
+}
+
+/// How far (mm) a relation is missed: 0 where `limit_kept`.
 pub fn relation_violation(problem: &Problem, poses: &[Pose], relation: &Relation) -> f64 {
     let violation = raw_relation_violation(problem, poses, relation);
-    if violation <= RELATION_TOLERANCE {
+    if limit_kept(violation) {
         0.0
     } else {
         violation
@@ -1593,10 +1607,11 @@ pub struct PadNearStatus {
     pub refinable: bool,
 }
 
-/// KiCad geometry is stored in integer nanometres. The strict comparison
-/// allows one nanometre between the modeled and emitted coordinates.
+/// Whether a measured `distance` keeps the `limit` of a `near` request:
+/// `limit_kept` of its excess, computed as `raw_relation_violation`
+/// computes it, so a report's row and the search agree to the last bit.
 pub fn near_limit_kept(distance: f64, limit: f64) -> bool {
-    distance <= limit + 0.000_001
+    limit_kept((distance - limit).max(0.0))
 }
 
 /// Count missed explicit pad limits, then sum their unrounded overages.
@@ -2055,6 +2070,27 @@ mod nearest_tests {
             let scale = 10f64.powi((next() * 8.0) as i32 - 4);
             let (x, y) = (next() * scale, next() * scale * next());
             assert!(x.hypot(y) >= x.max(y), "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_limit_is_kept_by_one_predicate_at_one_tolerance() {
+        // The trial of 2026-11-28: limits its own template wrote, parts
+        // snapped to the grid, "missed" by microns in the verdict.
+        assert!(near_limit_kept(1.504778, 1.5));
+        assert!(near_limit_kept(1.6025, 1.6));
+        assert!(near_limit_kept(1.5, 1.5) && near_limit_kept(0.3, 1.5));
+        assert!(!near_limit_kept(1.56, 1.5));
+        // The search and the report cannot disagree: both are `limit_kept`
+        // of the same excess.
+        let mut next = numbers(3);
+        for _ in 0..100_000 {
+            let limit = next() * 10.0;
+            let distance = limit + (next() - 0.5) * 0.2;
+            let excess = (distance - limit).max(0.0);
+            let search_keeps = excess <= RELATION_TOLERANCE;
+            assert_eq!(near_limit_kept(distance, limit), search_keeps);
+            assert_eq!(limit_kept(excess), search_keeps);
         }
     }
 

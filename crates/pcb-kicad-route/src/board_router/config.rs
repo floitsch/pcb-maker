@@ -291,7 +291,14 @@ pub struct KiCadBoardRouterConfig {
     pub cleanup_seconds: Option<f64>,
     /// Route every attempt this many ways at once (the deterministic order
     /// plus perturbed orders, in parallel) and keep the best: fewest open
-    /// connections, then vias, then copper. `None`/1: one way.
+    /// connections, then vias, then copper. `None`/1: one way. In a layout
+    /// more than one turns the placement race off: the placer makes its
+    /// own `tuning.placement_seeds` placements (3) instead of the race's
+    /// `tuning.congestion_candidates` (16), keeps its pick without ranking
+    /// or probing the others, and routes that one placement this many
+    /// ways (the layout says so in its log). The race decides more than
+    /// the router's order does (docs/experiments/race-seeds.md): leave
+    /// `seeds` unset for a layout.
     #[serde(default)]
     pub seeds: Option<usize>,
     /// A finer lattice is only tried when the routing time projected from

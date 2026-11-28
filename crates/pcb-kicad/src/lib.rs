@@ -97,8 +97,8 @@ pub use board_router::{
 pub use board_router::{
     KiCadRouteReuse, KiCadRouteReuseFinding, KiCadRouteReuseFindingItem, KiCadRouteReusePartialNet,
     KiCadRouteReuseSource, check_reused_copper, check_route_reuse, prepare_route_reuse,
-    prepare_route_reuse_for_project, prepare_route_reuse_from, read_route_reuse,
-    route_kicad_board_reusing, route_reuse_trial_budget,
+    prepare_route_reuse_for_project, prepare_route_reuse_from, prepare_route_reuse_withholding,
+    read_route_reuse, route_kicad_board_reusing, route_reuse_trial_budget,
 };
 pub use cost::{KiCadCost, KiCadFabQuote};
 pub use fill_handoff::{add_kicad_parallel_feed, shorten_kicad_decoupling_path};

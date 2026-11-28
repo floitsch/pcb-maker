@@ -153,17 +153,27 @@ list every constraint:
 ]
 ```
 
-An explicit body-to-pin `near` row reports the measured
-`distance_mm` and checks the requested `max_mm` with a 1 nm numerical
-allowance. On a miss, `violation_mm` is the excess over the requested
-limit. The placement search still allows 0.05 mm for grid snapping.
+A distance limit (`near`'s `max_mm`, `apart`'s `min_mm`, a `relative`
+gap) is kept when it is missed by at most 0.05 mm: half a step of the
+0.1 mm grid the placer's last levels snap a part's origin to, which is how
+far snapping moves a part along an axis. It is one predicate
+(`pcb_placer::constraints::limit_kept`) and it decides everywhere: in the
+placement search, in every `constraints[]` row of `board-placer.json` and
+`board-layout.json`, in the verdict and its exit code, and where
+`--reuse-routes` asks whether a previous pose still keeps the current
+constraints. So `max_mm` 1.5 with a part at 1.5048 mm is `satisfied`, and
+one at 1.56 mm is missed everywhere. `distance_mm` is always the measured
+distance; `violation_mm` is 0 on a kept row and the excess over the
+requested limit on a missed one. If a limit must hold to the micron, ask
+for 0.05 mm less.
 
-Pad-to-pad rows report `distance_mm` and a `pad_near` object with both pad
-identities, the unrounded distance, the requested limit and any overage.
-The centres follow each footprint's orientation and side. Placement and
-layout verdicts use `pad_near.satisfied`, with the same 1 nm allowance.
-The placement race and routing nudges preserve pad pairs that already
-meet their limit. Other relation types retain their existing tolerances.
+An explicit body-to-pin `near` row reports the measured `distance_mm`
+unrounded. Pad-to-pad rows report `distance_mm` and a `pad_near` object
+with both pad identities, the unrounded distance, the requested limit, the
+unrounded `overage_mm` (it can be positive on a kept row, up to the
+tolerance) and `satisfied`, the same answer as the row's. The centres
+follow each footprint's orientation and side. The placement race and
+routing nudges preserve pad pairs that already meet their limit.
 
 A missed numeric body-to-pin or pad-to-pin request may also have a
 `near_geometry` object. `minimum_at_target_pose_mm` is a lower bound
@@ -218,6 +228,25 @@ than its part, a `row` longer than the outline in every way it may turn, or
 parts held at one edge (each too deep to stand two behind each other) that
 need more length than that edge has. With an outline sized from the parts
 (`"outline": {}`) the outline checks are left out: the layout grows it.
+
+A `place` that shorts two held parts is such a constraint too: a part
+held at `x`, `y` elsewhere than the board has it, with a pad on a pad of
+another held part (`fixed`, placed, locked, at the edge), the two pads on
+different nets. Both parts stay where they are held, so no placement can
+undo it and the board could not be built: `place-kicad-board` and
+`layout-kicad-board` end with exit 2 (`usage_error`) before placing
+anything. The message names both parts and the first pad pair with their
+nets, counts the pairs, and, where the part keeps its angle, says how far
+it can go from its position on the board towards the place asked before
+pads of two nets touch (found in 0.05 mm steps; a board that passes DRC
+needs the copper clearance less):
+`` `place` puts J1 at (77.390, 129.490), 5.00 mm from where the board has it, and there its pads lie on pads of J3 on other nets (...); both parts are held, so the board would short: towards that place J1 can move 0.45 mm before pads of two nets touch (less the copper clearance) ``.
+Pads of one net on each other are joined, not shorted, and pass. So do
+held parts the input board itself stacks (alternative footprints on one
+place, a part under a socket): they are the board's own, reported under
+"review held placement" in the verdict as before, whether their
+courtyards, silkscreen or pads overlap. Only what the request's `place`
+adds is refused.
 
 ## What pcb-maker adds by itself
 

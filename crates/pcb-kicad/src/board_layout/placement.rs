@@ -66,9 +66,18 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     // The pre-ranking ranks more of the placer's seeds than the race
     // could probe, only where the race runs: one router seed, no pin
     // swaps.
-    let pre_ranking = pre_ranks(config, router_config);
+    // (A layout continuing a previous board places the few parts that
+    // do not keep their poses: no race follows, so no seeds to rank.)
+    let continuing = config
+        .incremental_reuse
+        .as_ref()
+        .is_some_and(|plan| plan.status == "planned");
+    let pre_ranking = pre_ranks(config, router_config) && !continuing;
     if pre_ranking {
         placer_config.tuning.placement_seeds = race_placement_seeds(config, &placer_config);
+    }
+    if let Some(line) = router_seeds_note(ctx.seeds, config, &placer_config) {
+        eprintln!("{line}");
     }
     let placement = crate::board_placer::place_kicad_board_with_rear_retry(
         ctx.source_directory,
@@ -121,6 +130,26 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
         placement,
         placer_config,
         outline_sizing,
+    })
+}
+
+/// What the router's `seeds` cost a layout, for its log: with more than
+/// one the placement race does not run (`pre_ranks`, `race_and_route`),
+/// which an agent setting a router option does not expect (the trial of
+/// 2026-11-28: `"seeds": 3` gave `3 seeds kept of 3 run` against 16).
+/// `None` with one router seed, where the race runs.
+pub(super) fn router_seeds_note(
+    seeds: u64,
+    config: &KiCadBoardLayoutConfig,
+    placer_config: &KiCadBoardPlacerConfig,
+) -> Option<String> {
+    (seeds > 1).then(|| {
+        format!(
+            "layout: router seeds {seeds}: no placement race: the placer makes {} placement(s) and its pick is routed {seeds} ways; with one router seed (\"seeds\" unset) the race ranks {} placements and probes the best {}",
+            placer_config.tuning.placement_seeds,
+            race_placement_seeds(config, placer_config),
+            config.tuning.congestion_probes,
+        )
     })
 }
 
@@ -292,6 +321,33 @@ pub(super) fn write_placement_without_copper(
 #[cfg(test)]
 mod readback_tests {
     use super::*;
+
+    #[test]
+    fn router_seeds_say_that_they_cost_the_placement_race() {
+        let config = KiCadBoardLayoutConfig::default();
+        let placer_config = KiCadBoardPlacerConfig::default();
+        // One router seed: the race runs, nothing to say.
+        assert_eq!(router_seeds_note(1, &config, &placer_config), None);
+        let note = router_seeds_note(3, &config, &placer_config).unwrap();
+        assert!(
+            note.starts_with(
+                "layout: router seeds 3: no placement race: the placer makes 3 placement(s)"
+            ),
+            "{note}"
+        );
+        assert!(
+            note.contains("ranks 16 placements and probes the best 3"),
+            "{note}"
+        );
+        // The coupling itself: with router seeds the layout does not ask
+        // the placer for the race's candidates.
+        let seeded = KiCadBoardRouterConfig {
+            seeds: Some(3),
+            ..Default::default()
+        };
+        assert!(pre_ranks(&config, &KiCadBoardRouterConfig::default()));
+        assert!(!pre_ranks(&config, &seeded));
+    }
 
     #[test]
     fn board_only_addition_keeps_its_authored_hold_after_placement_readback() {

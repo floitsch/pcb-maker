@@ -32,6 +32,8 @@ pub use additive_repair::LayoutOpenRepair;
 mod candidates;
 mod generated_pad_via;
 pub use generated_pad_via::LayoutGeneratedPadViaRecovery;
+mod incremental;
+pub use incremental::{KiCadIncrementalReuse, KiCadReplacedPart};
 mod ladder;
 mod moves;
 mod near_copper;
@@ -59,6 +61,12 @@ pub struct KiCadBoardLayoutConfig {
     /// A previous board named by the command for a guarded reuse trial.
     #[serde(skip)]
     pub reuse_routes: Option<PathBuf>,
+    /// What a layout continuing the previous board (`reuse_routes`)
+    /// decided about its parts (`incremental::plan`): `planned` while
+    /// that layout runs, `fallback` or `skipped` in the layout from
+    /// nothing that follows, for its report.
+    #[serde(skip)]
+    pub incremental_reuse: Option<KiCadIncrementalReuse>,
     /// Inferred body spacing can use the usual courtyard model for a trial.
     #[serde(skip)]
     pub body_near_inferred_spacing: bool,
@@ -447,6 +455,7 @@ impl Default for KiCadBoardLayoutConfig {
     fn default() -> Self {
         Self {
             reuse_routes: None,
+            incremental_reuse: None,
             body_near_inferred_spacing: false,
             moves: 40,
             polish_seconds: 60.0,
@@ -692,6 +701,10 @@ pub struct KiCadRouteReusePlacement {
     pub saved_routable_nets: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The layout that continues the previous board: the parts it kept
+    /// and placed anew, and whether its board was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incremental: Option<KiCadIncrementalReuse>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1495,6 +1508,15 @@ fn race_lines_probe(
 /// its own (`setup`, `placement`, `candidates`, `race`, `moves`, `polish`,
 /// `write`, `ladder`, `report`); this is their order, and what one hands
 /// the next.
+///
+/// With a previous board (`reuse_routes`) the layout first continues that
+/// board (`incremental`, `reuse::try_reuse`): the parts whose previous
+/// poses still hold keep them, the placer places the others around them,
+/// the nets whose pads did not move keep their copper where KiCad finds
+/// it legal on the current board, and the rest is routed. That board is
+/// kept when KiCad finds nothing new on it and no more unconnected items
+/// than on the previous board. Otherwise the layout starts over from
+/// nothing with the work that is left, as without a previous board.
 pub fn layout_kicad_board(
     source_directory: &Path,
     board_id: &str,
@@ -1502,6 +1524,151 @@ pub fn layout_kicad_board(
     config: &KiCadBoardLayoutConfig,
     router_config: &KiCadBoardRouterConfig,
 ) -> Result<KiCadBoardLayoutResult, String> {
+    let Some(prior) = &config.reuse_routes else {
+        return layout_once(
+            source_directory,
+            board_id,
+            output_directory,
+            config,
+            router_config,
+        )
+        .map(Once::done);
+    };
+    if output_directory.exists() {
+        return Err(format!(
+            "output directory {} already exists",
+            output_directory.display()
+        ));
+    }
+    let mut config = config.clone();
+    match incremental::plan(
+        source_directory,
+        board_id,
+        output_directory,
+        &config,
+        router_config,
+        prior,
+    ) {
+        Ok(Ok(plan)) => {
+            let mut report = plan
+                .config
+                .incremental_reuse
+                .clone()
+                .expect("a plan carries its report");
+            eprintln!("{}", incremental::decision_line(&report));
+            let attempt = layout_once(
+                &plan.input,
+                board_id,
+                output_directory,
+                &plan.config,
+                router_config,
+            );
+            plan.remove();
+            let (reason, work) = match attempt {
+                Ok(Once::Done(result)) => return Ok(*result),
+                Ok(Once::Refused { reason, work }) => (reason, work),
+                // What the attempt could not do the layout from nothing
+                // may; an input it refuses is refused there again.
+                Err(reason) => (reason, 0.0),
+            };
+            report.status = "fallback".into();
+            report.reason = Some(reason);
+            report.work_seconds = work;
+            eprintln!(
+                "layout: reuse: the board is laid out from nothing ({}); {work:.0} s of work spent, {:.0} s left",
+                report.reason.as_deref().unwrap_or_default(),
+                (config.total_seconds - work).max(0.0)
+            );
+            config.total_seconds = (config.total_seconds - work).max(0.0);
+            config.incremental_reuse = Some(report);
+            // The attempt's files stay beside the layout's, for its report.
+            let attempt_directory = attempt_directory(output_directory);
+            if output_directory.exists() {
+                let _ = fs::remove_dir_all(&attempt_directory);
+                fs::rename(output_directory, &attempt_directory).map_err(|error| {
+                    format!(
+                        "failed to set the reuse attempt aside in {}: {error}",
+                        attempt_directory.display()
+                    )
+                })?;
+            }
+            let result = layout_once(
+                source_directory,
+                board_id,
+                output_directory,
+                &config,
+                router_config,
+            );
+            if attempt_directory.exists() && output_directory.is_dir() {
+                let _ = fs::rename(&attempt_directory, output_directory.join("reuse-attempt"));
+            }
+            result.map(Once::done)
+        }
+        Ok(Err(skipped)) => {
+            eprintln!(
+                "layout: reuse: {}: the board is laid out from nothing",
+                skipped.reason.as_deref().unwrap_or_default()
+            );
+            config.incremental_reuse = Some(skipped);
+            layout_once(
+                source_directory,
+                board_id,
+                output_directory,
+                &config,
+                router_config,
+            )
+            .map(Once::done)
+        }
+        // The layout from nothing reports what is wrong with the input.
+        Err(_) => layout_once(
+            source_directory,
+            board_id,
+            output_directory,
+            &config,
+            router_config,
+        )
+        .map(Once::done),
+    }
+}
+
+/// Where a refused reuse attempt's files wait while the layout from
+/// nothing runs: beside the output directory.
+fn attempt_directory(output_directory: &Path) -> PathBuf {
+    let name = output_directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "layout".into());
+    output_directory.with_file_name(format!("{name}.reuse-attempt"))
+}
+
+/// What one pass of the layout's stages ends with: its result, or (a
+/// layout continuing a previous board only) the refusal of that board
+/// with the work spent on it.
+enum Once {
+    Done(Box<KiCadBoardLayoutResult>),
+    Refused { reason: String, work: f64 },
+}
+
+impl Once {
+    /// The result of a pass that cannot be refused.
+    fn done(self) -> KiCadBoardLayoutResult {
+        match self {
+            Once::Done(result) => *result,
+            Once::Refused { reason, .. } => {
+                unreachable!("only a continuing layout is refused: {reason}")
+            }
+        }
+    }
+}
+
+/// The layout's stages, once, in `output_directory` (`layout_kicad_board`).
+fn layout_once(
+    source_directory: &Path,
+    board_id: &str,
+    output_directory: &Path,
+    config: &KiCadBoardLayoutConfig,
+    router_config: &KiCadBoardRouterConfig,
+) -> Result<Once, String> {
     let (mut ctx, mut ledger) = setup::prepare(
         source_directory,
         board_id,
@@ -1553,6 +1720,10 @@ pub fn layout_kicad_board(
                 ledger.pool_excess,
             );
             let layout_work = ledger.work;
+            let mut reuse_placement = trial.placement;
+            if let Some(plan) = &mut reuse_placement.incremental {
+                plan.work_seconds = ledger.clock();
+            }
             return report::finish_report(
                 &ctx,
                 &mut ledger,
@@ -1570,10 +1741,27 @@ pub fn layout_kicad_board(
                     layout_work,
                     final_ladder_budget_seconds: None,
                     routed: warmed.routed,
-                    route_reuse_placement: Some(trial.placement),
+                    route_reuse_placement: Some(reuse_placement),
                     prepublished_fill: warmed.prepublished_fill,
                 },
-            );
+            )
+            .map(|result| Once::Done(Box::new(result)));
+        }
+        // A layout continuing the previous board ends here where that
+        // board is refused: the layout from nothing is another pass.
+        if config
+            .incremental_reuse
+            .as_ref()
+            .is_some_and(|plan| plan.status == "planned")
+        {
+            return Ok(Once::Refused {
+                reason: trial
+                    .evidence
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "the previous board's copper was not kept".into()),
+                work: ledger.clock(),
+            });
         }
         (Some(trial.evidence), Some(trial.placement))
     } else {
@@ -1720,6 +1908,7 @@ pub fn layout_kicad_board(
             prepublished_fill: None,
         },
     )
+    .map(|result| Once::Done(Box::new(result)))
 }
 
 #[cfg(test)]

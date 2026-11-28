@@ -487,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn tolerated_numeric_pad_misses_cannot_enter_the_routing_race() {
+    fn numeric_pad_misses_cannot_enter_the_routing_race() {
         let mut problem = pad_pair_problem();
         let anchor = problem.poses[0];
         let near = |max| Relation::PadNear {
@@ -499,7 +499,8 @@ mod tests {
         problem.constraints.relations = vec![near(Some(6.0))];
         let alternatives = [
             (
-                vec![anchor, pose(16.005814, 10.0, 0.0)],
+                // 6.06 mm at a limit of 6: beyond the placer's tolerance.
+                vec![anchor, pose(16.06, 10.0, 0.0)],
                 relaxation(false, 0),
                 0.0,
             ),

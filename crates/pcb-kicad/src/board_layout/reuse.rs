@@ -7,8 +7,19 @@ use super::*;
 use crate::board_placer::LoweredPlacement;
 use crate::board_router::{
     KiCadRouteReuse, RouteReuseIdentities, check_reused_copper, prepare_route_reuse_for_project,
-    read_route_reuse, route_reuse_trial_budget,
+    prepare_route_reuse_withholding, read_route_reuse, route_reuse_trial_budget,
 };
+
+/// The share of the layout's remaining work the route of a layout that
+/// continues a previous board may take (`incremental`): it is the layout's
+/// route where it is kept, not a side trial, and a refusal still leaves
+/// the layout from nothing most of the budget.
+const INCREMENTAL_ROUTE_SHARE: f64 = 0.2;
+
+/// KiCad checks a continuing layout's trial may need beside its route's
+/// own: the input, the input with the prior copper, the routed board and
+/// the previous board.
+const INCREMENTAL_CHECKS: f64 = 4.0;
 
 pub(super) struct Warmed {
     pub pcb: Expr,
@@ -163,7 +174,20 @@ fn offered_placement(
     // A re-lowering at new coordinates can make an off-board footprint
     // fixed by default. Check the poses against the original movable parts,
     // outline and constraints, using the positions as they will be written.
-    validate_placement(original, &lowered.problem.poses)?;
+    let missed = missed_constraints(original, &lowered.problem.poses);
+    if !missed.is_empty() {
+        return Err(format!(
+            "previous poses miss current constraints ({})",
+            missed.join(", ")
+        ));
+    }
+    let illegal = illegal_parts(original, &lowered.problem.poses);
+    if !illegal.is_empty() {
+        return Err(format!(
+            "previous poses conflict with the current board geometry ({})",
+            illegal.join(", ")
+        ));
+    }
     relaxation.apply(&mut lowered.problem);
     for (component, initial) in lowered
         .problem
@@ -181,30 +205,22 @@ fn offered_placement(
     }))
 }
 
-fn validate_placement(lowered: &LoweredPlacement, poses: &[placer::Pose]) -> Result<(), String> {
-    let missed: Vec<_> = report::constraints_at(lowered, poses, None)
+/// The constraints `poses` miss, each as `kind part`, by the predicate
+/// every other judge of a constraint uses (`requirement_satisfied`).
+fn missed_constraints(lowered: &LoweredPlacement, poses: &[placer::Pose]) -> Vec<String> {
+    report::constraints_at(lowered, poses, None)
         .into_iter()
         .filter(|status| !status.requirement_satisfied())
         .map(|status| format!("{} {}", status.kind, status.part))
-        .collect();
-    if !missed.is_empty() {
-        return Err(format!(
-            "previous poses miss current constraints ({})",
-            missed.join(", ")
-        ));
-    }
-    let illegal = placer::legal::illegal_components(&lowered.problem, poses);
-    if !illegal.is_empty() {
-        let parts = illegal
-            .iter()
-            .map(|&index| lowered.references[index].as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "previous poses conflict with the current board geometry ({parts})"
-        ));
-    }
-    Ok(())
+        .collect()
+}
+
+/// The parts that are not legal at `poses`.
+fn illegal_parts(lowered: &LoweredPlacement, poses: &[placer::Pose]) -> Vec<String> {
+    placer::legal::illegal_components(&lowered.problem, poses)
+        .iter()
+        .map(|&index| lowered.references[index].clone())
+        .collect()
 }
 
 /// At most one trial consumes a fixed, small part of the remaining work.
@@ -224,32 +240,49 @@ pub(super) fn try_reuse(
     attached_marks: &[String],
 ) -> Result<Trial, String> {
     let previous = read_route_reuse(prior_path).map_err(crate::exit::input_error)?;
+    // A layout continuing the previous board (`incremental::plan`): the
+    // placement already has the kept parts at their previous poses.
+    let incremental = ctx
+        .config
+        .incremental_reuse
+        .as_ref()
+        .filter(|plan| plan.status == "planned");
     let mut placement = KiCadRouteReusePlacement {
-        moved_to_previous: 0,
+        moved_to_previous: incremental.map_or(0, |plan| plan.moved_to_previous),
         relocated_new_footprints: 0,
         saved_routable_nets: None,
         reason: None,
         work_seconds: 0.0,
+        incremental: ctx.config.incremental_reuse.clone(),
     };
-    let pose_work = placer::work();
-    let repair_work = (route_reuse_trial_budget(ledger.left(ctx.work_deadline)).min(0.5)
-        * placer::work_per_second()) as u64;
-    let offer = offered_placement(
-        &previous.board,
-        pcb,
-        problem,
-        placer_config,
-        relaxation,
-        repair_work,
-    );
-    placement.work_seconds =
-        placer::work().saturating_sub(pose_work) as f64 / placer::work_per_second();
-    ledger.work += placement.work_seconds;
-    let offered = match offer {
-        Ok(offer) => offer,
-        Err(reason) => {
-            placement.reason = Some(reason);
-            None
+    let offered = if incremental.is_some() {
+        None
+    } else {
+        let pose_work = placer::work();
+        let repair_work = (route_reuse_trial_budget(ledger.left(ctx.work_deadline)).min(0.5)
+            * placer::work_per_second()) as u64;
+        let offer = offered_placement(
+            &previous.board,
+            pcb,
+            problem,
+            placer_config,
+            relaxation,
+            repair_work,
+        );
+        placement.work_seconds =
+            placer::work().saturating_sub(pose_work) as f64 / placer::work_per_second();
+        ledger.work += placement.work_seconds;
+        match offer {
+            Ok(offer) => offer,
+            Err(reason) => {
+                // Every previous pose at once did not fit: the trial goes
+                // on with the placement just made, and says so.
+                eprintln!(
+                    "layout: reuse: the previous poses are not taken ({reason}); the trial keeps the copper of the nets whose pads the new placement left in place"
+                );
+                placement.reason = Some(reason);
+                None
+            }
         }
     };
     let (mut candidate, problem) = if let Some(offer) = offered {
@@ -272,16 +305,44 @@ pub(super) fn try_reuse(
     )?;
     evidence.remaining_budget_seconds = ledger.left(ctx.work_deadline).max(0.0);
     let started = std::time::Instant::now();
-    let budget = route_reuse_trial_budget(evidence.remaining_budget_seconds);
+    // A side trial takes a small part of the work, its checks included; a
+    // continuing layout's route takes its share, its checks beside it.
+    let checks = if incremental.is_some() {
+        INCREMENTAL_CHECKS
+    } else {
+        2.0
+    };
+    let budget = if incremental.is_some() {
+        INCREMENTAL_ROUTE_SHARE * evidence.remaining_budget_seconds + checks * ctx.check_seconds
+    } else {
+        route_reuse_trial_budget(evidence.remaining_budget_seconds)
+    };
     let mut trial = Trial {
         accepted: None,
         evidence,
         placement,
     };
-    let Some(borrowed) = borrowed else {
+    let Some(mut borrowed) = borrowed else {
+        eprintln!(
+            "layout: reuse: no trial ({})",
+            trial
+                .evidence
+                .reason
+                .as_deref()
+                .unwrap_or("no prior copper")
+        );
         return Ok(trial);
     };
+    eprintln!(
+        "layout: reuse: prior copper offered on {} net(s) ({} segments, {} arcs, {} vias; not offered: {}); the trial may take {budget:.0} s of work",
+        trial.evidence.matched_nets.len(),
+        trial.evidence.segments,
+        trial.evidence.arcs,
+        trial.evidence.vias,
+        skipped_summary(&trial.evidence),
+    );
     let reject = |trial: &mut Trial, reason: String| {
+        eprintln!("layout: reuse: fallback: {reason}");
         trial.evidence.status = "fallback".into();
         trial.evidence.reason = Some(reason);
     };
@@ -296,16 +357,31 @@ pub(super) fn try_reuse(
         );
         return Ok(trial);
     }
-    if budget <= 3.0 * ctx.check_seconds + 1.0 || ctx.wall_passed() {
+    if budget <= (checks + 1.0) * ctx.check_seconds + 1.0 || ctx.wall_passed() {
         reject(
             &mut trial,
             "too little layout budget for routing and native checks".into(),
         );
         return Ok(trial);
     }
-    if let Err(reason) = validate_placement(&problem, &problem.problem.poses) {
-        reject(&mut trial, reason);
-        return Ok(trial);
+    // The placement the trial routes is the layout's own (the previous
+    // poses were checked where they were offered, `offered_placement`; a
+    // continuing layout's kept parts lie as the previous run's legality
+    // left them, and the placer placed the rest): a constraint it misses
+    // is the placement's to report, as on a layout without reuse, and no
+    // reason to drop the copper. Parts without a legal place are.
+    if incremental.is_none() {
+        let illegal = illegal_parts(&problem, &problem.problem.poses);
+        if !illegal.is_empty() {
+            reject(
+                &mut trial,
+                format!(
+                    "the placement the trial would route has parts without a legal place ({})",
+                    illegal.join(", ")
+                ),
+            );
+            return Ok(trial);
+        }
     }
     let work_before_trial = ledger.work;
     let scratch = ctx.output_directory.join("reuse");
@@ -353,6 +429,74 @@ pub(super) fn try_reuse(
         trial.evidence.remaining_budget_seconds = ledger.left(ctx.work_deadline).max(0.0);
         return Ok(trial);
     }
+    // A continuing layout: KiCad checks the board with the prior copper
+    // before anything is routed. What it finds there and not on the board
+    // without that copper, the prior copper causes (a track under a part
+    // that moved): the nets it names give their copper up and are routed
+    // anew, every other net keeps its own.
+    if incremental.is_some() {
+        let seeded_report = scratch.join("seeded-drc.json");
+        ledger.work += ledger.checks.add(1);
+        let blamed = trial
+            .evidence
+            .write_drc(&staged, ctx.board_id, &seeded_report)
+            .and_then(|()| KiCadRouteReuse::blamed_nets(&baseline_report, &seeded_report));
+        let withheld = match blamed {
+            Ok((nets, unnamed)) => {
+                if unnamed > 0 {
+                    eprintln!(
+                        "layout: reuse: {unnamed} new finding(s) of the board with the prior copper name no net; the check of the routed board decides on them"
+                    );
+                }
+                nets
+            }
+            Err(reason) => {
+                reject(&mut trial, reason);
+                trial.evidence.trial_work_seconds = ledger.work - work_before_trial;
+                trial.evidence.remaining_budget_seconds = ledger.left(ctx.work_deadline).max(0.0);
+                return Ok(trial);
+            }
+        };
+        if !withheld.is_empty() {
+            let (narrowed, mut evidence) = prepare_route_reuse_withholding(
+                &previous,
+                &candidate,
+                Some(&ctx.placed_board),
+                &ctx.router_config,
+                &withheld,
+            )?;
+            evidence.native_checks = trial.evidence.native_checks;
+            evidence.native_check_wall_seconds = trial.evidence.native_check_wall_seconds;
+            evidence.baseline_schematic_parity_by_type =
+                trial.evidence.baseline_schematic_parity_by_type.clone();
+            eprintln!(
+                "layout: reuse: KiCad finds the prior copper of {} net(s) in conflict with the current board ({}): they are routed anew, {} net(s) keep their copper",
+                evidence.withheld_nets.len(),
+                shown(&evidence.withheld_nets, 8),
+                evidence.matched_nets.len(),
+            );
+            trial.evidence = evidence;
+            let Some(narrowed) = narrowed else {
+                reject(
+                    &mut trial,
+                    "KiCad finds every net's prior copper in conflict with the current board"
+                        .into(),
+                );
+                trial.evidence.trial_work_seconds = ledger.work - work_before_trial;
+                trial.evidence.remaining_budget_seconds = ledger.left(ctx.work_deadline).max(0.0);
+                return Ok(trial);
+            };
+            borrowed = narrowed;
+            if let Err(error) = fs::write(&staged_board, format!("{}\n", encode(&borrowed))) {
+                reject(&mut trial, format!("cannot stage route reuse: {error}"));
+                return Ok(trial);
+            }
+        } else {
+            eprintln!(
+                "layout: reuse: KiCad finds no conflict between the prior copper and the current board"
+            );
+        }
+    }
     let mut router = ctx.router_config.clone();
     // KiCad loaded the exact staged input artwork. Preserve valid auxiliary
     // layers even when those layers are absent from its enabled layer table.
@@ -362,11 +506,15 @@ pub(super) fn try_reuse(
         && ledger.left(ctx.work_deadline) > budget + 2.0 * ctx.check_seconds;
     // The standalone ladder allows a 5% work tolerance. Keep its full
     // bound within the trial's share of this layout's remaining budget.
-    router.ladder_budget_seconds = Some((budget - 2.0 * ctx.check_seconds) / 1.05);
+    router.ladder_budget_seconds = Some((budget - checks * ctx.check_seconds) / 1.05);
+    eprintln!(
+        "layout: reuse: routing what the kept copper leaves open ({:.0} s of work at most)",
+        (budget - checks * ctx.check_seconds) / 1.05
+    );
     let mut routed = match route_kicad_board(&staged, ctx.board_id, &routed_dir, &router) {
         Ok(routed) => routed,
         Err(reason) => {
-            ledger.work += budget - 2.0 * ctx.check_seconds;
+            ledger.work += budget - checks * ctx.check_seconds;
             trial.evidence.trial_work_seconds = ledger.work - work_before_trial;
             trial.evidence.remaining_budget_seconds = ledger.left(ctx.work_deadline).max(0.0);
             reject(&mut trial, reason);
@@ -374,7 +522,11 @@ pub(super) fn try_reuse(
         }
     };
     ledger.checks.add(routed.kicad_checks_charged);
-    let review = if crate::board_router::router_open(&routed) != 0 || ctx.wall_passed() {
+    let router_open = crate::board_router::router_open(&routed);
+    // A side trial is kept only complete. A continuing layout's board may
+    // leave open what the previous board left open: KiCad's count on it
+    // must not exceed KiCad's count on the previous board.
+    let review = if ctx.wall_passed() || (incremental.is_none() && router_open != 0) {
         Err("the reuse trial did not route every connection within the layout budget".into())
     } else {
         check_reused_copper(&borrowed, &routed_board)
@@ -389,7 +541,42 @@ pub(super) fn try_reuse(
                 .evidence
                 .write_drc(&routed_dir, ctx.board_id, &trial_report)?;
         }
-        trial.evidence.compare_drc(&baseline_report, &trial_report)
+        if incremental.is_none() {
+            return trial.evidence.compare_drc(&baseline_report, &trial_report);
+        }
+        let open = KiCadRouteReuse::unconnected_in(&trial_report)?;
+        trial.evidence.unconnected = Some(open);
+        let allowed = if open == 0 {
+            0
+        } else {
+            // The previous board, checked in the current project.
+            let before = scratch.join("previous");
+            let before_report = scratch.join("previous-drc.json");
+            copy_directory_tree(&ctx.placed_directory, &before)?;
+            fs::copy(
+                previous.path(),
+                before.join(format!("{}.kicad_pcb", ctx.board_id)),
+            )
+            .map_err(|error| format!("cannot stage the previous board: {error}"))?;
+            ledger.work += ledger.checks.add(1);
+            trial
+                .evidence
+                .write_drc(&before, ctx.board_id, &before_report)?;
+            let allowed = KiCadRouteReuse::unconnected_in(&before_report)?;
+            trial.evidence.previous_unconnected = Some(allowed);
+            allowed
+        };
+        eprintln!(
+            "layout: reuse: the routed trial has {open} unconnected item(s) by KiCad{}",
+            if open == 0 {
+                String::new()
+            } else {
+                format!(", the previous board {allowed}")
+            }
+        );
+        trial
+            .evidence
+            .compare_drc_allowing(&baseline_report, &trial_report, allowed)
     });
     trial.evidence.trial_work_seconds = ledger.work - work_before_trial + routed.work_seconds;
     trial.evidence.remaining_budget_seconds =
@@ -411,6 +598,26 @@ pub(super) fn try_reuse(
     }
     trial.evidence.status = "accepted".into();
     trial.evidence.reason = None;
+    eprintln!(
+        "layout: reuse: accepted: {} net(s) keep their copper ({} segments, {} arcs, {} vias), {} unconnected item(s) by KiCad{}; {:.0} s of work in the trial",
+        trial.evidence.matched_nets.len(),
+        trial.evidence.segments,
+        trial.evidence.arcs,
+        trial.evidence.vias,
+        trial.evidence.unconnected.unwrap_or(0),
+        trial
+            .evidence
+            .previous_unconnected
+            .map_or(String::new(), |before| format!(
+                " ({before} on the previous board)"
+            )),
+        trial.evidence.trial_work_seconds,
+    );
+    if let Some(plan) = &mut trial.placement.incremental
+        && plan.status == "planned"
+    {
+        plan.status = "accepted".into();
+    }
     let scored = match crate::quality::score_kicad_board(&routed_dir, ctx.board_id) {
         Ok(scored) => scored,
         Err(reason) => {
@@ -422,7 +629,7 @@ pub(super) fn try_reuse(
     let first_route = report::FirstRoute {
         seconds: started.elapsed().as_secs_f64(),
         work_seconds: ledger.clock() + routed.work_seconds,
-        open: 0,
+        open: router_open,
         vias: scored.economy.vias,
         length_mm: scored.economy.track_length_mm,
     };
@@ -458,6 +665,33 @@ pub(super) fn try_reuse(
         prepublished_fill,
     });
     Ok(trial)
+}
+
+/// Why prior nets were not offered, `reason count` each.
+fn skipped_summary(evidence: &KiCadRouteReuse) -> String {
+    if evidence.skipped_nets.is_empty() {
+        return "none".into();
+    }
+    evidence
+        .skipped_nets
+        .iter()
+        .map(|(reason, count)| format!("{reason} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The first `limit` of `names`, and how many more there are.
+fn shown(names: &[String], limit: usize) -> String {
+    let mut text = names
+        .iter()
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > limit {
+        text.push_str(&format!(", {} more", names.len() - limit));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -517,7 +751,20 @@ mod tests {
         let proposed = |previous: &Expr| {
             offered_placement(previous, &current, &lowered, &config, &relaxation, 0)
         };
-        assert!(matches!(proposed(&old("13.005814")), Err(reason) if reason.contains("near C1")));
+        // 6.06 mm at a limit of 6 is a miss. 6.005814 mm (the trial of
+        // 2026-11-28's micron miss) is within the placer's tolerance: the
+        // previous pose is taken, as the verdict calls it kept.
+        assert!(matches!(proposed(&old("13.06")), Err(reason) if reason.contains("near C1")));
+        assert_eq!(
+            proposed(&old("13.005814"))
+                .unwrap()
+                .unwrap()
+                .problem
+                .problem
+                .poses[0]
+                .position,
+            [13.005814, 10.0]
+        );
         let off_board = parse(&encode(&old("-2")).replace("(at 7 10)", "(at -8 10)")).unwrap();
         assert!(matches!(proposed(&off_board), Err(reason) if reason.contains("board geometry")));
         let proposal = proposed(&old("13")).unwrap().unwrap();

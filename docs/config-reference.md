@@ -39,9 +39,9 @@ The environment variables are indexed in the hand-over
 | [Router report: rules from the project](#router-report-rules-from-the-project) | 20 | - | 9 | 20 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
-| [Placer settings](#placer-settings) | 37 | 29 | 8 | 37 | 23 |
+| [Placer settings](#placer-settings) | 38 | 29 | 9 | 38 | 23 |
 | [Placer settings: tuning](#placer-settings-tuning) | 24 | 24 | 0 | 24 | 22 |
-| [Layout settings](#layout-settings) | 17 | 13 | 4 | 17 | 8 |
+| [Layout settings](#layout-settings) | 18 | 13 | 5 | 18 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
 | [Layout settings: swappable entries](#layout-settings-swappable-entries) | 3 | 3 | 0 | 3 | 1 |
 | [Layout settings: free_dimension](#layout-settings-free_dimension) | 11 | 11 | 0 | 11 | 3 |
@@ -105,7 +105,7 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
 | `provisional_native_check_limit` (internal) | `Option<usize>` | unset (internal) | - | A native check limit for a reroute of already-checked provisional copper, where the caller reserves and charges the native work. |
 | `seeds_side_by_side` (internal) | `Option<usize>` | unset (internal) | - | How many seeds of one attempt route at once (memory; the number of seeds, and so the result, does not depend on it). |
 | `cleanup_seconds` (internal) | `Option<f64>` | unset (internal) | - | A cap on the clean-up's work budget (router `cleanup_seconds`; set by the layout for a narrow-signal attempt run alone, whose negotiation needs the work more than its length and vias do). |
-| `seeds` | `Option<usize>` | unset | router.md, placer.md | Route every attempt this many ways at once (the deterministic order plus perturbed orders, in parallel) and keep the best: fewest open connections, then vias, then copper. `None`/1: one way. |
+| `seeds` | `Option<usize>` | unset | router.md, placer.md | Route every attempt this many ways at once (the deterministic order plus perturbed orders, in parallel) and keep the best: fewest open connections, then vias, then copper. `None`/1: one way. In a layout more than one turns the placement race off: the placer makes its own `tuning.placement_seeds` placements (3) instead of the race's `tuning.congestion_candidates` (16), keeps its pick without ranking or probing the others, and routes that one placement this many ways (the layout says so in its log). The race decides more than the router's order does (docs/experiments/race-seeds.md): leave `seeds` unset for a layout. |
 | `refine_budget_seconds` | `Option<f64>` | unset | router.md | A finer lattice is only tried when the routing time projected from the previous attempt stays below this. Default: 240 s, a fifth of `ladder_budget_seconds` where that is more, and in a layout 0.4 of the work left before its end where that is more (a layout of 3000 s tries the finer lattice an attempt of up to about 900 s needs). Other ways of connecting the pours are tried whatever the time while connections are open. |
 | `ladder_budget_seconds` | `Option<f64>` | unset | router.md | No further attempt of any kind starts after the ladder has run this long (default 1200 s; in a layout the work left before its end, at most this where it is given): ColdFire from its schematic spent 50 min in three pour rungs with their seed retries. |
 | `ladder_work_ceiling` (internal) | `Option<f64>` | unset (internal) | - | A caller's reserved work limits the route ladder without switching it into layout continuation mode. The nominal recipe is unchanged. |
@@ -399,6 +399,7 @@ The placer config file of `place-kicad-board`, and the `placer` object of the la
 |---|---|---|---|---|
 | `fixed` | `Vec<String>` | `[]` | router.md, placer.md | References that must keep their pose, in addition to locked footprints, footprints without nets, and footprints on the board edge. |
 | `fixed_patterns` | `Vec<String>` | `[]` | placer.md | Glob patterns (`*` and `?`) of references that stay fixed. |
+| `kept_poses` (internal) | `Vec<String>` | `[]` (internal) | - | References a layout continuing a previous board (`--reuse-routes`) keeps at the poses the input has them: placed already, by the previous run. Held like `fixed` ones, but not the request's holds: the warnings about fixed parts on each other or on the board's marks leave them out, and the reports count them apart. |
 | `free` | `Vec<String>` | `[]` | placer.md | References that may move even though a default rule would fix them. |
 | `allow_back` | `Vec<String>` | unset | - | Reference patterns of movable front-side SMD footprints the placer may put on the back to relieve overcrowding, a same-side region conflict, or a single unplaced part. Defaults to empty. Explicit sides and held poses still apply. |
 | `signal_anchor_seed` | `bool` | unset | - | Try one placement seed with the initial pose of a movable, signal-dense footprint estimated from the held interfaces. |
@@ -473,6 +474,7 @@ The layout config file of `layout-kicad-board`: the settings an agent sets. Unkn
 | Key | Type | Default | Docs | Description |
 |---|---|---|---|---|
 | `reuse_routes` (internal) | `Option<PathBuf>` | unset (internal) | - | A previous board named by the command for a guarded reuse trial. |
+| `incremental_reuse` (internal) | `Option<KiCadIncrementalReuse>` | unset (internal) | - | What a layout continuing the previous board (`reuse_routes`) decided about its parts (`incremental::plan`): `planned` while that layout runs, `fallback` or `skipped` in the layout from nothing that follows, for its report. |
 | `body_near_inferred_spacing` (internal) | `bool` | `false` (internal) | - | Inferred body spacing can use the usual courtyard model for a trial. |
 | `plane_escape_budget` (internal) | `Option<f64>` | unset (internal) | - | Work explicitly reserved by the CLI from the declared total. `total_seconds` is the remaining budget for the ordinary layout. |
 | `terminal_launch_budget` (internal) | `Option<f64>` | unset (internal) | - | Work reserved from the declared total for one diagnosed pad-launch retry. |
