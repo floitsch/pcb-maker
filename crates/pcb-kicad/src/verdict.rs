@@ -1495,6 +1495,10 @@ pub struct KiCadRouteReuseOutcome {
     pub unconnected: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_unconnected: Option<usize>,
+    /// The nets with more unconnected items than on the previous board
+    /// (routed anew after the change and left open), each `[before, now]`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub added_unconnected: BTreeMap<String, [usize; 2]>,
     /// Layouts only: the parts kept at the previous board's poses and the
     /// parts placed anew, each with why (`status` `accepted`, `fallback`
     /// or `skipped`).
@@ -1536,6 +1540,7 @@ impl KiCadRouteReuseOutcome {
             withheld_nets: retained.map_or_else(Vec::new, |report| report.withheld_nets.clone()),
             unconnected: report.unconnected,
             previous_unconnected: report.previous_unconnected,
+            added_unconnected: report.added_unconnected.clone(),
             baseline_schematic_parity_by_type: report.baseline_schematic_parity_by_type.clone(),
             new_findings: report.new_findings.clone(),
             new_finding_examples: report.new_finding_examples.clone(),
@@ -6939,6 +6944,7 @@ mod tests {
             withheld_nets: Vec::new(),
             previous_unconnected: None,
             unconnected: None,
+            added_unconnected: BTreeMap::new(),
             baseline_schematic_parity_by_type: BTreeMap::new(),
             path: "prior.kicad_pcb".into(),
             sha256: "prior board hash".into(),
@@ -6951,6 +6957,7 @@ mod tests {
             native_check_wall_seconds: 0.4,
             shared_final_drc: false,
             new_findings: BTreeMap::new(),
+            new_error_findings: BTreeMap::new(),
             new_finding_examples: Vec::new(),
         });
         assert_eq!(

@@ -44,6 +44,11 @@ pub struct KiCadRouteReuse {
     /// KiCad's unconnected items on the trial's board.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unconnected: Option<usize>,
+    /// The nets with more unconnected items than on the previous board,
+    /// each with its count before and now: nets that did not keep their
+    /// copper (routed anew after the change) and stayed open.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub added_unconnected: BTreeMap<String, [usize; 2]>,
     pub segments: usize,
     pub arcs: usize,
     pub vias: usize,
@@ -59,6 +64,12 @@ pub struct KiCadRouteReuse {
     pub shared_final_drc: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub new_findings: BTreeMap<String, usize>,
+    /// Of `new_findings`, the errors (not excluded): what a layout
+    /// continuing a previous board refuses its trial for. Warnings an
+    /// unfinished route brings (a dangling stub at an open connection, a
+    /// fill island) are counted in `new_findings` and reported.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub new_error_findings: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub new_finding_examples: Vec<KiCadRouteReuseFinding>,
 }
@@ -585,6 +596,7 @@ pub fn prepare_route_reuse_withholding(
         withheld_nets: Vec::new(),
         previous_unconnected: None,
         unconnected: None,
+        added_unconnected: BTreeMap::new(),
         segments: 0,
         arcs: 0,
         vias: 0,
@@ -595,6 +607,7 @@ pub fn prepare_route_reuse_withholding(
         baseline_schematic_parity_by_type: BTreeMap::new(),
         shared_final_drc: false,
         new_findings: BTreeMap::new(),
+        new_error_findings: BTreeMap::new(),
         new_finding_examples: Vec::new(),
     };
     if let Some(reason) = layer_stack_mismatch(previous, current)? {
@@ -1014,10 +1027,16 @@ impl KiCadRouteReuse {
         ))
     }
 
-    /// Compares the verified trial to its unseeded input and records its
-    /// delta. The examples here describe the trial's findings.
-    pub fn compare_drc(&mut self, baseline: &Path, trial: &Path) -> Result<(), String> {
-        self.compare_drc_allowing(baseline, trial, 0)
+    /// Compares the verified trial (its report and its `board`) to its
+    /// unseeded input and records its delta. The examples here describe
+    /// the trial's findings.
+    pub fn compare_drc(
+        &mut self,
+        baseline: &Path,
+        trial: &Path,
+        board: &Path,
+    ) -> Result<(), String> {
+        self.compare_drc_allowing(baseline, trial, board, 0)
     }
 
     /// `compare_drc` for a trial that may leave `allowed_open` unconnected
@@ -1026,23 +1045,43 @@ impl KiCadRouteReuse {
         &mut self,
         baseline: &Path,
         trial: &Path,
+        board: &Path,
         allowed_open: usize,
     ) -> Result<(), String> {
-        let delta = drc::compare_drc_allowing(baseline, trial, allowed_open)?;
+        let delta = drc::compare_drc_allowing(baseline, trial, board, allowed_open)?;
         self.new_findings = delta.counts;
+        self.new_error_findings = delta.errors;
         self.new_finding_examples = delta.examples;
         Ok(())
     }
 
     /// The current nets KiCad blames for the findings the board with the
-    /// prior copper (`candidate`, a report of `write_drc` before anything
-    /// is routed) has and the board without it (`baseline`) has not, and
-    /// how many such findings name no net.
+    /// prior copper (`board`; `candidate` its report of `write_drc`,
+    /// before anything is routed) has and the board without it
+    /// (`baseline`) has not, and how many such findings name no net.
     pub fn blamed_nets(
         baseline: &Path,
         candidate: &Path,
+        board: &Path,
     ) -> Result<(BTreeSet<String>, usize), String> {
-        drc::new_finding_nets(&read_typed_json(baseline)?, &read_typed_json(candidate)?)
+        drc::blamed_nets(baseline, candidate, board)
+    }
+
+    /// Checks that no net that kept all its previous copper
+    /// (`matched_nets` without `partial_nets`) has more unconnected items
+    /// on the trial's board than on the previous board (reports of
+    /// `write_drc`), and records the other nets that have
+    /// (`added_unconnected`).
+    pub fn check_kept_nets(&mut self, previous: &Path, trial: &Path) -> Result<(), String> {
+        let kept: Vec<String> = self
+            .matched_nets
+            .iter()
+            .filter(|net| !self.partial_nets.contains_key(*net))
+            .cloned()
+            .collect();
+        self.added_unconnected =
+            drc::kept_nets_no_worse(&read_typed_json(previous)?, &read_typed_json(trial)?, &kept)?;
+        Ok(())
     }
 
     /// KiCad's unconnected items in a report of `write_drc`.
@@ -1165,7 +1204,11 @@ fn try_reuse(
     if !report.copy_closed_drc(&result, &routed, board_id, &drc) {
         report.write_drc(&routed, board_id, &drc)?;
     }
-    report.compare_drc(&baseline, &drc)?;
+    report.compare_drc(
+        &baseline,
+        &drc,
+        &routed.join(format!("{board_id}.kicad_pcb")),
+    )?;
     if !report.new_findings.is_empty() {
         return Err(format!(
             "KiCad found new DRC findings in the seeded trial ({})",

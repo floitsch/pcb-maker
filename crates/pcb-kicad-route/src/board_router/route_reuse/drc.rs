@@ -37,6 +37,9 @@ pub struct KiCadRouteReuseFindingItem {
 #[derive(Default)]
 pub(super) struct Delta {
     pub counts: BTreeMap<String, usize>,
+    /// Of `counts`, the findings of severity `error` that are not
+    /// excluded: the ones a board's verdict counts.
+    pub errors: BTreeMap<String, usize>,
     pub examples: Vec<KiCadRouteReuseFinding>,
 }
 
@@ -75,6 +78,68 @@ pub(super) fn unconnected_count(report: &Value) -> Result<usize, String> {
     findings(report, "unconnected_items").map(<[Value]>::len)
 }
 
+/// KiCad's unconnected items per net: the net its first item names
+/// (both ends of an unconnected item are on one net), `""` where none.
+fn unconnected_by_net(report: &Value) -> Result<BTreeMap<String, usize>, String> {
+    let mut nets = BTreeMap::new();
+    for finding in findings(report, "unconnected_items")? {
+        let net = finding["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|item| reported_net(item["description"].as_str()?))
+            .unwrap_or("");
+        *nets.entry(net.to_string()).or_default() += 1;
+    }
+    Ok(nets)
+}
+
+/// A net's name without the sheet's slash, as the pads' and KiCad's
+/// reports' names are compared here.
+fn bare(net: &str) -> &str {
+    net.strip_prefix('/').unwrap_or(net)
+}
+
+/// Whether every net that kept its previous copper (`kept`) has no more
+/// unconnected items on the trial's board than on the previous board
+/// (both reports of `write_drc`): the nets a change did not touch must be
+/// no worse for it. `Err` names the nets that are; `Ok` the other nets
+/// that have more than before (the ones routed anew that stayed open),
+/// each with its counts before and now.
+pub(super) fn kept_nets_no_worse(
+    previous: &Value,
+    trial: &Value,
+    kept: &[String],
+) -> Result<BTreeMap<String, [usize; 2]>, String> {
+    let before = unconnected_by_net(previous)?;
+    let before: BTreeMap<&str, usize> = before
+        .iter()
+        .map(|(net, count)| (bare(net), *count))
+        .collect();
+    let kept: std::collections::BTreeSet<&str> = kept.iter().map(|net| bare(net)).collect();
+    let mut worse = Vec::new();
+    let mut added = BTreeMap::new();
+    for (net, count) in unconnected_by_net(trial)? {
+        let was = before.get(bare(&net)).copied().unwrap_or(0);
+        if count <= was {
+            continue;
+        }
+        if kept.contains(bare(&net)) {
+            worse.push(format!("{net} {count} against {was}"));
+        } else {
+            added.insert(net, [was, count]);
+        }
+    }
+    if worse.is_empty() {
+        Ok(added)
+    } else {
+        Err(format!(
+            "nets that kept their copper have more unconnected items than on the previous board ({})",
+            worse.join(", ")
+        ))
+    }
+}
+
 /// The nets named by the findings of `candidate` that `baseline` does not
 /// have (unconnected items aside): the tracks, vias and pads KiCad lists
 /// as their items. `baseline` is the board without the prior copper and
@@ -105,7 +170,12 @@ pub(super) fn new_finding_nets(
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|item| reported_net(item["description"].as_str()?))
+            .filter_map(|item| {
+                // (A witness-neutral item is its net.)
+                item["net"]
+                    .as_str()
+                    .or_else(|| reported_net(item["description"].as_str()?))
+            })
             .collect();
         if named.is_empty() {
             unnamed += 1;
@@ -142,18 +212,51 @@ pub(super) fn compare_drc(baseline_drc: &Path, trial_drc: &Path) -> Result<Delta
     )
 }
 
-/// `compare_drc` for a trial that may leave up to `allowed_open`
+/// A report of `write_drc` as the comparisons read it: the findings of
+/// one-net rules name their net, not the items KiCad happened to pick
+/// (`pcb_kicad_check::net_witness`: which tracks of a joint KiCad names
+/// for a narrow connection follows the path of the checked file, and the
+/// baseline and the trial are checked in two directories). `board` is the
+/// trial's board, which holds every item of the baseline's too. A board
+/// that cannot be read leaves the report as KiCad wrote it.
+fn witness_neutral(report: &Path, board: &Path) -> Result<Value, String> {
+    let report = read_typed_json(report)?;
+    let parsed = std::fs::read_to_string(board)
+        .ok()
+        .and_then(|text| pcb_kicad_file::canonical_order::parse_board(&text).ok());
+    Ok(match parsed {
+        Some(board) => pcb_kicad_check::net_witness::net_witness_neutral(&board, &report),
+        None => report,
+    })
+}
+
+/// `compare_drc` on the witness-neutral reports (`witness_neutral`, by
+/// the trial's `board`), for a trial that may leave up to `allowed_open`
 /// unconnected items (a layout continuing a previous board that was not
-/// complete: as many as KiCad counts on that board).
+/// complete: as many as KiCad counts on that board; 0 otherwise).
 pub(super) fn compare_drc_allowing(
     baseline_drc: &Path,
     trial_drc: &Path,
+    board: &Path,
     allowed_open: usize,
 ) -> Result<Delta, String> {
     compare_reports(
-        &read_typed_json(baseline_drc)?,
-        &read_typed_json(trial_drc)?,
+        &witness_neutral(baseline_drc, board)?,
+        &witness_neutral(trial_drc, board)?,
         allowed_open,
+    )
+}
+
+/// `new_finding_nets` on the witness-neutral reports, by the board with
+/// the prior copper.
+pub(super) fn blamed_nets(
+    baseline_drc: &Path,
+    candidate_drc: &Path,
+    board: &Path,
+) -> Result<(std::collections::BTreeSet<String>, usize), String> {
+    new_finding_nets(
+        &witness_neutral(baseline_drc, board)?,
+        &witness_neutral(candidate_drc, board)?,
     )
 }
 
@@ -209,6 +312,9 @@ fn compare_reports(baseline: &Value, trial: &Value, allowed_open: usize) -> Resu
             continue;
         }
         *delta.counts.entry(kind.to_string()).or_default() += 1;
+        if item["severity"] == "error" && item["excluded"].as_bool() != Some(true) {
+            *delta.errors.entry(kind.to_string()).or_default() += 1;
+        }
         if delta.examples.len() == EXAMPLE_LIMIT {
             continue;
         }
@@ -342,6 +448,76 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_connection_is_the_same_finding_whichever_tracks_kicad_names() {
+        // KiCad 10.0.8 names other tracks of the same joint when the
+        // checked file lies in another directory: the baseline's and the
+        // trial's reports must still agree on the finding.
+        let root = std::env::temp_dir().join(format!("reuse-witness-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let board = root.join("b.kicad_pcb");
+        std::fs::write(
+            &board,
+            r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+            (segment (start 1 1) (end 2 1) (width 0.09) (layer "F.Cu") (net "+3V3") (uuid "a"))
+            (segment (start 2 1) (end 3 1) (width 0.09) (layer "F.Cu") (net "+3V3") (uuid "b"))
+            (segment (start 3 1) (end 4 1) (width 0.09) (layer "F.Cu") (net "+3V3") (uuid "c"))
+            (segment (start 1 5) (end 2 5) (width 0.09) (layer "F.Cu") (net "GND") (uuid "d")))"#,
+        )
+        .unwrap();
+        let neck = |first: &str, second: &str| {
+            json!({
+                "type": "connection_width", "severity": "warning",
+                "description": "Copper connection too narrow (rule min 0.2 mm; actual 0.09 mm)",
+                "items": [
+                    {"description": "Track [+3V3] on F.Cu", "uuid": first, "pos": {"x": 1, "y": 1}},
+                    {"description": "Track [+3V3] on F.Cu", "uuid": second, "pos": {"x": 2, "y": 1}},
+                ],
+            })
+        };
+        let write = |name: &str, violations: Vec<Value>| {
+            let path = root.join(name);
+            std::fs::write(&path, report(violations).to_string()).unwrap();
+            path
+        };
+        let baseline = write("baseline.json", vec![neck("a", "b")]);
+        let same_joint = write("trial.json", vec![neck("b", "c")]);
+        // By full item identity the trial's finding would be new.
+        assert_eq!(
+            compare_drc(&baseline, &same_joint).unwrap().counts["connection_width"],
+            1
+        );
+        assert!(
+            compare_drc_allowing(&baseline, &same_joint, &board, 0)
+                .unwrap()
+                .counts
+                .is_empty()
+        );
+        assert!(
+            blamed_nets(&baseline, &same_joint, &board)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        // A second neck, or one on another net, is still new, and blamed.
+        let another = write("another.json", vec![neck("a", "b"), neck("d", "d")]);
+        assert_eq!(
+            compare_drc_allowing(&baseline, &another, &board, 0)
+                .unwrap()
+                .counts["connection_width"],
+            1
+        );
+        assert_eq!(
+            blamed_nets(&baseline, &another, &board)
+                .unwrap()
+                .0
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["GND".to_string()]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_text_field_mismatch_does_not_block_and_other_parity_does() {
         let mut baseline = report(vec![]);
         baseline["schematic_parity"] = json!([
@@ -372,6 +548,55 @@ mod tests {
             compare_reports(&baseline, &trial, 2)
                 .unwrap()
                 .counts
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_net_that_kept_its_copper_must_be_no_worse_and_the_others_are_listed() {
+        let open = |nets: &[&str]| {
+            let mut value = report(vec![]);
+            value["unconnected_items"] = nets
+                .iter()
+                .map(|net| {
+                    json!({"type": "unconnected_items", "items": [
+                        {"description": format!("Pad 1 [{net}] of U1 on F.Cu")},
+                        {"description": format!("Track [{net}] on F.Cu, length 1 mm")}]})
+                })
+                .collect();
+            value
+        };
+        let previous = open(&["/ICE_2", "/ICE_25", "/ICE_25", "GND"]);
+        let kept: Vec<String> = ["ICE_2", "/ICE_25", "GND", "+3V3"]
+            .map(String::from)
+            .to_vec();
+        // The kept nets as before; the nets routed anew are listed.
+        let trial = open(&[
+            "/ICE_2", "/ICE_25", "/ICE_25", "GND", "/LED_G", "/LED_G", "/XIN",
+        ]);
+        assert_eq!(
+            kept_nets_no_worse(&previous, &trial, &kept).unwrap(),
+            BTreeMap::from([("/LED_G".to_string(), [0, 2]), ("/XIN".to_string(), [0, 1])])
+        );
+        // A net without copper to keep that was open before and is as
+        // open now is not listed: nothing was added.
+        let unrouted = open(&["/ICE_2", "/ADC3"]);
+        assert!(
+            kept_nets_no_worse(&open(&["/ICE_2", "/ADC3"]), &unrouted, &kept)
+                .unwrap()
+                .is_empty()
+        );
+        // A kept net with one more open item, or newly open, refuses.
+        let worse = open(&["/ICE_2", "/ICE_2", "+3V3"]);
+        let refusal = kept_nets_no_worse(&previous, &worse, &kept).err().unwrap();
+        assert!(
+            refusal.contains("/ICE_2 2 against 1") && refusal.contains("+3V3 1 against 0"),
+            "{refusal}"
+        );
+        // Fewer is fine.
+        assert!(
+            kept_nets_no_worse(&previous, &open(&["GND"]), &kept)
+                .unwrap()
                 .is_empty()
         );
     }
@@ -458,6 +683,8 @@ mod tests {
         let delta = compare_reports(&report(vec![]), &report(violations), 0).unwrap();
         assert_eq!(delta.counts["track_width"], 12);
         assert_eq!(delta.counts["clearance"], 1);
+        // Only the error counts for a board's verdict.
+        assert_eq!(delta.errors, BTreeMap::from([("clearance".to_string(), 1)]));
         assert_eq!(delta.examples.len(), EXAMPLE_LIMIT);
         assert_eq!(delta.examples[0].items.len(), ITEM_LIMIT);
         assert_eq!(delta.examples[0].items[0].net.as_deref(), Some("N[2]"));

@@ -440,7 +440,9 @@ pub(super) fn try_reuse(
         let blamed = trial
             .evidence
             .write_drc(&staged, ctx.board_id, &seeded_report)
-            .and_then(|()| KiCadRouteReuse::blamed_nets(&baseline_report, &seeded_report));
+            .and_then(|()| {
+                KiCadRouteReuse::blamed_nets(&baseline_report, &seeded_report, &staged_board)
+            });
         let withheld = match blamed {
             Ok((nets, unnamed)) => {
                 if unnamed > 0 {
@@ -542,48 +544,77 @@ pub(super) fn try_reuse(
                 .write_drc(&routed_dir, ctx.board_id, &trial_report)?;
         }
         if incremental.is_none() {
-            return trial.evidence.compare_drc(&baseline_report, &trial_report);
+            return trial
+                .evidence
+                .compare_drc(&baseline_report, &trial_report, &routed_board);
         }
         let open = KiCadRouteReuse::unconnected_in(&trial_report)?;
         trial.evidence.unconnected = Some(open);
-        let allowed = if open == 0 {
-            0
-        } else {
-            // The previous board, checked in the current project.
-            let before = scratch.join("previous");
-            let before_report = scratch.join("previous-drc.json");
-            copy_directory_tree(&ctx.placed_directory, &before)?;
-            fs::copy(
-                previous.path(),
-                before.join(format!("{}.kicad_pcb", ctx.board_id)),
-            )
-            .map_err(|error| format!("cannot stage the previous board: {error}"))?;
-            ledger.work += ledger.checks.add(1);
-            trial
-                .evidence
-                .write_drc(&before, ctx.board_id, &before_report)?;
-            let allowed = KiCadRouteReuse::unconnected_in(&before_report)?;
-            trial.evidence.previous_unconnected = Some(allowed);
-            allowed
-        };
-        eprintln!(
-            "layout: reuse: the routed trial has {open} unconnected item(s) by KiCad{}",
-            if open == 0 {
-                String::new()
-            } else {
-                format!(", the previous board {allowed}")
-            }
-        );
+        if open == 0 {
+            eprintln!("layout: reuse: the routed trial has no unconnected item by KiCad");
+            return trial.evidence.compare_drc_allowing(
+                &baseline_report,
+                &trial_report,
+                &routed_board,
+                0,
+            );
+        }
+        // The previous board, checked in the current project.
+        let before = scratch.join("previous");
+        let before_report = scratch.join("previous-drc.json");
+        copy_directory_tree(&ctx.placed_directory, &before)?;
+        fs::copy(
+            previous.path(),
+            before.join(format!("{}.kicad_pcb", ctx.board_id)),
+        )
+        .map_err(|error| format!("cannot stage the previous board: {error}"))?;
+        ledger.work += ledger.checks.add(1);
         trial
             .evidence
-            .compare_drc_allowing(&baseline_report, &trial_report, allowed)
+            .write_drc(&before, ctx.board_id, &before_report)?;
+        let previous_open = KiCadRouteReuse::unconnected_in(&before_report)?;
+        trial.evidence.previous_unconnected = Some(previous_open);
+        eprintln!(
+            "layout: reuse: the routed trial has {open} unconnected item(s) by KiCad, the previous board {previous_open}"
+        );
+        if previous_open == 0 {
+            return Err(format!(
+                "the previous board was complete and the trial leaves {open} unconnected item(s)"
+            ));
+        }
+        trial
+            .evidence
+            .check_kept_nets(&before_report, &trial_report)?;
+        trial.evidence.compare_drc_allowing(
+            &baseline_report,
+            &trial_report,
+            &routed_board,
+            usize::MAX,
+        )
     });
     trial.evidence.trial_work_seconds = ledger.work - work_before_trial + routed.work_seconds;
     trial.evidence.remaining_budget_seconds =
         (ledger.left(ctx.work_deadline) - routed.work_seconds).max(0.0);
     let reason = match review {
         Err(reason) => Some(reason),
-        Ok(()) if !trial.evidence.new_findings.is_empty() => {
+        // A side trial is kept only without any new finding. A continuing
+        // layout's board is refused for new errors, as a layout's verdict
+        // counts them: an unfinished route's warnings (a dangling stub at
+        // an open connection, a fill island) come with any route of the
+        // board and are reported (`new_findings`).
+        Ok(()) if incremental.is_some() && !trial.evidence.new_error_findings.is_empty() => {
+            Some(format!(
+                "the reuse trial adds KiCad errors ({})",
+                trial
+                    .evidence
+                    .new_error_findings
+                    .iter()
+                    .map(|(kind, count)| format!("{kind} {count}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }
+        Ok(()) if incremental.is_none() && !trial.evidence.new_findings.is_empty() => {
             Some("the reuse trial adds native findings".into())
         }
         Ok(_) if !routed.cut.is_empty() || ctx.wall_passed() => {
@@ -598,8 +629,14 @@ pub(super) fn try_reuse(
     }
     trial.evidence.status = "accepted".into();
     trial.evidence.reason = None;
+    let rerouted_open: usize = trial
+        .evidence
+        .added_unconnected
+        .values()
+        .map(|[before, now]| now - before)
+        .sum();
     eprintln!(
-        "layout: reuse: accepted: {} net(s) keep their copper ({} segments, {} arcs, {} vias), {} unconnected item(s) by KiCad{}; {:.0} s of work in the trial",
+        "layout: reuse: accepted: {} net(s) keep their copper ({} segments, {} arcs, {} vias), {} unconnected item(s) by KiCad{}{}; {:.0} s of work in the trial",
         trial.evidence.matched_nets.len(),
         trial.evidence.segments,
         trial.evidence.arcs,
@@ -609,8 +646,25 @@ pub(super) fn try_reuse(
             .evidence
             .previous_unconnected
             .map_or(String::new(), |before| format!(
-                " ({before} on the previous board)"
+                " ({before} on the previous board; no net that kept its copper has more)"
             )),
+        if rerouted_open == 0 {
+            String::new()
+        } else {
+            format!(
+                ", {rerouted_open} more than before on {} net(s) routed anew that stayed open ({})",
+                trial.evidence.added_unconnected.len(),
+                shown(
+                    &trial
+                        .evidence
+                        .added_unconnected
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    8
+                )
+            )
+        },
         trial.evidence.trial_work_seconds,
     );
     if let Some(plan) = &mut trial.placement.incremental
