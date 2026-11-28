@@ -2633,11 +2633,12 @@ project's board, and only the parts still where it has them, and its zones
 and graphics, are the input's) and no item is unconnected, 1 otherwise, 2 for a missing project or
 board, 4 when KiCad fails. After the count, `next:` lines (the short
 form of the report's `next_actions`, section 4, "The printed list") in a verdict's
-order (since 2026-11-04): the project's rules the router does not keep
-where the check fails, then, last, the footprints' own findings with the
-custom rule that accepts them and the board's own with theirs, each
-`next: nothing to do (the input's): ...`, or `next: review the input footprint: ...` for a plated hole with zero annular width (until then a `footprint:` and
-an `input:` line ahead of the rest). The benchmark runners (`run.py`'s designer
+order: the project's rules the router does not keep
+where the check fails, then, last and in one line, the input's own: the
+footprints' findings with the custom rule that accepts them, the board's
+own with theirs, and a plated hole with zero annular width to review
+(in the report's `next_actions` each is an entry of its own, starting
+`nothing to do (the input's): ` or `review the input footprint: `). The benchmark runners (`run.py`'s designer
 check, `freerouting.py`) use it when the binary has it.
 
 Two findings give specific guidance when reviewing an imported layout.

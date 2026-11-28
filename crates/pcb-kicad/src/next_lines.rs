@@ -74,7 +74,7 @@ impl Family {
             Family::OpenLinks => {
                 format!("{count} open links, each with a near entry that shortens it")
             }
-            Family::OpenItems => format!("{count} unconnected items explained"),
+            Family::OpenItems => format!("{count} unconnected items (KiCad's pairs) on"),
             Family::Rules => format!("{count} DRC rules' findings explained"),
             Family::Rungs => format!("{count} steps of the router's ladder did not run"),
             Family::WalledPads => format!("{count} parts have walled pads"),
@@ -128,10 +128,8 @@ fn family(line: &str) -> Option<(Family, String)> {
         );
     }
     if line.starts_with("unconnected_items: ") {
-        return named(
-            Family::OpenItems,
-            between(line, "unconnected_items: ", &[": ", "; ", ". "]),
-        );
+        // The net of the pair's first item (`Pad 2 [GND] of C24 ...`).
+        return named(Family::OpenItems, between(line, "[", &["]"]));
     }
     if let Some(rule) = rule_and_count(line) {
         return named(Family::Rules, Some(rule));
@@ -249,6 +247,18 @@ fn reference(key: &str, indices: &[usize]) -> String {
 /// `head`, then as many of `subjects` as fit in `room`, the others
 /// counted.
 fn listed(head: &str, subjects: &[String], room: usize) -> String {
+    // Each subject once (several pairs of one net, several pours of one
+    // layer), in the order of their first lines.
+    let mut once: Vec<&String> = Vec::new();
+    for subject in subjects {
+        if !subject.is_empty() && !once.contains(&subject) {
+            once.push(subject);
+        }
+    }
+    let subjects = once;
+    if subjects.is_empty() {
+        return head.to_string();
+    }
     let mut line = format!("{head}: ");
     for (index, subject) in subjects.iter().enumerate() {
         let left = subjects.len() - index;
@@ -408,6 +418,23 @@ mod tests {
         );
         // One of a kind is no merge: its own words, cut.
         assert!(lines(&[POUR_FRONT])[0].starts_with("the GND pour is in many pieces"));
+    }
+
+    #[test]
+    fn unconnected_items_merge_into_their_nets() {
+        let printed = lines(&[
+            "fix the findings and release again",
+            "unconnected_items: Pad 2 [GND] of C24 on F.Cu at (75.82, 91.60); Track [GND] on In2.Cu, length 0.9546 mm at (74.72, 91.12)",
+            "unconnected_items: Pad 1 [/XIN] of C1 on F.Cu at (68.88, 103.50); Pad 20 [/XIN] of U3 on F.Cu at (69.76, 105.50)",
+            "unconnected_items: Pad 9 [GND] of U3 on F.Cu at (70.00, 100.00); Zone [GND] on In1.Cu",
+        ]);
+        assert_eq!(
+            printed,
+            [
+                "fix the findings and release again",
+                "3 unconnected items (KiCad's pairs) on: GND, /XIN (next_actions[1-3])",
+            ]
+        );
     }
 
     #[test]
