@@ -67,6 +67,7 @@ pub(crate) use held::{
 };
 pub use held::{held_parts, held_parts_as_given};
 pub use held::{overlap_warnings, placement_input_warnings};
+pub(crate) use held::{pads_at, shorting_pads};
 use hollow::apply_hollow;
 pub(crate) use keepout::{KEEPOUT_NAME, apply_keepouts};
 pub use keepout::{KiCadKeepoutConstraint, keepout_warnings};
@@ -193,7 +194,8 @@ pub struct KiCadConstraintStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_mm: Option<f64>,
     /// Unrounded evidence for an explicit pad-to-pad limit or objective.
-    /// The original status fields keep their legacy tolerance and rounding.
+    /// `satisfied` there and here decide by the same predicate; the
+    /// outer fields are rounded to a micrometre, these are not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pad_near: Option<KiCadPadNearStatus>,
     /// Named pin and measured gap for a missed explicit body-to-pin limit.
@@ -235,11 +237,12 @@ pub struct KiCadPadNearStatus {
     pub distance_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
-    /// Unrounded excess over max_mm before the one-nanometre allowance.
+    /// Unrounded excess over max_mm, before the placer's tolerance
+    /// (`pcb_placer::constraints::RELATION_TOLERANCE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overage_mm: Option<f64>,
-    /// True when the unrounded distance is within the request, allowing
-    /// one nanometre for KiCad's integer-nanometre coordinates.
+    /// True when the unrounded distance keeps the request by the placer's
+    /// one predicate (`pcb_placer::constraints::near_limit_kept`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub satisfied: Option<bool>,
     /// A pad distance was measured for an objective with no numeric limit.

@@ -5,7 +5,7 @@
 //! parts on top of each other.
 
 use super::*;
-use crate::footprint_bodies::{PadBox, pad_boxes, write_footprint_pose};
+use crate::footprint_bodies::{PadBox, named_pad_boxes, pad_boxes, write_footprint_pose};
 use pcb_router::geometry::{
     Aabb, Shape, point_in_polygon, point_segment_distance, polygon_edges, segment_segment_distance,
 };
@@ -548,6 +548,53 @@ pub(crate) fn held_parts_overlapping(
         }
     }
     Ok(pairs)
+}
+
+/// Whether the copper of two pads meets on a layer both have: their boxes
+/// reach 0.02 mm into each other and their shapes touch (a pad whose
+/// shape cannot be read meets nothing: the box alone proves no contact).
+fn pads_meet(a: &PadBox, b: &PadBox) -> bool {
+    let shrunk = |r: &[f64; 4]| [r[0] + 0.01, r[1] + 0.01, r[2] - 0.01, r[3] - 0.01];
+    box_overlap(shrunk(&a.0), shrunk(&b.0)) > 0.0
+        && pad_layers_meet(&a.1, &b.1)
+        && match (&a.2, &b.2) {
+            (Some(shape_a), Some(shape_b)) => shapes_meet(shape_a, shape_b),
+            _ => false,
+        }
+}
+
+/// A footprint's pads on the board with the footprint at `pose` (its
+/// origin and angle): what `named_pad_boxes` reads from a copy written
+/// there.
+pub(crate) fn pads_at(
+    footprint: &Expr,
+    pose: pcb_placer::Pose,
+) -> Result<Vec<(String, PadBox)>, String> {
+    let mut posed = footprint.clone();
+    write_footprint_pose(&mut posed, pose)?;
+    named_pad_boxes(&posed)
+}
+
+/// The pads of two parts that short: copper of the one on copper of the
+/// other, each on a net and the nets different. A pad without a net
+/// shorts nothing, and pads of one net on each other are joined
+/// (`held_parts_overlapping`). Each pair as (`pad` of the first, its net,
+/// `pad` of the second, its net).
+pub(crate) fn shorting_pads(
+    first: &[(String, PadBox)],
+    second: &[(String, PadBox)],
+) -> Vec<[String; 4]> {
+    let mut shorts = Vec::new();
+    for (pad_a, a) in first {
+        let Some(net_a) = &a.3 else { continue };
+        for (pad_b, b) in second {
+            let Some(net_b) = &b.3 else { continue };
+            if net_a != net_b && pads_meet(a, b) {
+                shorts.push([pad_a.clone(), net_a.clone(), pad_b.clone(), net_b.clone()]);
+            }
+        }
+    }
+    shorts
 }
 
 /// Refine bare placed-body warnings only when the saved pad geometry

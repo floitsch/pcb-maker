@@ -1484,6 +1484,26 @@ pub struct KiCadRouteReuseOutcome {
     pub renamed_references: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepout_skipped_nets: Vec<String>,
+    /// Current net names whose prior copper KiCad found in conflict with
+    /// the current board before anything was routed: routed anew.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withheld_nets: Vec<String>,
+    /// KiCad's unconnected items on the trial's board and, where it left
+    /// any, on the previous board (a layout keeps a board that has no
+    /// more than the previous one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unconnected: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_unconnected: Option<usize>,
+    /// The nets with more unconnected items than on the previous board
+    /// (routed anew after the change and left open), each `[before, now]`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub added_unconnected: BTreeMap<String, [usize; 2]>,
+    /// Layouts only: the parts kept at the previous board's poses and the
+    /// parts placed anew, each with why (`status` `accepted`, `fallback`
+    /// or `skipped`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incremental: Option<crate::board_layout::KiCadIncrementalReuse>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub baseline_schematic_parity_by_type: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1517,6 +1537,10 @@ impl KiCadRouteReuseOutcome {
             renamed_references: retained
                 .map_or_else(BTreeMap::new, |report| report.renamed_references.clone()),
             keepout_skipped_nets: report.keepout_skipped_nets.clone(),
+            withheld_nets: retained.map_or_else(Vec::new, |report| report.withheld_nets.clone()),
+            unconnected: report.unconnected,
+            previous_unconnected: report.previous_unconnected,
+            added_unconnected: report.added_unconnected.clone(),
             baseline_schematic_parity_by_type: report.baseline_schematic_parity_by_type.clone(),
             new_findings: report.new_findings.clone(),
             new_finding_examples: report.new_finding_examples.clone(),
@@ -1530,6 +1554,15 @@ impl KiCadRouteReuseOutcome {
         } else {
             0
         });
+    }
+
+    /// What the layout continuing the previous board decided about its
+    /// parts (`board-layout.json`'s `route_reuse_placement.incremental`).
+    pub fn note_incremental(
+        &mut self,
+        incremental: Option<&crate::board_layout::KiCadIncrementalReuse>,
+    ) {
+        self.incremental = incremental.cloned();
     }
 
     pub fn placement_blocked() -> Self {
@@ -6908,6 +6941,10 @@ mod tests {
             )]),
             skipped_nets: BTreeMap::new(),
             keepout_skipped_nets: vec!["STP_RX".into()],
+            withheld_nets: Vec::new(),
+            previous_unconnected: None,
+            unconnected: None,
+            added_unconnected: BTreeMap::new(),
             baseline_schematic_parity_by_type: BTreeMap::new(),
             path: "prior.kicad_pcb".into(),
             sha256: "prior board hash".into(),
@@ -6920,6 +6957,7 @@ mod tests {
             native_check_wall_seconds: 0.4,
             shared_final_drc: false,
             new_findings: BTreeMap::new(),
+            new_error_findings: BTreeMap::new(),
             new_finding_examples: Vec::new(),
         });
         assert_eq!(

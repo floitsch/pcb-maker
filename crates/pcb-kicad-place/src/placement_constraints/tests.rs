@@ -1705,6 +1705,19 @@ fn held_courtyard_recess_clears_box_warning_at_written_pose() {
             constraints: Some(KiCadConstraintsSource::Inline(constraints)),
             ..Default::default()
         };
+        // Pads of two nets on each other where the request's `place`
+        // puts the parts: refused, with both names (not a warning on a
+        // placement called complete).
+        if expected == Some("pads on F.Cu") {
+            let refusal = crate::board_placer::lower_placement(&pcb, &config)
+                .err()
+                .unwrap();
+            assert!(
+                refusal.contains("C1.1 on A over C2.1 on B") && refusal.contains("would short"),
+                "{refusal}"
+            );
+            continue;
+        }
         let lowered = crate::board_placer::lower_placement(&pcb, &config).unwrap();
         let warned = lowered
             .constraint_warnings

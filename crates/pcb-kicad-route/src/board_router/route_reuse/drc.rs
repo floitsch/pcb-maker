@@ -37,6 +37,9 @@ pub struct KiCadRouteReuseFindingItem {
 #[derive(Default)]
 pub(super) struct Delta {
     pub counts: BTreeMap<String, usize>,
+    /// Of `counts`, the findings of severity `error` that are not
+    /// excluded: the ones a board's verdict counts.
+    pub errors: BTreeMap<String, usize>,
     pub examples: Vec<KiCadRouteReuseFinding>,
 }
 
@@ -47,13 +50,149 @@ fn findings<'a>(report: &'a Value, field: &str) -> Result<&'a [Value], String> {
         .ok_or_else(|| format!("KiCad's reuse check did not report {field}"))
 }
 
+/// Whether a schematic parity finding of this type can make prior copper
+/// wrong. Reuse copies copper to the nets the current board's pads carry,
+/// so a finding that says the board's footprints, pads or nets differ
+/// from the schematic blocks it; one that compares a footprint's text
+/// fields with its symbol's (KiCad's `footprint_symbol_field_mismatch`: a
+/// description or a value spelled differently) says nothing about a pad's
+/// net and does not. Every other type blocks, also one unknown here.
+fn parity_blocks_reuse(kind: &str) -> bool {
+    kind != "footprint_symbol_field_mismatch"
+}
+
+/// The parity findings that block reuse (`parity_blocks_reuse`), by type.
 pub(super) fn parity_counts(report: &Value) -> Result<BTreeMap<String, usize>, String> {
     let mut counts = BTreeMap::new();
     for item in findings(report, "schematic_parity")? {
         let kind = item["type"].as_str().unwrap_or("unknown");
-        *counts.entry(kind.to_string()).or_default() += 1;
+        if parity_blocks_reuse(kind) {
+            *counts.entry(kind.to_string()).or_default() += 1;
+        }
     }
     Ok(counts)
+}
+
+/// KiCad's unconnected items in a report of `write_drc`.
+pub(super) fn unconnected_count(report: &Value) -> Result<usize, String> {
+    findings(report, "unconnected_items").map(<[Value]>::len)
+}
+
+/// KiCad's unconnected items per net: the net its first item names
+/// (both ends of an unconnected item are on one net), `""` where none.
+fn unconnected_by_net(report: &Value) -> Result<BTreeMap<String, usize>, String> {
+    let mut nets = BTreeMap::new();
+    for finding in findings(report, "unconnected_items")? {
+        let net = finding["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|item| reported_net(item["description"].as_str()?))
+            .unwrap_or("");
+        *nets.entry(net.to_string()).or_default() += 1;
+    }
+    Ok(nets)
+}
+
+/// A net's name without the sheet's slash, as the pads' and KiCad's
+/// reports' names are compared here.
+fn bare(net: &str) -> &str {
+    net.strip_prefix('/').unwrap_or(net)
+}
+
+/// Whether every net that kept its previous copper (`kept`) has no more
+/// unconnected items on the trial's board than on the previous board
+/// (both reports of `write_drc`): the nets a change did not touch must be
+/// no worse for it. `Err` names the nets that are; `Ok` the other nets
+/// that have more than before (the ones routed anew that stayed open),
+/// each with its counts before and now.
+pub(super) fn kept_nets_no_worse(
+    previous: &Value,
+    trial: &Value,
+    kept: &[String],
+) -> Result<BTreeMap<String, [usize; 2]>, String> {
+    let before = unconnected_by_net(previous)?;
+    let before: BTreeMap<&str, usize> = before
+        .iter()
+        .map(|(net, count)| (bare(net), *count))
+        .collect();
+    let kept: std::collections::BTreeSet<&str> = kept.iter().map(|net| bare(net)).collect();
+    let mut worse = Vec::new();
+    let mut added = BTreeMap::new();
+    for (net, count) in unconnected_by_net(trial)? {
+        let was = before.get(bare(&net)).copied().unwrap_or(0);
+        if count <= was {
+            continue;
+        }
+        if kept.contains(bare(&net)) {
+            worse.push(format!("{net} {count} against {was}"));
+        } else {
+            added.insert(net, [was, count]);
+        }
+    }
+    if worse.is_empty() {
+        Ok(added)
+    } else {
+        Err(format!(
+            "nets that kept their copper have more unconnected items than on the previous board ({})",
+            worse.join(", ")
+        ))
+    }
+}
+
+/// The nets named by the findings of `candidate` that `baseline` does not
+/// have (unconnected items aside): the tracks, vias and pads KiCad lists
+/// as their items. `baseline` is the board without the prior copper and
+/// `candidate` the same board with it, before anything is routed, so each
+/// such finding is one the prior copper causes on the current board, and
+/// the nets it names are the ones whose prior copper is withheld. Also
+/// returns how many new findings name no net at all (they cannot be
+/// withheld; the comparison after the route decides on them).
+pub(super) fn new_finding_nets(
+    baseline: &Value,
+    candidate: &Value,
+) -> Result<(std::collections::BTreeSet<String>, usize), String> {
+    let mut counts = BTreeMap::<String, usize>::new();
+    for item in findings(baseline, "violations")? {
+        *counts.entry(finding_key(item)).or_default() += 1;
+    }
+    let mut nets = std::collections::BTreeSet::new();
+    let mut unnamed = 0;
+    for finding in findings(candidate, "violations")? {
+        if let Some(count) = counts
+            .get_mut(&finding_key(finding))
+            .filter(|count| **count != 0)
+        {
+            *count -= 1;
+            continue;
+        }
+        let named: Vec<&str> = finding["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                // (A witness-neutral item is its net.) Only tracks, arcs
+                // and vias are prior copper: a pad or a pour a finding
+                // names beside them is the current board's, and its net
+                // has done nothing (a moved part's GND pad on another
+                // net's track blames that track's net, not GND).
+                item["net"].as_str().or_else(|| {
+                    let description = item["description"].as_str()?;
+                    (!description.starts_with("Pad ")
+                        && !description.starts_with("PTH pad ")
+                        && !description.starts_with("NPTH pad ")
+                        && !description.starts_with("Zone "))
+                    .then(|| reported_net(description))
+                    .flatten()
+                })
+            })
+            .collect();
+        if named.is_empty() {
+            unnamed += 1;
+        }
+        nets.extend(named.into_iter().map(str::to_string));
+    }
+    Ok((nets, unnamed))
 }
 
 fn finding_key(finding: &Value) -> String {
@@ -79,10 +218,59 @@ pub(super) fn compare_drc(baseline_drc: &Path, trial_drc: &Path) -> Result<Delta
     compare_reports(
         &read_typed_json(baseline_drc)?,
         &read_typed_json(trial_drc)?,
+        0,
     )
 }
 
-fn compare_reports(baseline: &Value, trial: &Value) -> Result<Delta, String> {
+/// A report of `write_drc` as the comparisons read it: the findings of
+/// one-net rules name their net, not the items KiCad happened to pick
+/// (`pcb_kicad_check::net_witness`: which tracks of a joint KiCad names
+/// for a narrow connection follows the path of the checked file, and the
+/// baseline and the trial are checked in two directories). `board` is the
+/// trial's board, which holds every item of the baseline's too. A board
+/// that cannot be read leaves the report as KiCad wrote it.
+fn witness_neutral(report: &Path, board: &Path) -> Result<Value, String> {
+    let report = read_typed_json(report)?;
+    let parsed = std::fs::read_to_string(board)
+        .ok()
+        .and_then(|text| pcb_kicad_file::canonical_order::parse_board(&text).ok());
+    Ok(match parsed {
+        Some(board) => pcb_kicad_check::net_witness::net_witness_neutral(&board, &report),
+        None => report,
+    })
+}
+
+/// `compare_drc` on the witness-neutral reports (`witness_neutral`, by
+/// the trial's `board`), for a trial that may leave up to `allowed_open`
+/// unconnected items (a layout continuing a previous board that was not
+/// complete: as many as KiCad counts on that board; 0 otherwise).
+pub(super) fn compare_drc_allowing(
+    baseline_drc: &Path,
+    trial_drc: &Path,
+    board: &Path,
+    allowed_open: usize,
+) -> Result<Delta, String> {
+    compare_reports(
+        &witness_neutral(baseline_drc, board)?,
+        &witness_neutral(trial_drc, board)?,
+        allowed_open,
+    )
+}
+
+/// `new_finding_nets` on the witness-neutral reports, by the board with
+/// the prior copper.
+pub(super) fn blamed_nets(
+    baseline_drc: &Path,
+    candidate_drc: &Path,
+    board: &Path,
+) -> Result<(std::collections::BTreeSet<String>, usize), String> {
+    new_finding_nets(
+        &witness_neutral(baseline_drc, board)?,
+        &witness_neutral(candidate_drc, board)?,
+    )
+}
+
+fn compare_reports(baseline: &Value, trial: &Value, allowed_open: usize) -> Result<Delta, String> {
     for report in [baseline, trial] {
         let severities = findings(report, "included_severities")?;
         if ["error", "warning", "exclusion"]
@@ -92,12 +280,17 @@ fn compare_reports(baseline: &Value, trial: &Value) -> Result<Delta, String> {
             return Err("KiCad's reuse check did not cover all DRC severities".into());
         }
     }
-    if !findings(trial, "unconnected_items")?.is_empty() {
-        return Err("KiCad found open connections in the seeded trial".into());
+    let open = unconnected_count(trial)?;
+    if open > allowed_open {
+        return Err(if allowed_open == 0 {
+            "KiCad found open connections in the seeded trial".into()
+        } else {
+            format!(
+                "KiCad found {open} open connections in the seeded trial, more than the previous board's {allowed_open}"
+            )
+        });
     }
-    if !findings(baseline, "schematic_parity")?.is_empty()
-        || !findings(trial, "schematic_parity")?.is_empty()
-    {
+    if !parity_counts(baseline)?.is_empty() || !parity_counts(trial)?.is_empty() {
         return Err(
             "KiCad found schematic parity issues in the current input or seeded trial".into(),
         );
@@ -129,6 +322,9 @@ fn compare_reports(baseline: &Value, trial: &Value) -> Result<Delta, String> {
             continue;
         }
         *delta.counts.entry(kind.to_string()).or_default() += 1;
+        if item["severity"] == "error" && item["excluded"].as_bool() != Some(true) {
+            *delta.errors.entry(kind.to_string()).or_default() += 1;
+        }
         if delta.examples.len() == EXAMPLE_LIMIT {
             continue;
         }
@@ -257,8 +453,189 @@ mod tests {
             BTreeMap::from([("missing_footprint".into(), 1), ("net_conflict".into(), 2)])
         );
         let trial = report(vec![]);
-        assert!(compare_reports(&baseline, &trial).is_err());
+        assert!(compare_reports(&baseline, &trial, 0).is_err());
         assert!(parity_counts(&json!({})).is_err());
+    }
+
+    #[test]
+    fn a_narrow_connection_is_the_same_finding_whichever_tracks_kicad_names() {
+        // KiCad 10.0.8 names other tracks of the same joint when the
+        // checked file lies in another directory: the baseline's and the
+        // trial's reports must still agree on the finding.
+        let root = std::env::temp_dir().join(format!("reuse-witness-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let board = root.join("b.kicad_pcb");
+        std::fs::write(
+            &board,
+            r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+            (segment (start 1 1) (end 2 1) (width 0.09) (layer "F.Cu") (net "+3V3") (uuid "a"))
+            (segment (start 2 1) (end 3 1) (width 0.09) (layer "F.Cu") (net "+3V3") (uuid "b"))
+            (segment (start 3 1) (end 4 1) (width 0.09) (layer "F.Cu") (net "+3V3") (uuid "c"))
+            (segment (start 1 5) (end 2 5) (width 0.09) (layer "F.Cu") (net "GND") (uuid "d")))"#,
+        )
+        .unwrap();
+        let neck = |first: &str, second: &str| {
+            json!({
+                "type": "connection_width", "severity": "warning",
+                "description": "Copper connection too narrow (rule min 0.2 mm; actual 0.09 mm)",
+                "items": [
+                    {"description": "Track [+3V3] on F.Cu", "uuid": first, "pos": {"x": 1, "y": 1}},
+                    {"description": "Track [+3V3] on F.Cu", "uuid": second, "pos": {"x": 2, "y": 1}},
+                ],
+            })
+        };
+        let write = |name: &str, violations: Vec<Value>| {
+            let path = root.join(name);
+            std::fs::write(&path, report(violations).to_string()).unwrap();
+            path
+        };
+        let baseline = write("baseline.json", vec![neck("a", "b")]);
+        let same_joint = write("trial.json", vec![neck("b", "c")]);
+        // By full item identity the trial's finding would be new.
+        assert_eq!(
+            compare_drc(&baseline, &same_joint).unwrap().counts["connection_width"],
+            1
+        );
+        assert!(
+            compare_drc_allowing(&baseline, &same_joint, &board, 0)
+                .unwrap()
+                .counts
+                .is_empty()
+        );
+        assert!(
+            blamed_nets(&baseline, &same_joint, &board)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        // A second neck, or one on another net, is still new, and blamed.
+        let another = write("another.json", vec![neck("a", "b"), neck("d", "d")]);
+        assert_eq!(
+            compare_drc_allowing(&baseline, &another, &board, 0)
+                .unwrap()
+                .counts["connection_width"],
+            1
+        );
+        assert_eq!(
+            blamed_nets(&baseline, &another, &board)
+                .unwrap()
+                .0
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["GND".to_string()]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_text_field_mismatch_does_not_block_and_other_parity_does() {
+        let mut baseline = report(vec![]);
+        baseline["schematic_parity"] = json!([
+            {"type": "footprint_symbol_field_mismatch"},
+            {"type": "footprint_symbol_field_mismatch"},
+        ]);
+        assert!(parity_counts(&baseline).unwrap().is_empty());
+        assert!(compare_reports(&baseline, &baseline, 0).is_ok());
+        baseline["schematic_parity"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type": "some_future_type"}));
+        assert_eq!(parity_counts(&baseline).unwrap()["some_future_type"], 1);
+        assert!(compare_reports(&baseline, &baseline, 0).is_err());
+    }
+
+    #[test]
+    fn opens_are_admitted_up_to_the_previous_boards_count() {
+        let baseline = report(vec![]);
+        let mut trial = report(vec![]);
+        trial["unconnected_items"] =
+            json!([{"type": "unconnected_items"}, {"type": "unconnected_items"}]);
+        assert_eq!(unconnected_count(&trial).unwrap(), 2);
+        assert!(compare_reports(&baseline, &trial, 0).is_err());
+        let refused = compare_reports(&baseline, &trial, 1).err().unwrap();
+        assert!(refused.contains("2 open connections") && refused.contains("previous board's 1"));
+        assert!(
+            compare_reports(&baseline, &trial, 2)
+                .unwrap()
+                .counts
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_net_that_kept_its_copper_must_be_no_worse_and_the_others_are_listed() {
+        let open = |nets: &[&str]| {
+            let mut value = report(vec![]);
+            value["unconnected_items"] = nets
+                .iter()
+                .map(|net| {
+                    json!({"type": "unconnected_items", "items": [
+                        {"description": format!("Pad 1 [{net}] of U1 on F.Cu")},
+                        {"description": format!("Track [{net}] on F.Cu, length 1 mm")}]})
+                })
+                .collect();
+            value
+        };
+        let previous = open(&["/ICE_2", "/ICE_25", "/ICE_25", "GND"]);
+        let kept: Vec<String> = ["ICE_2", "/ICE_25", "GND", "+3V3"]
+            .map(String::from)
+            .to_vec();
+        // The kept nets as before; the nets routed anew are listed.
+        let trial = open(&[
+            "/ICE_2", "/ICE_25", "/ICE_25", "GND", "/LED_G", "/LED_G", "/XIN",
+        ]);
+        assert_eq!(
+            kept_nets_no_worse(&previous, &trial, &kept).unwrap(),
+            BTreeMap::from([("/LED_G".to_string(), [0, 2]), ("/XIN".to_string(), [0, 1])])
+        );
+        // A net without copper to keep that was open before and is as
+        // open now is not listed: nothing was added.
+        let unrouted = open(&["/ICE_2", "/ADC3"]);
+        assert!(
+            kept_nets_no_worse(&open(&["/ICE_2", "/ADC3"]), &unrouted, &kept)
+                .unwrap()
+                .is_empty()
+        );
+        // A kept net with one more open item, or newly open, refuses.
+        let worse = open(&["/ICE_2", "/ICE_2", "+3V3"]);
+        let refusal = kept_nets_no_worse(&previous, &worse, &kept).err().unwrap();
+        assert!(
+            refusal.contains("/ICE_2 2 against 1") && refusal.contains("+3V3 1 against 0"),
+            "{refusal}"
+        );
+        // Fewer is fine.
+        assert!(
+            kept_nets_no_worse(&previous, &open(&["GND"]), &kept)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn new_findings_name_the_nets_whose_prior_copper_causes_them() {
+        let old = json!({
+            "type": "silk_overlap", "severity": "warning", "description": "Silkscreen overlap",
+            "items": [{"description": "Text 'A' on F.Silkscreen", "pos": {"x": 1, "y": 2}}],
+        });
+        let short = json!({
+            "type": "shorting_items", "severity": "error", "description": "Items shorting two nets",
+            "items": [
+                {"description": "Track [/SCK] on F.Cu, length 1.2 mm", "pos": {"x": 3, "y": 4}},
+                {"description": "Pad 2 [/BTN] of SW1 on F.Cu", "pos": {"x": 3, "y": 4}},
+            ],
+        });
+        let courtyard = json!({
+            "type": "courtyards_overlap", "severity": "error", "description": "Courtyards overlap",
+            "items": [{"description": "Footprint R1", "pos": {"x": 5, "y": 6}}],
+        });
+        let baseline = report(vec![old.clone()]);
+        let candidate = report(vec![old, short, courtyard]);
+        let (nets, unnamed) = new_finding_nets(&baseline, &candidate).unwrap();
+        // The track's net, not the moved pad's.
+        assert_eq!(nets.into_iter().collect::<Vec<_>>(), ["/SCK".to_string()]);
+        assert_eq!(unnamed, 1);
+        let (nets, unnamed) = new_finding_nets(&candidate, &candidate).unwrap();
+        assert!(nets.is_empty() && unnamed == 0);
     }
 
     #[test]
@@ -277,12 +654,12 @@ mod tests {
         let baseline = report(vec![warning.clone()]);
         warning["items"].as_array_mut().unwrap().reverse();
         assert!(
-            compare_reports(&baseline, &report(vec![warning.clone()]))
+            compare_reports(&baseline, &report(vec![warning.clone()]), 0)
                 .unwrap()
                 .examples
                 .is_empty()
         );
-        let delta = compare_reports(&baseline, &report(vec![warning.clone(), warning])).unwrap();
+        let delta = compare_reports(&baseline, &report(vec![warning.clone(), warning]), 0).unwrap();
         assert_eq!(delta.counts["items_not_allowed"], 1);
         assert_eq!(delta.examples.len(), 1);
         assert_eq!(delta.examples[0].severity, "warning");
@@ -311,9 +688,11 @@ mod tests {
         });
         let mut violations = vec![warning; 12];
         violations.push(error);
-        let delta = compare_reports(&report(vec![]), &report(violations)).unwrap();
+        let delta = compare_reports(&report(vec![]), &report(violations), 0).unwrap();
         assert_eq!(delta.counts["track_width"], 12);
         assert_eq!(delta.counts["clearance"], 1);
+        // Only the error counts for a board's verdict.
+        assert_eq!(delta.errors, BTreeMap::from([("clearance".to_string(), 1)]));
         assert_eq!(delta.examples.len(), EXAMPLE_LIMIT);
         assert_eq!(delta.examples[0].items.len(), ITEM_LIMIT);
         assert_eq!(delta.examples[0].items[0].net.as_deref(), Some("N[2]"));

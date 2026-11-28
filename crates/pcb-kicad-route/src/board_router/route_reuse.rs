@@ -9,6 +9,7 @@ mod drc;
 mod identity;
 mod keepouts;
 mod partial;
+mod prune;
 pub use drc::{KiCadRouteReuseFinding, KiCadRouteReuseFindingItem, check_route_reuse};
 pub use identity::RouteReuseIdentities;
 
@@ -31,6 +32,24 @@ pub struct KiCadRouteReuse {
     /// Prior nets withheld because their copper enters a current keepout.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepout_skipped_nets: Vec<String>,
+    /// Prior nets withheld because KiCad's check of the current board
+    /// with the prior copper, before anything was routed, named them in
+    /// findings the board without that copper does not have (a part moved
+    /// onto a track): they are routed anew, the others keep their copper.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withheld_nets: Vec<String>,
+    /// KiCad's unconnected items on the previous board (measured where the
+    /// trial left connections open: a layout admits as many, not more).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_unconnected: Option<usize>,
+    /// KiCad's unconnected items on the trial's board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unconnected: Option<usize>,
+    /// The nets with more unconnected items than on the previous board,
+    /// each with its count before and now: nets that did not keep their
+    /// copper (routed anew after the change) and stayed open.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub added_unconnected: BTreeMap<String, [usize; 2]>,
     pub segments: usize,
     pub arcs: usize,
     pub vias: usize,
@@ -46,6 +65,12 @@ pub struct KiCadRouteReuse {
     pub shared_final_drc: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub new_findings: BTreeMap<String, usize>,
+    /// Of `new_findings`, the errors (not excluded): what a layout
+    /// continuing a previous board refuses its trial for. Warnings an
+    /// unfinished route brings (a dangling stub at an open connection, a
+    /// fill island) are counted in `new_findings` and reported.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub new_error_findings: BTreeMap<String, usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub new_finding_examples: Vec<KiCadRouteReuseFinding>,
 }
@@ -490,6 +515,62 @@ pub struct KiCadRouteReuseSource {
     sha256: String,
 }
 
+/// A board's pad for `prior_copper_that_stays`: its box (mm), its copper
+/// layers by name and its net.
+pub struct RouteReusePad {
+    pub bounds: [f64; 4],
+    pub layers: Vec<String>,
+    pub shape: Option<pcb_router::geometry::Shape>,
+    pub net: Option<String>,
+}
+
+/// Of a net's prior tracks, arcs and vias (`items`), the ones that do
+/// not hang once the board's pads are `pads` (`prune::keep_anchored`):
+/// what the net keeps when some of its pads moved or are yet to be
+/// placed. `net` is the net's name among the pads', `zone_layers` the
+/// layers it has a pour on, `gone` the prior board's pads (of any net)
+/// that are no longer where they were.
+pub fn prior_copper_that_stays<'a>(
+    items: &[&'a Expr],
+    pads: &[RouteReusePad],
+    net: &str,
+    zone_layers: &BTreeSet<String>,
+    gone: &[RouteReusePad],
+) -> Vec<&'a Expr> {
+    let gone: Vec<prune::PadArea> = gone
+        .iter()
+        .filter(|pad| pad.net.as_deref() == Some(net))
+        .map(|pad| prune::PadArea {
+            bounds: pad.bounds,
+            layers: pad.layers.clone(),
+            own: true,
+            shape: pad.shape.clone(),
+        })
+        .collect();
+    let areas: Vec<prune::PadArea> = pads
+        .iter()
+        .map(|pad| prune::PadArea {
+            bounds: pad.bounds,
+            layers: pad.layers.clone(),
+            own: pad.net.as_deref() == Some(net),
+            shape: pad.shape.clone(),
+        })
+        .collect();
+    let mut zones = zone_layers.clone();
+    if !zones.is_empty() {
+        // (Any name: a via counts a pour of the net once.)
+        zones.insert("*".into());
+    }
+    prune::keep_anchored(items, &areas, &zones, &gone).0
+}
+
+impl KiCadRouteReuseSource {
+    /// The previous board's file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 pub fn read_route_reuse(prior_path: &Path) -> Result<KiCadRouteReuseSource, String> {
     let path = fs::canonicalize(prior_path)
         .map_err(|error| format!("reuse routes {}: {error}", prior_path.display()))?;
@@ -535,6 +616,20 @@ pub fn prepare_route_reuse_for_project(
     current_board: Option<&Path>,
     config: &KiCadBoardRouterConfig,
 ) -> Result<(Option<Expr>, KiCadRouteReuse), String> {
+    prepare_route_reuse_withholding(source, current, current_board, config, &BTreeSet::new())
+}
+
+/// `prepare_route_reuse_for_project` without the prior copper of the
+/// current nets `withheld` (those KiCad's check of a first candidate
+/// blamed, `KiCadRouteReuse::blamed_nets`): they are routed anew
+/// (`skipped_nets`' `new_native_finding`, `withheld_nets`).
+pub fn prepare_route_reuse_withholding(
+    source: &KiCadRouteReuseSource,
+    current: &Expr,
+    current_board: Option<&Path>,
+    config: &KiCadBoardRouterConfig,
+    withheld: &BTreeSet<String>,
+) -> Result<(Option<Expr>, KiCadRouteReuse), String> {
     let previous = &source.board;
     let mut report = KiCadRouteReuse {
         path: source.path.clone(),
@@ -548,6 +643,10 @@ pub fn prepare_route_reuse_for_project(
         partial_nets: BTreeMap::new(),
         skipped_nets: BTreeMap::new(),
         keepout_skipped_nets: Vec::new(),
+        withheld_nets: Vec::new(),
+        previous_unconnected: None,
+        unconnected: None,
+        added_unconnected: BTreeMap::new(),
         segments: 0,
         arcs: 0,
         vias: 0,
@@ -558,6 +657,7 @@ pub fn prepare_route_reuse_for_project(
         baseline_schematic_parity_by_type: BTreeMap::new(),
         shared_final_drc: false,
         new_findings: BTreeMap::new(),
+        new_error_findings: BTreeMap::new(),
         new_finding_examples: Vec::new(),
     };
     if let Some(reason) = layer_stack_mismatch(previous, current)? {
@@ -614,6 +714,147 @@ pub fn prepare_route_reuse_for_project(
     } else {
         "uuid"
     };
+    // The current board's pads, for the nets that keep what does not
+    // hang on a moved pad (`prune`): each pad's box, layers and net.
+    #[allow(clippy::type_complexity)]
+    let current_pad_areas: Vec<(
+        [f64; 4],
+        Vec<String>,
+        Option<pcb_router::geometry::Shape>,
+        Option<String>,
+    )> = current
+        .children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+        .flat_map(|footprint| {
+            pcb_kicad_file::footprint_bodies::named_pad_boxes(footprint).unwrap_or_default()
+        })
+        .map(|(_, pad)| pad)
+        .collect();
+    // The previous board's pads, to know which of a net's pads are gone.
+    #[allow(clippy::type_complexity)]
+    let previous_pad_areas: Vec<(
+        [f64; 4],
+        Vec<String>,
+        Option<pcb_router::geometry::Shape>,
+        Option<String>,
+    )> = previous
+        .children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+        .flat_map(|footprint| {
+            pcb_kicad_file::footprint_bodies::named_pad_boxes(footprint).unwrap_or_default()
+        })
+        .map(|(_, pad)| pad)
+        .collect();
+    // What `prune::keep_anchored` keeps of the prior copper `items` for
+    // the current net `name`, with its evidence and how many items lay
+    // on another net's pad; `None` where nothing stays.
+    let anchored = |name: &str,
+                    net: &PadNet,
+                    source: &PadNet,
+                    items: &[&'_ Expr],
+                    zone_mask: u32,
+                    only_if_crossed: bool|
+     -> Option<(Vec<usize>, KiCadRouteReusePartialNet, usize)> {
+        let own = names.normalize(name);
+        let pads: Vec<prune::PadArea> = current_pad_areas
+            .iter()
+            .map(|(bounds, pad_layers, shape, pad_net)| prune::PadArea {
+                bounds: *bounds,
+                layers: pad_layers.clone(),
+                own: pad_net
+                    .as_deref()
+                    .is_some_and(|pad_net| names.normalize(pad_net) == own),
+                shape: shape.clone(),
+            })
+            .collect();
+        if only_if_crossed && prune::crossed(items, &pads) == 0 {
+            return None;
+        }
+        let same = |a: &[f64; 4], b: &[f64; 4]| (0..4).all(|i| (a[i] - b[i]).abs() <= 1.0e-6);
+        let gone: Vec<prune::PadArea> = previous_pad_areas
+            .iter()
+            .filter(|(bounds, _, _, pad_net)| {
+                pad_net
+                    .as_deref()
+                    .is_some_and(|pad_net| old_names.normalize(pad_net) == own)
+                    && !pads.iter().any(|pad| pad.own && same(&pad.bounds, bounds))
+            })
+            .map(|(bounds, pad_layers, shape, _)| prune::PadArea {
+                bounds: *bounds,
+                layers: pad_layers.clone(),
+                own: true,
+                shape: shape.clone(),
+            })
+            .collect();
+        let mut zone_layers = BTreeSet::new();
+        if zone_mask != 0 {
+            // (Any name: a via counts a pour of the net once.)
+            zone_layers.insert("*".to_string());
+            for item in items {
+                if let Some(layer) = form_atom(item, "layer", 1)
+                    && layers
+                        .index(layer)
+                        .is_some_and(|index| zone_mask & (1 << index) != 0)
+                {
+                    zone_layers.insert(layer.to_string());
+                }
+            }
+        }
+        let (retained, _, crossed) = prune::keep_anchored(items, &pads, &zone_layers, &gone);
+        if retained.is_empty() {
+            return None;
+        }
+        let changed: Vec<String> = source
+            .terminals
+            .iter()
+            .filter(|(pad, contacts)| net.terminals.get(*pad) != Some(*contacts))
+            .map(|(pad, _)| format!("{}:{}", pad.0, pad.1))
+            .collect();
+        let indices = retained
+            .iter()
+            .filter_map(|kept| items.iter().position(|item| std::ptr::eq(*item, *kept)))
+            .collect();
+        let segments = |list: &[&Expr]| {
+            list.iter()
+                .filter(|item| item.head() == Some("segment"))
+                .count()
+        };
+        Some((
+            indices,
+            KiCadRouteReusePartialNet {
+                pruned_terminal: if changed.is_empty() {
+                    "(a pad of another net lies on its copper)".into()
+                } else {
+                    changed.join(", ")
+                },
+                retained_terminals: net.terminals.len().saturating_sub(changed.len()),
+                pending_terminals: changed.len(),
+                retained_segments: segments(&retained),
+                pruned_segments: segments(items) - segments(&retained),
+                spliced_segments: 0,
+            },
+            crossed,
+        ))
+    };
+    let zone_mask =
+        |name: &str, planned: &mut Option<Vec<KiCadPourRequest>>| -> Result<u32, String> {
+            let planned = match planned {
+                Some(pours) => pours,
+                None => planned.insert(planned_pours(current, config)?),
+            };
+            let normalized = names.normalize(name);
+            Ok(current_pours.get(normalized).copied().unwrap_or(0)
+                | planned
+                    .iter()
+                    .filter(|request| names.normalize(&request.net) == normalized)
+                    .fold(0, |mask, request| {
+                        mask | layers
+                            .mask_of(request.layers.iter().map(String::as_str))
+                            .unwrap_or_else(|_| layers.all())
+                    }))
+        };
     let mut copied = Vec::new();
     let mut partial_candidates = 0;
     let mut legacy_segments = 0;
@@ -621,77 +862,117 @@ pub fn prepare_route_reuse_for_project(
     for (old_net, items) in prior_copper {
         let (name, net, mut items, partial, splice) =
             match target_group(&old_pads, &current_pads, old_net) {
-                Ok((name, net)) => (name, net, items, None, None),
+                // Its pads are where they were. Where a pad of another
+                // net now lies on its copper (a part moved onto a track),
+                // that copper and what then hangs go; the rest stays.
+                Ok((name, net)) => {
+                    let mask = zone_mask(name, &mut planned)?;
+                    match anchored(name, net, &old_pads.nets[old_net], &items, mask, true) {
+                        Some((indices, evidence, _)) => (
+                            name,
+                            net,
+                            indices.into_iter().map(|index| items[index]).collect(),
+                            Some(evidence),
+                            None,
+                        ),
+                        None => (name, net, items, None, None),
+                    }
+                }
                 Err(reason) => {
                     let candidate = matches!(reason, "changed_pad_contacts" | "changed_terminals")
                         .then(|| partial::changed_leaf(&old_pads, &current_pads, old_net))
                         .flatten();
-                    let Some((name, net, leaf)) = candidate else {
-                        *report.skipped_nets.entry(reason.into()).or_default() += 1;
-                        continue;
+                    // Pads of the net moved, its membership is the same:
+                    // the net keeps what does not hang on a moved pad.
+                    let moved_pads = || {
+                        if reason != "changed_pad_contacts" {
+                            return None;
+                        }
+                        let source = &old_pads.nets[old_net];
+                        let pad = source.terminals.keys().next()?;
+                        let name = current_pads.owners.get(pad)?;
+                        let net = &current_pads.nets[name];
+                        (!net.ambiguous && !merges_prior_nets(&old_pads, old_net, net))
+                            .then_some((name.as_str(), net))
                     };
-                    if kept.contains(name) {
-                        *report
-                            .skipped_nets
-                            .entry("current_copper".into())
-                            .or_default() += 1;
-                        continue;
-                    }
-                    if partial_candidates >= partial::MAX_CANDIDATES {
-                        *report
-                            .skipped_nets
-                            .entry("partial_candidate_limit".into())
-                            .or_default() += 1;
-                        continue;
-                    }
-                    partial_candidates += 1;
-                    let planned = match &planned {
-                        Some(pours) => pours,
-                        None => planned.insert(planned_pours(current, config)?),
+                    let leaf_edit = match candidate {
+                        Some((name, net, leaf))
+                            if !kept.contains(name)
+                                && partial_candidates < partial::MAX_CANDIDATES =>
+                        {
+                            partial_candidates += 1;
+                            let current_zone_layers = zone_mask(name, &mut planned)?;
+                            partial::reuse_leaf(
+                                partial::LeafBoard {
+                                    pcb: previous,
+                                    identities: identities
+                                        .has_schematic_links
+                                        .then_some(&identities),
+                                    net: &old_pads.nets[old_net],
+                                    zone_layers: old_pours
+                                        .get(old_names.normalize(old_net))
+                                        .copied()
+                                        .unwrap_or(0),
+                                },
+                                partial::LeafBoard {
+                                    pcb: current,
+                                    identities: None,
+                                    net,
+                                    zone_layers: current_zone_layers,
+                                },
+                                &layers,
+                                leaf,
+                                &items,
+                            )
+                            .map(|edit| (name, net, edit))
+                        }
+                        _ => None,
                     };
-                    let normalized = names.normalize(name);
-                    let current_zone_layers = current_pours.get(normalized).copied().unwrap_or(0)
-                        | planned
-                            .iter()
-                            .filter(|request| names.normalize(&request.net) == normalized)
-                            .fold(0, |mask, request| {
-                                mask | layers
-                                    .mask_of(request.layers.iter().map(String::as_str))
-                                    .unwrap_or_else(|_| layers.all())
-                            });
-                    let Some(leaf_edit) = partial::reuse_leaf(
-                        partial::LeafBoard {
-                            pcb: previous,
-                            identities: identities.has_schematic_links.then_some(&identities),
-                            net: &old_pads.nets[old_net],
-                            zone_layers: old_pours
-                                .get(old_names.normalize(old_net))
-                                .copied()
-                                .unwrap_or(0),
-                        },
-                        partial::LeafBoard {
-                            pcb: current,
-                            identities: None,
+                    match leaf_edit {
+                        Some((name, net, leaf_edit)) => (
+                            name,
                             net,
-                            zone_layers: current_zone_layers,
-                        },
-                        &layers,
-                        leaf,
-                        &items,
-                    ) else {
-                        *report
-                            .skipped_nets
-                            .entry("unsupported_partial_topology".into())
-                            .or_default() += 1;
-                        continue;
-                    };
-                    (
-                        name,
-                        net,
-                        leaf_edit.retained,
-                        Some(leaf_edit.evidence),
-                        leaf_edit.splice,
-                    )
+                            leaf_edit.retained,
+                            Some(leaf_edit.evidence),
+                            leaf_edit.splice,
+                        ),
+                        None => {
+                            let general = match moved_pads() {
+                                Some((name, net)) if !kept.contains(name) => {
+                                    let mask = zone_mask(name, &mut planned)?;
+                                    anchored(
+                                        name,
+                                        net,
+                                        &old_pads.nets[old_net],
+                                        &items,
+                                        mask,
+                                        false,
+                                    )
+                                    .map(|(indices, evidence, _)| (name, net, indices, evidence))
+                                }
+                                _ => None,
+                            };
+                            let Some((name, net, indices, evidence)) = general else {
+                                let why = match candidate {
+                                    Some((name, _, _)) if kept.contains(name) => "current_copper",
+                                    Some(_) if partial_candidates >= partial::MAX_CANDIDATES => {
+                                        "partial_candidate_limit"
+                                    }
+                                    Some(_) => "unsupported_partial_topology",
+                                    None => reason,
+                                };
+                                *report.skipped_nets.entry(why.into()).or_default() += 1;
+                                continue;
+                            };
+                            (
+                                name,
+                                net,
+                                indices.into_iter().map(|index| items[index]).collect(),
+                                Some(evidence),
+                                None,
+                            )
+                        }
+                    }
                 }
             };
         if kept.contains(name) {
@@ -699,6 +980,17 @@ pub fn prepare_route_reuse_for_project(
                 .skipped_nets
                 .entry("current_copper".into())
                 .or_default() += 1;
+            continue;
+        }
+        if withheld
+            .iter()
+            .any(|blamed| names.normalize(blamed) == names.normalize(name))
+        {
+            *report
+                .skipped_nets
+                .entry("new_native_finding".into())
+                .or_default() += 1;
+            report.withheld_nets.push(name.to_string());
             continue;
         }
         items.extend(splice.as_ref());
@@ -966,13 +1258,66 @@ impl KiCadRouteReuse {
         ))
     }
 
-    /// Compares the verified trial to its unseeded input and records its
-    /// delta. The examples here describe the trial's findings.
-    pub fn compare_drc(&mut self, baseline: &Path, trial: &Path) -> Result<(), String> {
-        let delta = drc::compare_drc(baseline, trial)?;
+    /// Compares the verified trial (its report and its `board`) to its
+    /// unseeded input and records its delta. The examples here describe
+    /// the trial's findings.
+    pub fn compare_drc(
+        &mut self,
+        baseline: &Path,
+        trial: &Path,
+        board: &Path,
+    ) -> Result<(), String> {
+        self.compare_drc_allowing(baseline, trial, board, 0)
+    }
+
+    /// `compare_drc` for a trial that may leave `allowed_open` unconnected
+    /// items (the previous board's own count).
+    pub fn compare_drc_allowing(
+        &mut self,
+        baseline: &Path,
+        trial: &Path,
+        board: &Path,
+        allowed_open: usize,
+    ) -> Result<(), String> {
+        let delta = drc::compare_drc_allowing(baseline, trial, board, allowed_open)?;
         self.new_findings = delta.counts;
+        self.new_error_findings = delta.errors;
         self.new_finding_examples = delta.examples;
         Ok(())
+    }
+
+    /// The current nets KiCad blames for the findings the board with the
+    /// prior copper (`board`; `candidate` its report of `write_drc`,
+    /// before anything is routed) has and the board without it
+    /// (`baseline`) has not, and how many such findings name no net.
+    pub fn blamed_nets(
+        baseline: &Path,
+        candidate: &Path,
+        board: &Path,
+    ) -> Result<(BTreeSet<String>, usize), String> {
+        drc::blamed_nets(baseline, candidate, board)
+    }
+
+    /// Checks that no net that kept all its previous copper
+    /// (`matched_nets` without `partial_nets`) has more unconnected items
+    /// on the trial's board than on the previous board (reports of
+    /// `write_drc`), and records the other nets that have
+    /// (`added_unconnected`).
+    pub fn check_kept_nets(&mut self, previous: &Path, trial: &Path) -> Result<(), String> {
+        let kept: Vec<String> = self
+            .matched_nets
+            .iter()
+            .filter(|net| !self.partial_nets.contains_key(*net))
+            .cloned()
+            .collect();
+        self.added_unconnected =
+            drc::kept_nets_no_worse(&read_typed_json(previous)?, &read_typed_json(trial)?, &kept)?;
+        Ok(())
+    }
+
+    /// KiCad's unconnected items in a report of `write_drc`.
+    pub fn unconnected_in(report: &Path) -> Result<usize, String> {
+        drc::unconnected_count(&read_typed_json(report)?)
     }
 
     pub fn copy_closed_drc(
@@ -1090,7 +1435,11 @@ fn try_reuse(
     if !report.copy_closed_drc(&result, &routed, board_id, &drc) {
         report.write_drc(&routed, board_id, &drc)?;
     }
-    report.compare_drc(&baseline, &drc)?;
+    report.compare_drc(
+        &baseline,
+        &drc,
+        &routed.join(format!("{board_id}.kicad_pcb")),
+    )?;
     if !report.new_findings.is_empty() {
         return Err(format!(
             "KiCad found new DRC findings in the seeded trial ({})",
@@ -1533,9 +1882,13 @@ mod tests {
             b.clone(),
             old_leaf.clone(),
         ];
+        // Not a leaf to splice: the net keeps what does not hang on the
+        // moved pad (`prune`), and the router joins the pad to it.
         let (candidate, report) = prepare(donor(&[]), &moved_junction);
-        assert!(candidate.is_none());
-        assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
+        assert!(candidate.is_some());
+        assert!(report.skipped_nets.is_empty());
+        assert_eq!(report.partial_nets["Rail"].pending_terminals, 1);
+        assert_eq!(report.partial_nets["Rail"].spliced_segments, 0);
 
         let (candidate, report) = prepare(
             donor(&[segment(net, "cross")
@@ -1543,8 +1896,10 @@ mod tests {
                 .replace("2 4", "4 5")]),
             &current,
         );
-        assert!(candidate.is_none());
-        assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
+        // No splice: the general form keeps what does not hang.
+        assert!(candidate.is_some());
+        assert_eq!(report.partial_nets["Rail"].spliced_segments, 0);
+        assert_eq!(report.partial_nets["Rail"].pending_terminals, 1);
 
         let far_move = [
             a.clone(),
@@ -1553,8 +1908,10 @@ mod tests {
             footprint("C1", net, 25.0),
         ];
         let (candidate, report) = prepare(donor(&[]), &far_move);
-        assert!(candidate.is_none());
-        assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
+        // No splice: the general form keeps what does not hang.
+        assert!(candidate.is_some());
+        assert_eq!(report.partial_nets["Rail"].spliced_segments, 0);
+        assert_eq!(report.partial_nets["Rail"].pending_terminals, 1);
 
         let zone = |layers: &str| {
             format!(
@@ -1575,8 +1932,10 @@ mod tests {
             donor(&[adjacent_layer]),
             &[current.as_slice(), &[crossing_zone]].concat(),
         );
-        assert!(candidate.is_none());
-        assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
+        // No splice: the general form keeps what does not hang.
+        assert!(candidate.is_some());
+        assert_eq!(report.partial_nets["Rail"].spliced_segments, 0);
+        assert_eq!(report.partial_nets["Rail"].pending_terminals, 1);
 
         let planned = KiCadBoardRouterConfig {
             add_pours: vec![KiCadPourRequest {
@@ -1592,8 +1951,10 @@ mod tests {
         };
         let (candidate, report) =
             prepare_route_reuse_from(&donor(&[]), &board(&current), &planned).unwrap();
-        assert!(candidate.is_none());
-        assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
+        // No splice: the general form keeps what does not hang.
+        assert!(candidate.is_some());
+        assert_eq!(report.partial_nets["Rail"].spliced_segments, 0);
+        assert_eq!(report.partial_nets["Rail"].pending_terminals, 1);
 
         let keepout = r#"(zone (layer "F.Cu") (keepout (tracks not_allowed))
             (polygon (pts (xy 9.39 3.8) (xy 9.61 3.8) (xy 9.61 4.2) (xy 9.39 4.2))))"#;

@@ -134,15 +134,23 @@ fn seeds_keep_a_finite_pad_limit_before_minimizing_wirelength() {
         let mut placement = placement.clone();
         placement.poses[2].position = [3.0 + distance, 10.0];
         placement.constraints = core::constraints::report(problem, &placement.poses);
+        // The row and its pad evidence give one answer.
         let last = placement.constraints.last().unwrap();
-        assert!(last.satisfied && last.violation == 0.0);
+        assert_eq!(last.satisfied, distance <= 6.05);
+        assert_eq!(
+            last.pad_near.as_ref().unwrap().satisfied,
+            Some(last.satisfied)
+        );
         placement.wirelength_final = wirelength;
         placement
     };
+    // Within the tolerance (`limit_kept`) a limit is kept, and the
+    // shorter placement leads; beyond it the miss ranks last whatever its
+    // wirelength.
     let mut placements = [
-        (1, with(6.005814, 10.0)),
+        (1, with(6.06, 10.0)),
         (2, with(6.0, 20.0)),
-        (3, with(6.0000012, 30.0)),
+        (3, with(6.005814, 30.0)),
         (4, with(6.0000008, 15.0)),
     ];
     sort_by_rank(&mut placements);

@@ -464,7 +464,7 @@ mod tests {
     use placer::constraints::{Anchor, Relation};
 
     #[test]
-    fn route_nudges_keep_each_exact_pad_limit_when_either_endpoint_moves() {
+    fn route_nudges_keep_each_pad_limit_when_either_endpoint_moves() {
         let pcb = parse(
             r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
                 (gr_rect (start 0 0) (end 40 20) (layer "Edge.Cuts"))
@@ -490,16 +490,18 @@ mod tests {
             angle: 0.0,
         };
 
-        assert!(!move_keeps_constraints(&problem, 0, pose(9.994186)));
-        assert!(!move_keeps_constraints(&problem, 1, pose(16.005814)));
+        // 6.06 mm at a limit of 6 is a miss; 6.0058 mm is within the
+        // placer's tolerance (`limit_kept`), as everywhere.
+        assert!(!move_keeps_constraints(&problem, 0, pose(9.94)));
+        assert!(!move_keeps_constraints(&problem, 1, pose(16.06)));
         assert!(move_keeps_constraints(&problem, 1, pose(15.994186)));
-        assert!(move_keeps_constraints(&problem, 0, pose(9.9999992)));
+        assert!(move_keeps_constraints(&problem, 0, pose(9.994186)));
 
         // An improvement to C2 cannot compensate for a new violation at C1.
-        problem.constraints.relations[1] = near(2, 1, Some(5.99));
-        assert!(!move_keeps_constraints(&problem, 1, pose(16.005814)));
+        problem.constraints.relations[1] = near(2, 1, Some(5.9));
+        assert!(!move_keeps_constraints(&problem, 1, pose(16.06)));
 
-        // An ordinary body-to-point relation keeps its established tolerance.
+        // A body-to-point relation decides by the same tolerance.
         problem.constraints.relations = vec![Relation::Near {
             part: 1,
             anchor: point(0),

@@ -28,6 +28,20 @@ pub struct KiCadBoardPlacerConfig {
     pub fixed: Vec<String>,
     /// Glob patterns (`*` and `?`) of references that stay fixed.
     pub fixed_patterns: Vec<String>,
+    /// References a layout continuing a previous board (`--reuse-routes`)
+    /// keeps at the poses the input has them: placed already, by the
+    /// previous run. Held like `fixed` ones, but not the request's holds:
+    /// the warnings about fixed parts on each other or on the board's
+    /// marks leave them out, and the reports count them apart.
+    #[serde(skip)]
+    pub kept_poses: Vec<String>,
+    /// The copper a layout continuing a previous board keeps (tracks and
+    /// vias of the nets that keep theirs), each as the outline no pad of
+    /// a part placed anew may enter: the copper grown by the board's
+    /// clearance. The placer does not see tracks otherwise; these are
+    /// lowered as pad keepouts on their sides (`add_kept_copper`).
+    #[serde(skip)]
+    pub kept_copper: Vec<KiCadKeptCopper>,
     /// References that may move even though a default rule would fix them.
     pub free: Vec<String>,
     /// Reference patterns of movable front-side SMD footprints the placer
@@ -301,6 +315,23 @@ pub struct KiCadBoardPlacerConfig {
     pub tuning: KiCadPlacerTuning,
 }
 
+/// A piece of kept copper as the placer keeps pads off it
+/// (`KiCadBoardPlacerConfig::kept_copper`).
+#[derive(Clone, Debug)]
+pub struct KiCadKeptCopper {
+    /// The outline pads stay out of, board coordinates, mm.
+    pub outline: Vec<[f64; 2]>,
+    /// The front's copper, the back's, or both (a via).
+    pub side: KiCadKeptCopperSide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KiCadKeptCopperSide {
+    Front,
+    Back,
+    Both,
+}
+
 /// The placer settings' `tuning` group: settings of the placer's machinery
 /// an agent does not need (docs/architecture.md, "Settings"). The KiCad
 /// placer's own: the halos and the relaxation's start, the race's seeds,
@@ -527,6 +558,8 @@ impl Default for KiCadBoardPlacerConfig {
         Self {
             fixed: Vec::new(),
             fixed_patterns: Vec::new(),
+            kept_poses: Vec::new(),
+            kept_copper: Vec::new(),
             free: Vec::new(),
             allow_back: Vec::new(),
             signal_anchor_seed: false,

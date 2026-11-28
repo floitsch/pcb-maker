@@ -373,11 +373,15 @@ mod tests {
     }
 
     #[test]
-    fn authored_body_near_reports_the_literal_limit_with_nanometre_allowance() {
+    fn authored_body_near_reports_what_the_search_decides() {
+        // The trial of 2026-11-28: 1.504778 mm at a limit of 1.5 was kept
+        // by the search and missed in the report. One predicate now.
         for (excess, expected) in [
             (0.000_000_5, true),
-            (0.000_001_5, false),
-            (0.007_501, false),
+            (0.004_778, true),
+            (0.049, true),
+            (0.051, false),
+            (0.3, false),
         ] {
             let limit = 1.5;
             let y = 3.2 + 1.0 + limit + excess;
@@ -387,8 +391,8 @@ mod tests {
             let poses = &placement.problem.poses;
             let near = &placement.problem.constraints.relations[placement.authored_near.start];
             assert_eq!(
-                core::constraints::relation_violation(&placement.problem, poses, near),
-                0.0
+                core::constraints::relation_violation(&placement.problem, poses, near) == 0.0,
+                expected
             );
             let report = constraint_report_at(&placement, poses, None);
             let row = report.iter().find(|row| row.kind == "near").unwrap();
@@ -416,7 +420,8 @@ mod tests {
               (property "Reference" "C1")
               (fp_rect (start -0.5 -0.5) (end 0.5 0.5) (layer "F.CrtYd"))
               (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu"))))"#;
-        let entries = serde_json::json!([{"part":"C1","pin_of":"U1:3","max_mm":2.55}]);
+        // 2.6 mm at a limit of 2.5: a miss beyond the tolerance, one step.
+        let entries = serde_json::json!([{"part":"C1","pin_of":"U1:3","max_mm":2.5}]);
         let mut placement = fixture(board, entries, false);
         placement.problem.grid = 0.1;
         let steps = body_near_grid_steps(&placement, false);

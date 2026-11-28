@@ -638,6 +638,14 @@ pub type PadBox = (
 /// copper layers' names (`*.Cu` and `F&B.Cu` stand for both outer sides),
 /// the copper's shape and the pad's net (its name; `None` without one).
 pub fn pad_boxes(footprint: &Expr) -> Result<Vec<PadBox>, String> {
+    Ok(named_pad_boxes(footprint)?
+        .into_iter()
+        .map(|(_, pad)| pad)
+        .collect())
+}
+
+/// `pad_boxes`, each pad with its number (`""` for a pad without one).
+pub fn named_pad_boxes(footprint: &Expr) -> Result<Vec<(String, PadBox)>, String> {
     let at = form_at(footprint)?;
     let mut boxes = Vec::new();
     for pad in footprint
@@ -682,20 +690,29 @@ pub fn pad_boxes(footprint: &Expr) -> Result<Vec<PadBox>, String> {
         let shape = crate::copper_geometry::lower_pad(pad, at)
             .ok()
             .map(|lowered| lowered.geometry.router_shape());
+        let number = pad
+            .children()
+            .get(1)
+            .and_then(Expr::atom)
+            .unwrap_or("")
+            .to_string();
         boxes.push((
-            [
-                center[0] - half[0],
-                center[1] - half[1],
-                center[0] + half[0],
-                center[1] + half[1],
-            ],
-            layers,
-            shape,
-            pad.child("net")
-                .and_then(|net| net.children().last())
-                .and_then(Expr::atom)
-                .filter(|name| !name.is_empty())
-                .map(str::to_string),
+            number,
+            (
+                [
+                    center[0] - half[0],
+                    center[1] - half[1],
+                    center[0] + half[0],
+                    center[1] + half[1],
+                ],
+                layers,
+                shape,
+                pad.child("net")
+                    .and_then(|net| net.children().last())
+                    .and_then(Expr::atom)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string),
+            ),
         ));
     }
     Ok(boxes)
