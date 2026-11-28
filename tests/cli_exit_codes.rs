@@ -403,7 +403,8 @@ fn a_layout_stopped_by_placement_reports_reuse_as_skipped() {
 /// A change request through the CLI: the previous board, one part moved
 /// by `place` onto another part's place. The layout says at once which
 /// parts keep their poses and which it places anew and why; the one net
-/// has a moved pad, so no copper can be kept, the board is laid out from
+/// has moved pads and keeps what does not hang on them; without KiCad's
+/// check that copper cannot be admitted, so the board is laid out from
 /// nothing, and the verdict records the attempt.
 #[test]
 fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
@@ -455,11 +456,14 @@ fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
             && decision.contains("1 placed anew: J3 (J1 is now where it was)"),
         "{decision}"
     );
-    // Why the copper was not kept, also when it is decided.
+    // What of the net's copper stays (the track between the pads that
+    // stayed and its via), and why it was not kept, when it is decided.
     assert!(
-        log.contains(
-            "layout: reuse: no trial (no prior copper passed the current route reuse checks)"
-        ),
+        log.contains("layout: reuse: prior copper offered on 1 net(s) (2 segments, 0 arcs, 1 vias"),
+        "{log}"
+    );
+    assert!(
+        log.contains("layout: reuse: fallback: native KiCad verification is disabled"),
         "{log}"
     );
     let verdict: serde_json::Value =
@@ -471,10 +475,7 @@ fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
         attempt["replaced"],
         serde_json::json!([{"part": "J3", "why": "J1 is now where it was"}])
     );
-    assert_eq!(
-        attempt["reason"],
-        "no prior copper passed the current route reuse checks"
-    );
+    assert_eq!(attempt["reason"], "native KiCad verification is disabled");
     // The attempt's files are kept with the layout's; its input copy is gone.
     assert!(destination.join("reuse-attempt/placed").is_dir());
     assert!(!root.join("layout.reuse-input").exists());
