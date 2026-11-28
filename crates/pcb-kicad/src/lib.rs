@@ -58,6 +58,7 @@ use fs_util::*;
 use geometry::*;
 use kicad_nets::*;
 use kicad_sexpr::*;
+pub use pcb_kicad_file::run_status;
 use pcb_kicad_file::{
     board_stats, canonical_order, connection_rules, copper_emit, corridors_fact, exit,
     footprint_bodies, fs_util, geometry, kicad_nets, kicad_sexpr, outline, outline_pieces,

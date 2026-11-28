@@ -44,6 +44,7 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     let mut placer_config = layout_placer_config(config, router_config, ctx.source_directory)?;
     let placement_budget = placement_budget(config);
     eprintln!("layout: sizing the outline");
+    crate::run_status::phase("sizing the outline", Some(ledger.work));
     let outline_sizing = size_outline(
         ctx.source_directory,
         ctx.board_id,
@@ -59,6 +60,7 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
         ctx.elapsed(),
         ledger.work
     );
+    crate::run_status::phase("placing", Some(ledger.work));
     crate::mem_profile::phase("placing");
     // What sizing the outline left of the placement budget (a little at
     // least: without any, placement would not anneal at all).
@@ -162,6 +164,7 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
         ledger.pool_excess,
         placement.seeds_work_seconds
     );
+    crate::run_status::phase("first route", Some(ledger.work));
     // The moves keep parts on `"edge": "any"` at the edges they were given.
     if let Some(KiCadConstraintsSource::Inline(constraints)) = &mut placer_config.constraints {
         for entry in &mut constraints.edge {

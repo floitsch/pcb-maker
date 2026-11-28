@@ -78,6 +78,7 @@ fn clear_target() {
 /// internal error creates it. The run's own report (board-router.json,
 /// ...) is left as it is, or absent.
 pub fn report_failure(status: KiCadRunStatus, message: &str) {
+    pcb_kicad::run_status::finish("failed", None);
     let Some(target) = TARGET.lock().ok().and_then(|mut target| target.take()) else {
         return;
     };
@@ -204,6 +205,7 @@ fn announce(verdict: &KiCadVerdict, report: &Path) {
     if verdict.status != KiCadRunStatus::Complete {
         eprintln!("{}; see {}", verdict.reason, report.display());
     }
+    pcb_kicad::run_status::finish("done", None);
 }
 
 /// A path as the report gives it: absolute, so that an agent in another
@@ -293,7 +295,13 @@ fn check_fresh_output(directory: &str) -> Result<(), Failure> {
                 .map(|entry| entry.file_name())
                 .collect::<Vec<_>>()
         })
-        .is_ok_and(|names| names == [std::ffi::OsString::from("verdict.json")])
+        .is_ok_and(|names| {
+            // The run's status file may lie beside the verdict.
+            names.iter().any(|name| name == "verdict.json")
+                && names.iter().all(|name| {
+                    name == "verdict.json" || name == pcb_kicad::run_status::STATUS_FILE
+                })
+        })
         && fs::read_to_string(path.join("verdict.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -731,6 +739,8 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             .ok()
         })
         .and_then(|duration| started.checked_add(duration));
+    pcb_kicad::run_status::begin(output, "route", None);
+    pcb_kicad::run_status::phase("routing", None);
     let result = match reuse {
         Some(previous) => pcb_kicad::route_kicad_board_reusing(
             Path::new(source),
@@ -1621,6 +1631,7 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let report = output.join("board-layout.json");
     set_target(command, report.clone(), outputs.clone());
     let started = Instant::now();
+    pcb_kicad::run_status::begin(output, "layout", Some(config.total_seconds));
     let result = match pcb_kicad::layout_kicad_board(
         Path::new(source),
         board_id,
@@ -2577,7 +2588,7 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     })
 }
 
-const INSPECT_USAGE: &str = "usage: pcb-maker inspect-routing-run <run-dir|saved.kicad_pcb> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--escape-placement <placed-project-dir>] [--native-check] [--near-paths] [--near-constraints <file.json>] [--output <file.json>]";
+const INSPECT_USAGE: &str = "usage: pcb-maker inspect-routing-run <run-dir|saved.kicad_pcb> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--escape-placement <placed-project-dir>] [--native-check] [--near-paths] [--summary] [--near-constraints <file.json>] [--output <file.json>]";
 
 /// Why a run left nets open, from its saved outputs
 /// (`pcb_kicad::inspect_routing_run`): complete when the report was
@@ -2588,9 +2599,12 @@ fn inspect_run(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         .iter()
         .any(|argument| argument == "--native-check");
     let near_paths = arguments.iter().any(|argument| argument == "--near-paths");
+    let summary_only = arguments.iter().any(|argument| argument == "--summary");
     let arguments = arguments
         .into_iter()
-        .filter(|argument| argument != "--native-check" && argument != "--near-paths")
+        .filter(|argument| {
+            argument != "--native-check" && argument != "--near-paths" && argument != "--summary"
+        })
         .collect();
     let (positional, values) = split_flags(
         arguments,
@@ -2688,10 +2702,21 @@ fn inspect_run(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let diagnosis = pcb_kicad::inspect_routing_run(&inspection).map_err(classify)?;
     let text = serde_json::to_string_pretty(&diagnosis)
         .map_err(|error| Failure::Internal(error.to_string()))?;
+    // The summary alone, its keys in the order they are read.
+    #[derive(serde::Serialize)]
+    struct SummaryOnly<'a, T: serde::Serialize> {
+        summary: &'a T,
+    }
+    let summary = serde_json::to_string_pretty(&SummaryOnly {
+        summary: &diagnosis.summary,
+    })
+    .map_err(|error| Failure::Internal(error.to_string()))?;
     match values.get("--output") {
         Some(path) => {
             pcb_kicad::write_atomically(Path::new(path), format!("{text}\n").as_bytes())
                 .map_err(|error| Failure::Usage(format!("failed to write {path}: {error}")))?;
+            // The file has everything; stdout what to read first.
+            println!("{summary}");
             println!(
                 "inspected {} net{} of {}: {}",
                 diagnosis.nets.len(),
@@ -2700,6 +2725,7 @@ fn inspect_run(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
                 path_text(Path::new(path))
             );
         }
+        None if summary_only => println!("{summary}"),
         None => println!("{text}"),
     }
     Ok(KiCadRunStatus::Complete)
@@ -3630,7 +3656,7 @@ Reads a route or layout run's saved outputs and says, per net left open, what is
 under which rules: no routing, no new search (one lowering of the result board, a second of the
 reference's; seconds).
 
-usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--near-paths] [--output <file.json>]
+usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--near-paths] [--summary] [--output <file.json>]
        pcb-maker inspect-routing-run <saved.kicad_pcb> --near-paths [--near-constraints <file.json>] [--net <net>] [--output <file.json>]
 
   <run-dir>            route-kicad-board's <out-dir> or layout-kicad-board's (its result/): the
@@ -3648,8 +3674,16 @@ usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PA
   --escape-placement DIR
                        with --terminal, screen a short through-layer escape on the original
                        copper-free placed project. A suggested move stays on its current face.
-  --output <file>      write the JSON there; default: stdout.
+  --summary            print the report's summary object alone. Default: the whole report.
+  --output <file>      write the whole JSON there and print the summary; default: all on stdout.
 
+The report starts with summary: the verdict, each open count under a name that says its unit
+(kicad_unconnected_items: KiCad's pairs of unconnected items, the verdict's count;
+router_unconnected_terminals: terminals the router left unjoined; router_connections), the open
+nets, the parts with the most pads cut off, the ladder's attempts and what did not run, and where
+the detail is. An attempt's open in attempts.ledger is the ladder's ranking count (the router's
+unconnected terminals and internal violations plus KiCad's unconnected items when it checked the
+attempt), which is why it exceeds the verdict's count; attempts.ledger_open says so in place.
 Per net: open_at (where KiCad finds it open: each unconnected item's two ends), components
 (groups of pads the result board's copper joins, pours not counted: ref,
 number, uuid, at in mm, copper layers; the largest marked), counts (the router's terminals and

@@ -663,6 +663,7 @@ fn log_done(
     kicad_check_work_seconds: f64,
 ) {
     let work = ledger.work;
+    crate::run_status::phase("writing the verdict", Some(work + routed_work));
     let check_seconds = ctx.check_seconds;
     let stop = &ctx.stop;
     let drc_cache = crate::drc_cache_counts();
