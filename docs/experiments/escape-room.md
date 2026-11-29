@@ -394,6 +394,9 @@ What the judge leaves open on the lever itself:
   cell around each fixed body; the finer one would change halo fits.
 - The room between two dense parts: the objective prefers our QFN poses
   to the designer's (above) and nothing prices what the distance buys.
+  Followed up in [dense-spacing.md](dense-spacing.md): the stored data
+  does not support a term for it (with the demand on the distance is
+  there and the gain is not).
 - The lattice chooser and the track pitch (dense-qfn.md).
 - `experiments/keep-arrangement/judge.py` now has a last column that
   counts a replicated panel's items per cell; the plain columns still
