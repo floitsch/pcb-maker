@@ -50,6 +50,7 @@ pub(super) fn capture(
         Selection::Reused => (None, 0, "route_reuse", "reuse/initial-placement"),
     };
     let mut changed = race.is_some_and(|race| race.pool_index != 0);
+    let mut sides_changed = false;
     for (index, (footprint, row)) in board_footprints.zip(&mut footprints).enumerate() {
         if lowered.references.get(index) != Some(&row.reference)
             || footprint_uuid(footprint) != row.uuid
@@ -62,6 +63,7 @@ pub(super) fn capture(
         let at = form_at(footprint)?;
         let side = footprint_mounting_side(footprint);
         changed |= row.at != at || row.side != side;
+        sides_changed |= row.side != side;
         row.at = at;
         row.side = side;
         let component = &problem.components[index];
@@ -82,7 +84,16 @@ pub(super) fn capture(
     selected.wirelength_final_mm = problem.wirelength(&problem.poses);
     selected.constraints = report::constraints(lowered, relaxation);
     selected.length_rules = length_rule_report(lowered, &problem.poses);
-    selected.room = crate::placement_room::room(problem, &lowered.references, false);
+    // The room is the place stage's: it states sizes and sides, not where
+    // the parts ended, and `problem` here carries the relaxation the
+    // placement was kept at (tight bodies, the reduced spacing), which made
+    // a layout's room differ from the place check's on the same board
+    // (pico-ice Rev3: 0.66 against 3.02). Only a part on another side than
+    // the place stage left it (a reused board) changes it; then it is
+    // counted anew, at the relaxed sizes.
+    if sides_changed {
+        selected.room = crate::placement_room::room(problem, &lowered.references, false);
+    }
     selected.utilization = selected.room.utilization;
     selected.tight_bodies = relaxation.tight;
     selected.spacing_mm = relaxation.spacing;

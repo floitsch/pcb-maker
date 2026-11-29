@@ -78,12 +78,12 @@ A finished run also carries it as `verdict` in its report:
 `room` says how full the board is and how large it would need to be, so
 that an agent enlarges it in one step. `room`, `utilization` and
 `target_utilization` measure whether a legal placement fits, not whether
-it routes:
+it routes. A place check and a layout of the same board and constraints state the same `room`: the place stage's, by the parts' full bodies and spacing whatever relaxation the placement was kept at:
 
 | Field | Meaning |
 | --- | --- |
 | `outline_mm` | The outline's box, width and height. |
-| `usable_mm2` | Per side (front, back): the outline's area (a polygon's own, less its cutouts) less the band along the edge bodies keep free and less the fixed parts' bodies. |
+| `usable_mm2` | Per side (front, back): the outline's area (a polygon's own, less its cutouts) less the band along the edge bodies keep free and less what the fixed parts cover of the rest. Fixed parts are everything held that keeps bodies out: held footprints, the board's marks (texts, silkscreen and copper graphics), rule areas that keep footprints out, a panel's stock. Their union inside the outline counts, each place once (a header's pin labels lie on the header; a socket reaching over the edge takes only what lies on the board). The placer sizes its routing halos by the same computation (on a coarser raster, the edge band left in). |
 | `parts_mm2` | Per side: the movable parts' bodies (courtyards, or the body box) with the spacing around them; a row is one body. |
 | `utilization` | `parts_mm2` over `usable_mm2`, per side: what the placement hints call full above `target_utilization`, and board-placer.json's `utilization`. |
 | `target_utilization` | 0.7: above it a side is called full and placement gets hard. |

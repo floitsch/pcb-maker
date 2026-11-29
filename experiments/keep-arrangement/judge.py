@@ -7,7 +7,11 @@
 Per set and seed: KiCad's unconnected items, strict passes, passes, the
 first routes' open terminals and the work, off against on, over the boards
 with a result on both sides; then the seeds pooled, and with `--boards` each
-board's unconnected and strict pass per seed.
+board's unconnected and strict pass per seed. The last column counts the
+unconnected items per cell: a panel whose copies were placed as one cell
+and replicated (board-placer.json's `panel_copies.replicated`) counts its
+items over its copies, since its count is one placement's times the copies
+(SmartSpin2k's nine copies weigh as nine boards in the plain sum).
 """
 
 import argparse
@@ -28,6 +32,16 @@ def unconnected(row):
     return (row.get("native") or {}).get("unconnected")
 
 
+def copies(directory, board):
+    """The copies a replicated panel's one cell was placed for; 1 otherwise."""
+    report = directory / board / "layout" / "result" / "board-placer.json"
+    try:
+        panel = json.loads(report.read_text()).get("panel_copies") or {}
+    except (OSError, ValueError):
+        return 1
+    return max(int(panel.get("count") or 1), 1) if panel.get("replicated") else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out")
@@ -42,9 +56,10 @@ def main():
             runs.setdefault(match.group(1), []).append(int(match.group(2)))
     for name, seeds in runs.items():
         print(f"## {name}")
-        print("| seed | boards with both | unconnected off -> on | strict off -> on | pass off -> on | first open off -> on | work s off -> on | without a result off, on | exit off, on |")
-        print("| --- | ---: | --- | --- | --- | --- | --- | --- | --- |")
+        print("| seed | boards with both | unconnected off -> on | strict off -> on | pass off -> on | first open off -> on | work s off -> on | without a result off, on | exit off, on | unconnected per cell off -> on |")
+        print("| --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- |")
         pooled = [0] * 10
+        pooled_cells = [0.0, 0.0]
         boards = {}
         for seed in sorted(seeds):
             sides = [rows(out / f"{name}-s{seed}-{side}") for side in ("off", "on")]
@@ -59,13 +74,17 @@ def main():
                         lambda row: row.get("first_unconnected_terminals") or 0, lambda row: row.get("work_seconds") or 0):
                 numbers += [total(0, key), total(1, key)]
             pooled = [a + b for a, b in zip(pooled, numbers)]
+            cells = [sum(unconnected(sides[index][board]) / copies(out / f"{name}-s{seed}-{side}", board) for board in both)
+                     for index, side in enumerate(("off", "on"))]
+            pooled_cells = [a + b for a, b in zip(pooled_cells, cells)]
             print(f"| {seed} | {len(both)} | " + " | ".join(f"{numbers[i]:.0f} -> {numbers[i + 1]:.0f}" for i in range(0, 10, 2))
-                  + f" | {missing[0]}, {missing[1]} | {exits[0]}, {exits[1]} |")
+                  + f" | {missing[0]}, {missing[1]} | {exits[0]}, {exits[1]} | {cells[0]:.1f} -> {cells[1]:.1f} |")
             for board in sorted(set(sides[0]) | set(sides[1])):
                 boards.setdefault(board, {})[seed] = [
                     (unconnected(side[board]), bool(side[board].get("pass_strict"))) if board in side else None
                     for side in sides]
-        print("| pooled | | " + " | ".join(f"{pooled[i]:.0f} -> {pooled[i + 1]:.0f}" for i in range(0, 10, 2)) + " | | |")
+        print("| pooled | | " + " | ".join(f"{pooled[i]:.0f} -> {pooled[i + 1]:.0f}" for i in range(0, 10, 2))
+              + f" | | | {pooled_cells[0]:.1f} -> {pooled_cells[1]:.1f} |")
         print()
         # Boards by their unconnected items summed over the seeds both sides
         # have, and the seeds a board passes strictly on.

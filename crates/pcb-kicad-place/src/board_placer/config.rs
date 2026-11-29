@@ -791,6 +791,7 @@ pub(super) fn escape_fact(
     pitch: f64,
     lowered: &LoweredPlacement,
     measured: Option<std::sync::Arc<core::escape::MeasuredFactory>>,
+    exit_rules: Option<(f64, f64)>,
 ) -> core::escape::Escape {
     let mut pins = vec![0usize; lowered.problem.net_weights.len()];
     for component in &lowered.problem.components {
@@ -811,6 +812,18 @@ pub(super) fn escape_fact(
         turn_tolerance: config.turn_tolerance,
         measured,
         measure_every: config.measure_every,
+        // The walled pads, by the rules the board routes with (a track and
+        // a via with their clearances); without them (a placement with no
+        // router configuration) none.
+        walled: match exit_rules {
+            Some((between, via_room)) => lowered
+                .problem
+                .components
+                .iter()
+                .map(|component| core::escape::walled_pins(component, between, via_room))
+                .collect(),
+            None => Vec::new(),
+        },
     }
 }
 
