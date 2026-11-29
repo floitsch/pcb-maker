@@ -45,12 +45,41 @@ pub(super) fn add_routing_demand(
             )?),
             _ => None,
         };
-        lowered.problem.escape = Some(std::sync::Arc::new(escape_fact(
+        // What closes a pad row: no track between two of its pads, no via
+        // inward of it, by the default class of the router's configuration.
+        let exit_rules = config
+            .measure_router
+            .as_ref()
+            .and_then(|router| router.default_rules.as_ref())
+            .map(|rules| {
+                (
+                    rules.trace_width_mm + 2.0 * rules.clearance_mm,
+                    rules.via_size_mm + 2.0 * rules.clearance_mm,
+                )
+            });
+        let fact = escape_fact(
             escape,
             config.tuning.track_pitch_mm,
             lowered,
             measured,
-        )));
+            exit_rules,
+        );
+        if std::env::var_os("PCB_PLACER_DEBUG").is_some() {
+            let walled: Vec<String> = fact
+                .walled
+                .iter()
+                .zip(&lowered.references)
+                .filter_map(|(pins, reference)| {
+                    let count = pins.iter().flatten().count();
+                    (count > 0).then(|| format!("{reference} {count}"))
+                })
+                .collect();
+            eprintln!(
+                "placer: escape demand: walled pads (rules {exit_rules:?}): {}",
+                walled.join(", ")
+            );
+        }
+        lowered.problem.escape = Some(std::sync::Arc::new(fact));
     }
     if let Some(crossings) = &config.tuning.ratsnest_crossings
         && (crossings.legalise || crossings.refine || crossings.anneal)
