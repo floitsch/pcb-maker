@@ -807,10 +807,10 @@ pub(super) fn try_reuse(
 /// A continuing layout's route goes on while KiCad finds connections
 /// open on its board (`routed`, in `directory`): route mode's ladder on
 /// that board with every track on it kept, each pass with the continuing
-/// route's share of the work left, kept where KiCad finds fewer open than
-/// before. It ends at a complete board, at the first pass that gains
-/// nothing, or where the work left pays for no pass beside the report's
-/// repairs (`additive_repair::reserve`). What a layout's final ladder is
+/// route's share of the work left, kept where it leaves less open than
+/// before (`ladder::quality`). It ends at a complete board, at the first
+/// pass that gains nothing or fails, or where the work left pays for no
+/// pass beside the report's repairs (`additive_repair::reserve`). What a layout's final ladder is
 /// to its own board (`ladder::final_steps`), on kept copper. The passes'
 /// work joins `routed.work_seconds`.
 fn route_on(
@@ -852,7 +852,15 @@ fn route_on(
         config.kicad_kept = Some(ladder::kept_standing(routed, current));
         config.route_reuse_capture_refill = false;
         let _ = fs::remove_dir_all(&next);
-        let pass = route_kicad_board(directory, ctx.board_id, &next, &config)?;
+        let pass = match route_kicad_board(directory, ctx.board_id, &next, &config) {
+            Ok(pass) => pass,
+            Err(reason) => {
+                // The board before the pass is still the trial's.
+                eprintln!("layout: reuse: the pass failed ({reason}): the board before it stays");
+                let _ = fs::remove_dir_all(&next);
+                return Ok(());
+            }
+        };
         ledger.checks.add(pass.kicad_checks_charged);
         let work = routed.work_seconds + pass.work_seconds;
         let quality = ladder::quality(&pass, &next);

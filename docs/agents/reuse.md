@@ -67,8 +67,9 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
   connections open, the board just routed is routed on with all its
   tracks kept (the ladder's other pour modes, finer pitches and seeds),
   each pass with a fifth of the work then left, as long as a pass leaves
-  KiCad fewer unconnected items than before. The first pass without gain
-  ends it. The layout's repairs from KiCad's report then run on the board
+  less open than before (the router's open terminals and KiCad's
+  unconnected items together, as a layout's final ladder compares its
+  boards). The first pass without gain ends it. The layout's repairs from KiCad's report then run on the board
   as on any layout ([repairs.md](repairs.md)).
 - **What is returned.** The continued board, with what it leaves open
   named: `route_reuse.unconnected` and `previous_unconnected` give KiCad's
