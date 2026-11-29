@@ -585,7 +585,11 @@ between two pours): the gap must hold the walled pads' tracks. The rules
 are the default class's of the router's configuration (a layout and a
 place check have one; a placement without has no walled pads). Without
 the exception the demand cleared a dense side of the parts with demand and
-left the place at a ring to the parts that close its exits
+left the place at a ring to the parts that close its exits. Measured
+with the guard's count by footprints (2026-11-29, three placer seeds):
+the 25 sweep boards 2172 to 2009 unconnected, better at each seed, strict
+passes 33 to 33; the short tier 9 to 11 and 28 to 30 strict; SmartSpin2k's
+panel 242 to 127 over five seeds (worse at one); work +3 to 5 %
 ([experiments/escape-room.md](experiments/escape-room.md)).
 
 Guard: where at least `fixed_share` (0.6) of the board's footprints are

@@ -286,8 +286,7 @@ to 1288 s on the panel).
 ### Judge
 
 The branch state judged: the room (A), walled pads and the guard by
-footprints (commits 3d344fad, 3b75d074, 5dc3694b; kept on the local
-branch `escape-room-walled`), against the base, both binaries side by
+footprints (commits 3d344fad, 3b75d074, 5dc3694b), against the base, both binaries side by
 side, five boards on one thread each a side, placer seeds 1, 101, 201
 (`tools/judge.sh`, `rows.py`; `judge/c4/`). No row was cut or ended in an
 error. pico-ice with the guard's own count places and routes as in the
@@ -330,33 +329,64 @@ Against the judge as it was set:
 | the sweep subset pooled is not worse beyond noise | better at each seed, 7.5 % pooled (the base's own seeds span 682 to 775); five boards better at all three seeds, the 4in1 worse at all three |
 | SmartSpin2k is not worse at any seed | **no**: better at seeds 1 and 101 (and at 301 and 401 in the screen), worse at 201, where the base has its best draw of five (24 to 46); five seeds pooled 242 to 127 |
 | the short tier equal | **not equal**: strict passes 28 to 30 and passes 25 to 28, unconnected 9 to 11; WLED_Matrix one item worse at every seed |
-| fingerprints equal | the router is not touched (run for the merged state, below) |
+| fingerprints equal | yes: every fingerprint line of the four boards the same (below) |
 | total work within 1 % | **no**: +2.9 % on the sweep, +4.6 % on the short tier. The placement's own work is within a few per cent (little_red_rover's seeds 111 to 113 s, BAGEL's 528 to 558 s); the rest is boards whose other placement needed the ladder's later rungs before it completed (little_red_rover 202 to 1096 s, BAGEL-MK1 333 to 966 s at seed 1, both complete on both sides). Budgets cap it; nothing ran over. |
 
-**Verdict: by the conditions as set the state does not merge** (one of
-three SmartSpin2k seeds, the short tier's unconnected count, the work), so
-the three commits are reverted on `escape-room` and the guard counts as
-before. By the evidence the lever wins: the sweep falls at every seed,
-the strict passes do not fall anywhere and rise on the short tier, the
-panel that sank the footprint count is halved over five seeds, pico-ice
-gains. The conditions that fail are the ones a single noisy board and
-the budget's use decide: SmartSpin2k's own seeds span 24 to 90 on the
-base, so "not worse at any seed" fails for one seed in three for a
-change that only re-draws its cell. `git revert e52f6388` restores the code
-judged here (the local branch `escape-room-walled` holds it; placer.md's
-section for it is in 597e0994); it is the coordinator's call whether the three failed conditions are the right bar
-for it.
+**Verdict: merged by the coordinator's decision, with three of the
+conditions as set missed.** Said plainly, the state fails (1) "SmartSpin2k
+not worse at any seed" at seed 201 (24 to 46), (2) "the short tier equal"
+(unconnected 9 to 11, WLED_Matrix one item worse at every seed; strict
+passes 28 to 30) and (3) "total work within 1 %" (+2.9 % and +4.6 %). The
+three commits were reverted for that (e52f6388) and restored (9dcbcba3)
+when the coordinator judged the first condition too strict for one board
+whose base seeds span 24 to 90, and the paired result the evidence that
+counts: the sweep falls at each of three seeds (7.5 % pooled; 8.0 % with
+each replicated panel counted per cell, 1487 to 1368), the strict passes
+fall nowhere and rise on the short tier, the panel that sank the
+footprint count is halved over five seeds, pico-ice gains (120 to 107).
+The side finding stands beside it: on pico-ice the rule removes two
+thirds of the blocked exits and the open pads move to the free pads of
+the same rows, so there the plain demand alone was better (96).
+
+**Where the work goes.** The placement's own work is within a few per
+cent. The sweep's +1962 s over three seeds are boards whose other
+placement did not complete at the first rung and climbed the ladder, or
+completed sooner: at seed 1 little_red_rover 202 to 1096 s and BAGEL-MK1
+333 to 966 s (both complete on both sides; together 1527 of that seed's
++1854 s), WLED_Matrix 838 to 1027 s, against SmartSpin2k 1427 to 1288 s.
+On the short tier (+302 s) it is the same kind of row. Budgets cap every
+board; none ran over and none was cut.
+
+**The OpenESC 4in1** (worse at all three seeds: 81 to 82, 54 to 68, 77
+to 83), from the stored runs only. Its one walled part is U15 (six
+pads), and U15's open pads go from 2, 0, 2 to none; the open items are
+on U4, U8 and U10 on both sides, at the same relaxation level (spacing
+0.16 mm, tight bodies). What changes is the draw: another seed is kept
+at seeds 1 and 101, the kept placement's wire is 22 and 25 % longer
+there (710 to 867 mm, 652 to 814 mm) and the first route leaves more
+terminals open (141 to 158, 87 to 133); at seed 201 the same seed is
+kept, the wire is 3 % shorter and the count still rises by 6. The
+board's base seeds span 54 to 81. So six walled pads re-draw this
+board's placement towards longer wire at two seeds; the 4in1-mini, with
+the same six-pad part, is re-drawn the other way at all three (98 to 86,
+72 to 63, 118 to 88). Neither is the rule acting on its pads; no
+mechanism follows from it.
+
+**Held-out boards.** The repository's held-out set
+(`benchmarks/expansion/holdout`, 56 boards) is route mode on the
+designers' placements, which a placer change does not reach; there is no
+held-out layout set. In its place the fingerprints tier was run for the
+restored state: every fingerprint line of its four boards equals the
+base's (`judge/final/fingerprints-off`, `judge/restored/fingerprints-on`).
 
 What the judge leaves open on the lever itself:
 
-- The OpenESC 4in1 is worse at all three seeds (+1, +14, +6) while the
-  4in1-mini is better at all three. Not taken apart.
 - WLED_Matrix: one item worse at every seed in the short tier's task.
   Its walled pads are its USB socket's and its RGB LEDs' (four pads each).
 - Walled pads are found by geometry alone, and wide default rules make
   many (a 0.8 mm via needs 1.2 mm inward): keyboard sockets and small LEDs
   count. Through-hole pads are left out.
-- The held-out boards were not run.
+- No held-out layout boards exist to count it on (above).
 
 ## Left
 
@@ -365,5 +395,6 @@ What the judge leaves open on the lever itself:
 - The room between two dense parts: the objective prefers our QFN poses
   to the designer's (above) and nothing prices what the distance buys.
 - The lattice chooser and the track pitch (dense-qfn.md).
-- `experiments/keep-arrangement/judge.py` counts a replicated panel's
-  cell once per copy: SmartSpin2k's nine copies weigh nine boards.
+- `experiments/keep-arrangement/judge.py` now has a last column that
+  counts a replicated panel's items per cell; the plain columns still
+  weigh SmartSpin2k's nine copies as nine boards.
