@@ -60,10 +60,6 @@ pub struct Escape {
     pub measured: Option<Arc<MeasuredFactory>>,
     /// Kept refinement moves between two measurements.
     pub measure_every: usize,
-    /// Per part and pin: the side (own frame, -x, +x, -y, +y) a walled
-    /// pad leaves through (`walled_pins`), `None` for the others. Empty
-    /// (or a part's list empty): no walled pads.
-    pub walled: Vec<Vec<Option<usize>>>,
 }
 
 impl std::fmt::Debug for Escape {
@@ -103,142 +99,6 @@ pub struct Exit {
     pub along: f64,
     /// The part the net's nearest other pad belongs to.
     pub target: usize,
-    /// The pad is walled (`walled_pins`): this side is its only way out.
-    pub walled: bool,
-}
-
-/// Which of a part's pins are walled, and the side (own frame) each
-/// leaves through: a pad in a row (a pad of the part beside it closer
-/// than `between`, a track and its two clearances: no track passes) with
-/// no via site inward (less than `via_room`, a via and its two
-/// clearances, between its inner end and the part's next pad that way: a
-/// QFN's ring 0.2 mm off its thermal pad). Such a pad has one way out on
-/// its layer, straight outward, and what stands there closes it
-/// (docs/experiments/escape-room.md). By the pads' boxes
-/// (`Component::pads`; a pad through the board, in `far_side`, is never
-/// walled); a pin belongs to the pad box that holds it.
-pub fn walled_pins(
-    component: &crate::problem::Component,
-    between: f64,
-    via_room: f64,
-) -> Vec<Option<usize>> {
-    let pads = &component.pads;
-    if pads.len() < 3 {
-        return Vec::new();
-    }
-    let middle = {
-        let mut bounds = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        for pad in pads {
-            bounds = [
-                bounds[0].min(pad[0]),
-                bounds[1].min(pad[1]),
-                bounds[2].max(pad[2]),
-                bounds[3].max(pad[3]),
-            ];
-        }
-        [(bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0]
-    };
-    // Per pad box: its side out, if walled.
-    let side_of = |index: usize| -> Option<usize> {
-        let pad = pads[index];
-        // A pad through the board leaves on the other side too.
-        if component
-            .far_side
-            .iter()
-            .any(|far| far[0] < pad[2] && far[2] > pad[0] && far[1] < pad[3] && far[3] > pad[1])
-        {
-            return None;
-        }
-        let size = [pad[2] - pad[0], pad[3] - pad[1]];
-        // The long axis points out of the row; a square pad has none.
-        let axis = if size[0] > size[1] + 1.0e-6 {
-            0
-        } else if size[1] > size[0] + 1.0e-6 {
-            1
-        } else {
-            return None;
-        };
-        let across = 1 - axis;
-        let centre = (pad[axis] + pad[axis + 2]) / 2.0;
-        let outward = centre >= middle[axis];
-        let mut beside = false;
-        let mut inward = f64::INFINITY;
-        for (other_index, other) in pads.iter().enumerate() {
-            if other_index == index {
-                continue;
-            }
-            let gap = (other[across] - pad[across + 2]).max(pad[across] - other[across + 2]);
-            let overlap = other[axis] < pad[axis + 2] && other[axis + 2] > pad[axis];
-            if overlap && gap >= 0.0 && gap < between {
-                beside = true;
-            }
-            if gap < 0.0 {
-                // In the pad's lane: how far inward of its inner end.
-                let room = if outward {
-                    pad[axis] - other[axis + 2]
-                } else {
-                    other[axis] - pad[axis + 2]
-                };
-                if room >= 0.0 {
-                    inward = inward.min(room);
-                }
-            }
-        }
-        (beside && inward < via_room).then_some(2 * axis + outward as usize)
-    };
-    let sides: Vec<Option<usize>> = (0..pads.len()).map(side_of).collect();
-    if sides.iter().all(Option::is_none) {
-        return Vec::new();
-    }
-    component
-        .pins
-        .iter()
-        .map(|pin| {
-            pads.iter()
-                .position(|pad| {
-                    pin.offset[0] >= pad[0]
-                        && pin.offset[0] <= pad[2]
-                        && pin.offset[1] >= pad[1]
-                        && pin.offset[1] <= pad[3]
-                })
-                .and_then(|pad| sides[pad])
-        })
-        .collect()
-}
-
-/// The board side (-x, +x, -y, +y) the own-frame side `side` of a part
-/// points to at `pose`; `None` off the quarter turns.
-fn turned_side(component: &crate::problem::Component, pose: Pose, side: usize) -> Option<usize> {
-    let mut step = [0.0, 0.0];
-    step[side / 2] = if side % 2 == 1 { 1.0 } else { -1.0 };
-    let origin = component.pin_position(
-        &crate::problem::Pin {
-            offset: [0.0, 0.0],
-            net: 0,
-        },
-        pose,
-    );
-    let there = component.pin_position(
-        &crate::problem::Pin {
-            offset: step,
-            net: 0,
-        },
-        pose,
-    );
-    let turned = [there[0] - origin[0], there[1] - origin[1]];
-    let axis = if turned[0].abs() > 1.0 - 1.0e-6 {
-        0
-    } else if turned[1].abs() > 1.0 - 1.0e-6 {
-        1
-    } else {
-        return None;
-    };
-    Some(2 * axis + (turned[axis] > 0.0) as usize)
 }
 
 /// A net's pins as (component, pin).
@@ -377,17 +237,8 @@ fn exits_with(
         let Some((_, target, owner)) = nearest else {
             continue;
         };
-        // A walled pad leaves through its own side, wherever its net goes.
-        let walled = escape
-            .walled
-            .get(index)
-            .and_then(|pins| pins.get(pin_index).copied().flatten())
-            .and_then(|side| turned_side(component, pose, side));
         let mut best = (f64::INFINITY, 0usize, 0.0f64);
         for side in 0..SIDES {
-            if walled.is_some_and(|only| only != side) {
-                continue;
-            }
             let (exit, inside) = match side {
                 0 => ([low[0], at[1].clamp(low[1], high[1])], at[0] - low[0]),
                 1 => ([high[0], at[1].clamp(low[1], high[1])], high[0] - at[0]),
@@ -409,7 +260,6 @@ fn exits_with(
             side: best.1,
             along: best.2,
             target: owner,
-            walled: walled.is_some(),
         });
     }
     crate::add_work(crate::PIN_WORK * (work + component.pins.len() as u64));
@@ -440,7 +290,7 @@ pub fn channel(
     exits_b: &[Exit],
 ) -> f64 {
     let (first, second) = (&problem.components[a], &problem.components[b]);
-    if !first.side.collides(second.side) || !faces(exits_a, exits_b) {
+    if !first.side.collides(second.side) || exits_a.is_empty() || exits_b.is_empty() {
         return 0.0;
     }
     channel_of_boxes(
@@ -448,46 +298,22 @@ pub fn channel(
         a,
         body_box(problem, a, pose_a),
         exits_a,
-        has_pads(problem, a),
         b,
         body_box(problem, b, pose_b),
         exits_b,
-        has_pads(problem, b),
     )
 }
 
-/// Whether two parts' exits can form a channel: both have exits, or one
-/// has walled ones (which count whatever faces them).
-fn faces(exits_a: &[Exit], exits_b: &[Exit]) -> bool {
-    match (exits_a.is_empty(), exits_b.is_empty()) {
-        (false, false) => true,
-        (true, true) => false,
-        (true, false) => exits_b.iter().any(|exit| exit.walled),
-        (false, true) => exits_a.iter().any(|exit| exit.walled),
-    }
-}
-
-/// Whether the part has copper of its own on the board (pads): what closes
-/// a walled pad's way out. A mark or a rule area has none.
-fn has_pads(problem: &Problem, index: usize) -> bool {
-    let component = &problem.components[index];
-    !component.copper_only && !component.pads.is_empty()
-}
-
-/// `channel` of two parts on colliding sides that `faces` lets through,
-/// from their body boxes (`body_box`) at their poses; `pads_a` and
-/// `pads_b`: `has_pads`.
-#[allow(clippy::too_many_arguments)]
+/// `channel` of two parts on colliding sides with exits on both, from
+/// their body boxes (`body_box`) at their poses.
 fn channel_of_boxes(
     escape: &Escape,
     a: usize,
     (center_a, half_a): (Point, Point),
     exits_a: &[Exit],
-    pads_a: bool,
     b: usize,
     (center_b, half_b): (Point, Point),
     exits_b: &[Exit],
-    pads_b: bool,
 ) -> f64 {
     let gap = |axis: usize| (center_b[axis] - center_a[axis]).abs() - half_a[axis] - half_b[axis];
     let (gap_x, gap_y) = (gap(0), gap(1));
@@ -525,32 +351,10 @@ fn channel_of_boxes(
     let demand_a = count(exits_a, side_a, b);
     let demand_b = count(exits_b, side_b, a);
     crate::add_work((exits_a.len() + exits_b.len()) as u64);
-    let capacity = width.max(0.0) / escape.track_room();
     if demand_a == 0 || demand_b == 0 {
-        // A side facing a part without demand towards it costs nothing,
-        // except for its walled pads where that part has pads: they have
-        // no other way out, and the gap must hold their tracks.
-        let walled = |exits: &[Exit], side: usize, other: usize| {
-            exits
-                .iter()
-                .filter(|exit| {
-                    exit.walled
-                        && exit.side == side
-                        && exit.target != other
-                        && exit.along >= stretch[0]
-                        && exit.along <= stretch[1]
-                })
-                .count()
-        };
-        let closed = if demand_b == 0 && pads_b && demand_a > 0 {
-            walled(exits_a, side_a, b)
-        } else if demand_a == 0 && pads_a && demand_b > 0 {
-            walled(exits_b, side_b, a)
-        } else {
-            0
-        };
-        return (closed as f64 - capacity).max(0.0);
+        return 0.0;
     }
+    let capacity = width.max(0.0) / escape.track_room();
     (demand_a as f64 + demand_b as f64 - capacity).max(0.0)
 }
 
@@ -591,8 +395,6 @@ pub struct EscapeState<'a> {
     kept: usize,
     /// Measurements taken.
     pub measurements: usize,
-    /// Whether any part has a walled pad (`Escape::walled`).
-    any_walled: bool,
 }
 
 impl<'a> EscapeState<'a> {
@@ -629,10 +431,6 @@ impl<'a> EscapeState<'a> {
             session: None,
             kept: 0,
             measurements: 0,
-            any_walled: escape
-                .walled
-                .iter()
-                .any(|pins| pins.iter().any(Option::is_some)),
         };
         for (index, pose) in poses.iter().enumerate().take(count) {
             if present(index) {
@@ -777,9 +575,7 @@ impl<'a> EscapeState<'a> {
             assert_eq!(own, direct, "exits of part {index} from the prepared pads");
         }
         let mut total = 0.0;
-        // A part without exits of its own (a decoupling capacitor between
-        // two pours) still closes a walled pad's way out.
-        if !own.is_empty() || (self.any_walled && has_pads(self.problem, index)) {
+        if !own.is_empty() {
             let (center, half) = body_box(self.problem, index, pose);
             let reach = CHANNEL_REACH + 0.1;
             let cells = self
@@ -797,7 +593,7 @@ impl<'a> EscapeState<'a> {
                 // `channel` of the two, the boxes from the query and the
                 // grid.
                 let exits = &self.exits[other];
-                if !sides(index).collides(sides(other)) || !faces(&own, exits) {
+                if !sides(index).collides(sides(other)) || exits.is_empty() {
                     continue;
                 }
                 let overflow = channel_of_boxes(
@@ -805,11 +601,9 @@ impl<'a> EscapeState<'a> {
                     index,
                     (center, half),
                     &own,
-                    has_pads(self.problem, index),
                     other,
                     self.boxes[other],
                     exits,
-                    has_pads(self.problem, other),
                 );
                 if overflow > 0.0 {
                     total += overflow * (self.scale[index] + self.scale[other]) / 2.0;
@@ -924,150 +718,7 @@ mod tests {
             turn_tolerance: 0.05,
             measured: None,
             measure_every: 0,
-            walled: Vec::new(),
         }
-    }
-
-    /// A 4 x 4 mm part with a ring of four pads a side (0.25 x 0.8 mm at
-    /// 0.5 mm) and a pad in the middle `inside` mm off the ring, one pin
-    /// a ring pad (nets 0..16) and one on the middle pad (net 16).
-    fn ring(inside: f64) -> Component {
-        let mut pins = Vec::new();
-        let mut pads = Vec::new();
-        for side in 0..4 {
-            for step in 0..4 {
-                let along = -0.75 + 0.5 * step as f64;
-                let (centre, half) = match side {
-                    0 => ([-1.6, along], [0.4, 0.125]),
-                    1 => ([1.6, along], [0.4, 0.125]),
-                    2 => ([along, -1.6], [0.125, 0.4]),
-                    _ => ([along, 1.6], [0.125, 0.4]),
-                };
-                pads.push([
-                    centre[0] - half[0],
-                    centre[1] - half[1],
-                    centre[0] + half[0],
-                    centre[1] + half[1],
-                ]);
-                pins.push(Pin {
-                    offset: centre,
-                    net: pins.len(),
-                });
-            }
-        }
-        let middle = 1.2 - inside;
-        pads.push([-middle, -middle, middle, middle]);
-        pins.push(Pin {
-            offset: [0.0, 0.0],
-            net: 16,
-        });
-        let mut part = part("U1", [4.0, 4.0], pins);
-        part.pads = pads;
-        part
-    }
-
-    #[test]
-    fn a_ring_without_a_via_site_inward_is_walled() {
-        // No track between two ring pads (0.25 mm apart, 0.45 needed); a
-        // via needs 0.9 mm inward.
-        let walled = walled_pins(&ring(0.2), 0.45, 0.9);
-        assert_eq!(walled.len(), 17);
-        for (pin, side) in walled.iter().enumerate().take(16) {
-            assert_eq!(*side, Some(pin / 4), "pin {pin}");
-        }
-        assert_eq!(walled[16], None);
-        // With 1 mm inside the ring every pad has a via site: none walled.
-        assert!(walled_pins(&ring(1.0), 0.45, 0.9).is_empty());
-        // A track passes between the pads at finer rules: no row.
-        assert!(walled_pins(&ring(0.2), 0.2, 0.9).is_empty());
-        // Pads through the board are not walled.
-        let mut through = ring(0.2);
-        through.far_side = through.pads.clone();
-        assert!(walled_pins(&through, 0.45, 0.9).is_empty());
-        // A two-pad part has no row.
-        let mut passive = part("C1", [1.0, 0.5], Vec::new());
-        passive.pads = vec![[-0.5, -0.25, -0.1, 0.25], [0.1, -0.25, 0.5, 0.25]];
-        assert!(walled_pins(&passive, 0.45, 0.9).is_empty());
-    }
-
-    /// The ring part with a small part right of it at `gap`, the ring's
-    /// nets going to parts far above and below (not through the gap by
-    /// the plain rule: the right pads' nets end left of the part).
-    fn ring_and_neighbour(gap: f64, pads: bool, walled: bool) -> (Problem, Escape) {
-        let ring = ring(0.2);
-        let mut components = vec![ring];
-        let mut poses = vec![pose(0.0, 0.0)];
-        // The neighbour: no counted net of its own (a capacitor between
-        // two pours), 1 x 2 mm, facing the ring's right row.
-        let mut neighbour = part("C1", [1.0, 2.0], Vec::new());
-        if pads {
-            neighbour.pads = vec![[-0.5, -1.0, 0.5, -0.2], [-0.5, 0.2, 0.5, 1.0]];
-        }
-        components.push(neighbour);
-        poses.push(pose(2.0 + gap + 0.5, 0.0));
-        for net in 0..17 {
-            components.push(part(
-                &format!("R{net}"),
-                [1.0, 0.5],
-                vec![Pin {
-                    offset: [0.0, 0.0],
-                    net,
-                }],
-            ));
-            poses.push(pose(-30.0, -8.0 + net as f64));
-        }
-        let problem = problem(components, 17, poses);
-        let mut escape = escape(17);
-        if walled {
-            escape.walled = problem
-                .components
-                .iter()
-                .map(|component| walled_pins(component, 0.45, 0.9))
-                .collect();
-        }
-        (problem, escape)
-    }
-
-    fn overflow(problem: &Problem, escape: &Escape) -> f64 {
-        let members = members(problem);
-        let mut first = Vec::new();
-        let mut second = Vec::new();
-        exits(problem, escape, &members, &problem.poses, 0, &mut first);
-        exits(problem, escape, &members, &problem.poses, 1, &mut second);
-        channel(
-            problem,
-            escape,
-            0,
-            problem.poses[0],
-            &first,
-            1,
-            problem.poses[1],
-            &second,
-        )
-    }
-
-    #[test]
-    fn a_walled_row_needs_its_gap_whatever_faces_it() {
-        // The four pads of the right row leave right (their only way)
-        // though their nets end far left. A part with pads right at the
-        // row closes them: 4 tracks at 0.25 mm each over the gap.
-        let (problem, escape) = ring_and_neighbour(0.0, true, true);
-        assert!((overflow(&problem, &escape) - 4.0).abs() < 1.0e-9);
-        let (problem, escape) = ring_and_neighbour(0.5, true, true);
-        assert!((overflow(&problem, &escape) - 2.0).abs() < 1.0e-9);
-        let (problem, escape) = ring_and_neighbour(1.0, true, true);
-        assert_eq!(overflow(&problem, &escape), 0.0);
-        // A mark (no pads) closes nothing; without walled pads the side
-        // facing a part without demand costs nothing, as before.
-        let (problem, escape) = ring_and_neighbour(0.0, false, true);
-        assert_eq!(overflow(&problem, &escape), 0.0);
-        let (problem, escape) = ring_and_neighbour(0.0, true, false);
-        assert_eq!(overflow(&problem, &escape), 0.0);
-        // The refinement's cost sees it from either part.
-        let (problem, escape) = ring_and_neighbour(0.0, true, true);
-        let mut state = EscapeState::new(&problem, &escape, &problem.poses, |_| true);
-        assert!((state.cost(&problem.poses, 1) - 4.0).abs() < 1.0e-9);
-        assert!(state.cost(&problem.poses, 0) >= 4.0 - 1.0e-9);
     }
 
     /// Two chips 10 mm square, side by side with `gap` between their
@@ -1239,7 +890,6 @@ mod tests {
             side: 1,
             along: 0.0,
             target: 5,
-            walled: false,
         }];
         assert_eq!(
             channel(
@@ -1259,7 +909,6 @@ mod tests {
             side: 0,
             along: 0.0,
             target: 0,
-            walled: false,
         }];
         assert_eq!(
             channel(
