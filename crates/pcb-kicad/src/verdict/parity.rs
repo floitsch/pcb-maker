@@ -401,6 +401,63 @@ pub(super) fn actions(native: &DrcTally, drc: &str) -> Vec<String> {
     actions
 }
 
+/// How the action starts that says which schematic parity findings keep
+/// a run from continuing a board (`reuse_block`): among the first of the
+/// printed `next:` lines, not with the input's own observations, because
+/// it decides what a later `--reuse-routes` does.
+pub(crate) const REUSE_BLOCK: &str = "schematic parity findings block --reuse-routes (";
+
+/// The parity findings of `types` (KiCad's types with their counts) that
+/// keep a run from continuing a board, as `type count, ...`; `None`
+/// where none does.
+pub(crate) fn reuse_blocking(types: &BTreeMap<String, usize>) -> Option<String> {
+    let blocking: Vec<String> = types
+        .iter()
+        .filter(|(kind, _)| crate::board_router::parity_blocks_route_reuse(kind))
+        .map(|(kind, count)| format!("{kind} {count}"))
+        .collect();
+    (!blocking.is_empty()).then(|| blocking.join(", "))
+}
+
+/// What makes the board and its schematic agree again, for the blocking
+/// findings among `types`.
+pub(crate) fn reuse_fix(types: &BTreeMap<String, usize>) -> String {
+    let mut fixes = Vec::new();
+    if types.contains_key("footprint_symbol_mismatch") {
+        fixes.push(
+            "for footprint_symbol_mismatch, give the Footprint field of the symbol KiCad names the footprint the board has, in every unit of a multi-unit symbol",
+        );
+    }
+    if types.keys().any(|kind| {
+        kind != "footprint_symbol_mismatch" && crate::board_router::parity_blocks_route_reuse(kind)
+    }) {
+        fixes.push(
+            "for the other types, correct the schematic or update the board from it (KiCad's Update PCB from Schematic, or the import again)",
+        );
+    }
+    format!(
+        "{}; `pcb-maker drc-kicad-board` lists them under schematic_parity and shows when none is left",
+        fixes.join("; ")
+    )
+}
+
+/// The action for parity findings that block `--reuse-routes`: said in
+/// every verdict that has them, so a board is not found unfit to continue
+/// only when the change request comes. `fell_back`: this run was given a
+/// previous board and did not continue it for them.
+pub(super) fn reuse_block(native: &DrcTally, fell_back: bool) -> Option<String> {
+    let blocking = reuse_blocking(&native.schematic_parity_types)?;
+    Some(format!(
+        "{REUSE_BLOCK}{blocking}): {}. Fix: {}",
+        if fell_back {
+            "this run did not continue the previous board for them and laid the board out from nothing"
+        } else {
+            "a run that continues this board with --reuse-routes lays it out from nothing while they stand"
+        },
+        reuse_fix(&native.schematic_parity_types)
+    ))
+}
+
 pub(super) fn brief(labels: &[String], limit: usize) -> String {
     let shown = labels[..labels.len().min(limit)].join(", ");
     if labels.len() > limit {

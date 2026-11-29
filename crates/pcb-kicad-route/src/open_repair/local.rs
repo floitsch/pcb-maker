@@ -105,6 +105,52 @@ impl Proposal {
     }
 }
 
+fn has_length_rule(rules: &KiCadBoardRouterConfig, name: &str) -> bool {
+    rules
+        .length_rules
+        .iter()
+        .any(|rule| rule.nets.iter().any(|member| member.net == name))
+}
+
+/// The mate of `net` (as the board names it, `name` as the rules do) where
+/// the two are a pair by their names only, so `net` may be searched as a
+/// net of its own: coupling is off for them, neither has a length, skew or
+/// pair rule, and no authored rule of the project (`requirements`) may
+/// constrain the two together. `partner` is the mate's name in the rules
+/// (`names` normalizes the board's),
+/// `pad_nets` the nets with pads, `copper` the board's copper layers.
+/// Without it a single-net search is refused
+/// (`single_net_search_cannot_certify_pair_coupling`): it cannot show that
+/// the pair's coupling still holds.
+fn independent_partner(
+    requirements: &project_rules::LocalPairRequirements,
+    rules: &KiCadBoardRouterConfig,
+    names: &NetNames,
+    pad_nets: &BTreeSet<&str>,
+    copper: &[String],
+    [net, name]: [&str; 2],
+    partner: &str,
+) -> Option<String> {
+    let (actual_partner, _, _) = project_rules::diff_pair_of(net)?;
+    if !pad_nets.contains(actual_partner.as_str())
+        || names.normalize(&actual_partner) != partner
+        || (rules.diff_pairs_on() && !rules.excludes_diff_pair(name, partner))
+        || [name, partner].into_iter().any(|net| {
+            has_length_rule(rules, net)
+                || rules.diff_pair_rules.get(net).is_some_and(|rule| {
+                    rule.asked.is_some()
+                        || rule.max_uncoupled.is_some()
+                        || rule.max_skew.is_some()
+                        || rule.length.is_some()
+                })
+        })
+        || requirements.protects([net, &actual_partner], [name, partner], copper, rules)
+    {
+        return None;
+    }
+    Some(actual_partner)
+}
+
 /// Keep other nets' obstacles, but route only nets identified by KiCad.
 /// Removing the pours from the search avoids taking a modeled connection
 /// through them as real. The native trial fills the original zones.
@@ -148,9 +194,12 @@ pub(super) fn propose(
     let (rules, board) = lower_for_local(pcb, rules)?;
     let names = NetNames::of(pcb);
     let layout = budget.is_some();
-    let pair_requirements = (layout && layers.len() == 2)
-        .then(|| project_rules::LocalPairRequirements::read(path))
-        .flatten();
+    // The project's authored rules, by which a net named as one of a pair
+    // is still a net of its own (`independent` below): on any stack and in
+    // the command as in a layout. Until 2026-11-29 they were read only for
+    // a layout's two-layer board, so every other board's `_P`/`_N` net was
+    // refused over a coupling nothing asked for.
+    let pair_requirements = project_rules::LocalPairRequirements::read(path);
     let pad_nets: BTreeSet<_> = pair_requirements
         .iter()
         .flat_map(|_| pcb.children())
@@ -159,12 +208,7 @@ pub(super) fn propose(
         .filter(|pad| pad.head() == Some("pad"))
         .filter_map(|pad| item_net(pad, &codes))
         .collect();
-    let has_length_rule = |name: &str| {
-        rules
-            .length_rules
-            .iter()
-            .any(|rule| rule.nets.iter().any(|member| member.net == name))
-    };
+    let has_length_rule = |name: &str| has_length_rule(&rules, name);
     let mut targets: Vec<_> = nets
         .iter()
         .map(|net| {
@@ -173,30 +217,15 @@ pub(super) fn propose(
                 .map(|(partner, _, _)| partner)
                 .filter(|partner| board.nets.iter().any(|other| other.name == *partner));
             let independent = partner.as_deref().and_then(|partner| {
-                let native = pair_requirements.as_ref()?;
-                let (actual_partner, _, _) = project_rules::diff_pair_of(net)?;
-                if !pad_nets.contains(actual_partner.as_str())
-                    || names.normalize(&actual_partner) != partner
-                    || (rules.diff_pairs_on() && !rules.excludes_diff_pair(name, partner))
-                    || [name, partner].into_iter().any(|net| {
-                        has_length_rule(net)
-                            || rules.diff_pair_rules.get(net).is_some_and(|rule| {
-                                rule.asked.is_some()
-                                    || rule.max_uncoupled.is_some()
-                                    || rule.max_skew.is_some()
-                                    || rule.length.is_some()
-                            })
-                    })
-                    || native.protects(
-                        [net, &actual_partner],
-                        [name, partner],
-                        &layers.names,
-                        &rules,
-                    )
-                {
-                    return None;
-                }
-                Some(actual_partner)
+                independent_partner(
+                    pair_requirements.as_ref()?,
+                    &rules,
+                    &names,
+                    &pad_nets,
+                    &layers.names,
+                    [net, name],
+                    partner,
+                )
             });
             let blocked =
                 if partner.is_some() && (layout || layers.len() > 2) && independent.is_none() {
@@ -1553,6 +1582,59 @@ mod tests {
 
         board.outline = vec![[0.0, 0.0], [500.0, 0.0], [500.0, 500.0], [0.0, 500.0]];
         assert!(search_size(&board).is_none());
+    }
+
+    #[test]
+    fn a_pair_by_name_alone_is_searched_as_a_net_of_its_own() {
+        // Four layers, no rule file, coupling off: the trial of 2026-11-29
+        // (CSI1_CLK_N refused with
+        // `single_net_search_cannot_certify_pair_coupling`).
+        let pcb = parse(
+            r#"(kicad_pcb (version 20241229)
+              (layers (0 "F.Cu" signal) (4 "In1.Cu" signal)
+                (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+              (footprint "test" (layer "F.Cu") (at 2 10)
+                (property "Reference" "J1")
+                (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "/CSI_CLK_P"))
+                (pad "2" smd rect (at 0 2) (size 1 1) (layers "F.Cu") (net "/CSI_CLK_N"))))"#,
+        )
+        .unwrap();
+        let names = NetNames::of(&pcb);
+        let layers = board_router::LayerTable::from_pcb(&pcb).unwrap();
+        let pads = BTreeSet::from(["/CSI_CLK_P", "/CSI_CLK_N"]);
+        let none =
+            project_rules::LocalPairRequirements::read(Path::new("/nonexistent/board.kicad_pcb"))
+                .unwrap();
+        let partner = |rules: &KiCadBoardRouterConfig, pads: &BTreeSet<&str>| {
+            independent_partner(
+                &none,
+                rules,
+                &names,
+                pads,
+                &layers.names,
+                ["/CSI_CLK_N", names.normalize("/CSI_CLK_N")],
+                names.normalize("/CSI_CLK_P"),
+            )
+        };
+        let off = KiCadBoardRouterConfig {
+            diff_pairs: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(partner(&off, &pads).as_deref(), Some("/CSI_CLK_P"));
+        // Coupling on: the pair is the pair router's.
+        let on = KiCadBoardRouterConfig {
+            diff_pairs: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(partner(&on, &pads), None);
+        // A length rule on a member: not a single-net search's to keep.
+        let mut ruled = off.clone();
+        ruled.length_rules = vec![Default::default()];
+        ruled.length_rules[0].nets = vec![Default::default()];
+        ruled.length_rules[0].nets[0].net = names.normalize("/CSI_CLK_P").to_string();
+        assert_eq!(partner(&ruled, &pads), None);
+        // The mate has no pad on the board: no pair to speak of.
+        assert_eq!(partner(&off, &BTreeSet::from(["/CSI_CLK_N"])), None);
     }
 
     #[test]

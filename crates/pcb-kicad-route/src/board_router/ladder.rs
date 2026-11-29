@@ -608,7 +608,7 @@ pub(crate) struct Ladder<'a> {
     /// Whether KiCad checks the attempts (`CheckGate`).
     checking: bool,
     /// What one check counts as work (none in route mode).
-    check_charge: f64,
+    pub(crate) check_charge: f64,
     pub(crate) checks_charged: crate::check_work::CheckTally,
     gate: CheckGate,
     /// The ladder's work so far, in seconds of an idle machine.

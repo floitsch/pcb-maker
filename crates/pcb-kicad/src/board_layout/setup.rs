@@ -239,7 +239,7 @@ pub(super) fn prepare<'a>(
 /// The work one KiCad check inside the layout counts: the router config's
 /// `kicad_check_work`, else modelled from the source board (`check_work`);
 /// 0 where no check runs.
-fn kicad_check_seconds(
+pub(super) fn kicad_check_seconds(
     source_directory: &Path,
     board_id: &str,
     router_config: &KiCadBoardRouterConfig,

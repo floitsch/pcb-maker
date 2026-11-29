@@ -160,6 +160,7 @@ fn rank(line: &str) -> Rank {
         || line.starts_with("the board is a panel of ")
         || line.starts_with("give --reference or a region per board")
         || line.starts_with("the wall clock cut the run")
+        || line.starts_with(crate::verdict::PARITY_REUSE_BLOCK)
     {
         return Rank::First;
     }

@@ -67,10 +67,12 @@ and `open` from before; its `open_repair.kicad_unconnected_pads` are the
 pads KiCad's remaining items name. Library-only
 findings (`lib_footprint_issues`, `lib_footprint_mismatch`, `text_height`,
 `text_thickness`) do not count as a capped report that blocks the repair,
-and the repair is not refused for adding them. It uses the layout's routing rules. On two-layer boards it
-can try a pair inferred only from exact complementary net names when
-coupling is off and neither member has an applicable coupling, length
-or skew rule. The local report gives the companion in
+and the repair is not refused for adding them. It uses the layout's routing rules. A net that
+is one of a pair only by its name (`_P`/`_N` and the like) is searched as
+a net of its own when coupling is off for the pair and neither member
+has an applicable coupling, length or skew rule, on any layer stack and
+in `repair-kicad-opens` as in a layout; otherwise the search is refused
+(`single_net_search_cannot_certify_pair_coupling`). The local report gives the companion in
 `name_inferred_pair_partner`. The main router handles coupled pairs and
 length-constrained nets. The native trial checks both nets and the rest
 of the board.

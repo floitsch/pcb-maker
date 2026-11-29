@@ -56,9 +56,10 @@ pub use self::route_open_repair::{KiCadNetOpenRepair, KiCadRouteOpenRepair, acco
 pub use self::route_reuse::{
     KiCadRouteReuse, KiCadRouteReuseFinding, KiCadRouteReuseFindingItem, KiCadRouteReusePartialNet,
     KiCadRouteReuseSource, RouteReuseIdentities, RouteReusePad, check_reused_copper,
-    check_route_reuse, prepare_route_reuse, prepare_route_reuse_for_project,
-    prepare_route_reuse_from, prepare_route_reuse_withholding, prior_copper_that_stays,
-    read_route_reuse, route_kicad_board_reusing, route_reuse_trial_budget,
+    check_route_reuse, parity_blocks_route_reuse, prepare_route_reuse,
+    prepare_route_reuse_for_project, prepare_route_reuse_from, prepare_route_reuse_withholding,
+    prior_copper_that_stays, read_route_reuse, route_kicad_board_reusing, route_reuse_parity_block,
+    route_reuse_trial_budget,
 };
 pub use self::row_escapes::emit_layout_row_escapes;
 pub use self::via_in_pad::{CLOSED_PADS_WHY, far_side_vias};

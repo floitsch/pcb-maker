@@ -46,8 +46,9 @@ pub struct KiCadRouteReuse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unconnected: Option<usize>,
     /// The nets with more unconnected items than on the previous board,
-    /// each with its count before and now: nets that did not keep their
-    /// copper (routed anew after the change) and stayed open.
+    /// each with its count before and now: nets routed anew after the
+    /// change that stayed open, and nets that kept their copper where the
+    /// change left a connection of theirs open.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub added_unconnected: BTreeMap<String, [usize; 2]>,
     pub segments: usize,
@@ -631,35 +632,7 @@ pub fn prepare_route_reuse_withholding(
     withheld: &BTreeSet<String>,
 ) -> Result<(Option<Expr>, KiCadRouteReuse), String> {
     let previous = &source.board;
-    let mut report = KiCadRouteReuse {
-        path: source.path.clone(),
-        sha256: source.sha256.clone(),
-        status: "skipped".into(),
-        reason: None,
-        matched_nets: Vec::new(),
-        extended_nets: Vec::new(),
-        renamed_nets: Vec::new(),
-        renamed_references: BTreeMap::new(),
-        partial_nets: BTreeMap::new(),
-        skipped_nets: BTreeMap::new(),
-        keepout_skipped_nets: Vec::new(),
-        withheld_nets: Vec::new(),
-        previous_unconnected: None,
-        unconnected: None,
-        added_unconnected: BTreeMap::new(),
-        segments: 0,
-        arcs: 0,
-        vias: 0,
-        trial_work_seconds: 0.0,
-        remaining_budget_seconds: 0.0,
-        native_checks: 0,
-        native_check_wall_seconds: 0.0,
-        baseline_schematic_parity_by_type: BTreeMap::new(),
-        shared_final_drc: false,
-        new_findings: BTreeMap::new(),
-        new_error_findings: BTreeMap::new(),
-        new_finding_examples: Vec::new(),
-    };
+    let mut report = KiCadRouteReuse::of(source);
     if let Some(reason) = layer_stack_mismatch(previous, current)? {
         report.reason = Some(reason);
         return Ok((None, report));
@@ -1239,7 +1212,75 @@ pub fn route_reuse_trial_budget(available: f64) -> f64 {
     (available * 0.10).clamp(0.0, 30.0)
 }
 
+/// Whether a schematic parity finding of KiCad's type `kind` keeps a run
+/// from continuing a previous board (`--reuse-routes`).
+pub fn parity_blocks_route_reuse(kind: &str) -> bool {
+    drc::parity_blocks_reuse(kind)
+}
+
+/// The schematic parity findings of `project`'s board that block reuse, by
+/// type: one check by KiCad, its report written to `report`. What
+/// `check_baseline_parity` finds on a trial's input, asked before any
+/// trial is prepared.
+pub fn route_reuse_parity_block(
+    project: &Path,
+    board_id: &str,
+    report: &Path,
+) -> Result<BTreeMap<String, usize>, String> {
+    write_route_reuse_drc(project, board_id, report)?;
+    drc::parity_counts(&read_typed_json(report)?)
+}
+
 impl KiCadRouteReuse {
+    /// The report of a reuse of `source` before anything is matched.
+    fn of(source: &KiCadRouteReuseSource) -> Self {
+        Self {
+            path: source.path.clone(),
+            sha256: source.sha256.clone(),
+            status: "skipped".into(),
+            reason: None,
+            matched_nets: Vec::new(),
+            extended_nets: Vec::new(),
+            renamed_nets: Vec::new(),
+            renamed_references: BTreeMap::new(),
+            partial_nets: BTreeMap::new(),
+            skipped_nets: BTreeMap::new(),
+            keepout_skipped_nets: Vec::new(),
+            withheld_nets: Vec::new(),
+            previous_unconnected: None,
+            unconnected: None,
+            added_unconnected: BTreeMap::new(),
+            segments: 0,
+            arcs: 0,
+            vias: 0,
+            trial_work_seconds: 0.0,
+            remaining_budget_seconds: 0.0,
+            native_checks: 0,
+            native_check_wall_seconds: 0.0,
+            baseline_schematic_parity_by_type: BTreeMap::new(),
+            shared_final_drc: false,
+            new_findings: BTreeMap::new(),
+            new_error_findings: BTreeMap::new(),
+            new_finding_examples: Vec::new(),
+        }
+    }
+
+    /// The report of a reuse of `source` that the input's schematic parity
+    /// findings (`parity`, by type) blocked before any trial, for `reason`.
+    pub fn blocked_by_parity(
+        source: &KiCadRouteReuseSource,
+        parity: BTreeMap<String, usize>,
+        reason: String,
+    ) -> Self {
+        Self {
+            status: "fallback".into(),
+            reason: Some(reason),
+            baseline_schematic_parity_by_type: parity,
+            native_checks: 1,
+            ..Self::of(source)
+        }
+    }
+
     /// Reports input parity before any borrowed copper is routed.
     pub fn check_baseline_parity(&mut self, report: &Path) -> Result<(), String> {
         let native = read_typed_json(report)?;
@@ -1298,21 +1339,31 @@ impl KiCadRouteReuse {
         drc::blamed_nets(baseline, candidate, board)
     }
 
-    /// Checks that no net that kept all its previous copper
-    /// (`matched_nets` without `partial_nets`) has more unconnected items
-    /// on the trial's board than on the previous board (reports of
-    /// `write_drc`), and records the other nets that have
-    /// (`added_unconnected`).
-    pub fn check_kept_nets(&mut self, previous: &Path, trial: &Path) -> Result<(), String> {
-        let kept: Vec<String> = self
+    /// Records the nets with more unconnected items on the trial's board
+    /// than on the previous board (reports of `write_drc`) in
+    /// `added_unconnected`, and returns those of them that kept all their
+    /// previous copper (`matched_nets` without `partial_nets`): the change
+    /// left a connection of theirs open, where the others were routed anew
+    /// and stayed open.
+    pub fn note_added_unconnected(
+        &mut self,
+        previous: &Path,
+        trial: &Path,
+    ) -> Result<Vec<String>, String> {
+        self.added_unconnected =
+            drc::kept_nets_no_worse(&read_typed_json(previous)?, &read_typed_json(trial)?, &[])?;
+        let kept: BTreeSet<&str> = self
             .matched_nets
             .iter()
             .filter(|net| !self.partial_nets.contains_key(*net))
-            .cloned()
+            .map(|net| drc::bare(net))
             .collect();
-        self.added_unconnected =
-            drc::kept_nets_no_worse(&read_typed_json(previous)?, &read_typed_json(trial)?, &kept)?;
-        Ok(())
+        Ok(self
+            .added_unconnected
+            .keys()
+            .filter(|net| kept.contains(drc::bare(net)))
+            .cloned()
+            .collect())
     }
 
     /// KiCad's unconnected items in a report of `write_drc`.
@@ -1520,6 +1571,9 @@ pub fn route_kicad_board_reusing(
         } else {
             let mut trial = base.clone();
             trial.ladder_budget_seconds = Some(route_reuse_trial_budget(budget));
+            // The run's budget in its status and log lines is the whole
+            // route's, not the trial's part of it.
+            pcb_kicad_file::run_status::ladder_budget(ladder_work_bound(budget));
             let scratch = Scratch::beside(output);
             let verdict = scratch.as_ref().map_err(Clone::clone).and_then(|scratch| {
                 try_reuse(
@@ -1560,6 +1614,10 @@ pub fn route_kicad_board_reusing(
                     if report.trial_work_seconds > 0.0 {
                         base.ladder_budget_seconds = Some(report.remaining_budget_seconds);
                     }
+                    // The route that follows counts its work on top of
+                    // the trial's ("work 226 of 32 s" until 2026-11-29:
+                    // the trial's bound under the whole run's work).
+                    pcb_kicad_file::run_status::ladder_starts(report.trial_work_seconds);
                 }
             }
         }

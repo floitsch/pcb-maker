@@ -48,7 +48,7 @@ fn checked(ctx: &LayoutContext, result: &KiCadBoardRouterResult) -> bool {
 
 /// The board kept as a ladder's attempts compare against it: the router's
 /// count, vias and length, and its quality.
-fn kept_standing(
+pub(super) fn kept_standing(
     routed: &KiCadBoardRouterResult,
     quality: (usize, usize),
 ) -> ((usize, usize, f64), (usize, usize)) {

@@ -1,6 +1,6 @@
 # Change requests: continue a previous board
 
-Answers: how `--reuse-routes` continues a finished board after a change (which poses and which copper are kept, when the attempt is accepted, when the tool falls back to a fresh layout), and what `route_reuse` in the verdict and the reports says about it.
+Answers: how `--reuse-routes` continues a finished board after a change (which poses and which copper are kept, which board is returned, when the board is laid out from nothing instead or as well, what `reuse-attempt/` holds), and what `route_reuse` in the verdict and the reports says about it.
 
 Entry point and cookbook: [../agents.md](../agents.md).
 
@@ -63,38 +63,97 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
   and pours such a finding also names are not blamed). The
   router routes the nets without copper and whatever the previous board
   left open, with at most a fifth of the work that is left.
-- **Kept when** KiCad finds no new error on the routed board (new
-  warnings, such as a dangling stub at a connection left open or a fill
-  island, are counted in `route_reuse.new_findings` and do not refuse it;
-  the layout's verdict judges the board as any other) and no net that
-  kept its copper has more unconnected items than on the
-  previous board (KiCad counts both boards; the kept copper is in the
-  result unchanged, so a net the change did not touch is as it was). A
-  previous board that was complete needs a complete result. On a previous
-  board that was not, the nets routed anew may stay open where the router
-  finds no way among the kept copper: `route_reuse.added_unconnected`
-  names them with their counts, `unconnected` and `previous_unconnected`
-  give the totals, and the verdict is `incomplete` as it was before the
-  change. The layout then ends: it does not spend the rest of the budget
-  on connections the previous board already left open (lay the board out
-  without `--reuse-routes` for a new attempt at the whole board).
-- **Otherwise** (the placer finds no legal place for a part among the
-  kept ones, new findings stay, a kept net is more open than before, a
-  complete board would become incomplete, schematic parity findings
-  about footprints or nets in the input, a project without a schematic for KiCad's parity check (`schematic parity is unavailable for the current board`), too little budget) the board is laid out from nothing with the work that is left,
-  as without the flag, and `route_reuse` says why; the refused attempt's
-  files are in `<out-dir>/reuse-attempt/`. In that layout a trial as in
-  route mode still keeps the copper between parts the new placement left
-  in place if the whole board then closes.
+- **The route goes on while it gains.** Where KiCad still finds
+  connections open, the board just routed is routed on with all its
+  tracks kept (the ladder's other pour modes, finer pitches and seeds),
+  each pass with a fifth of the work then left, as long as a pass leaves
+  less open than before (the router's open terminals and KiCad's
+  unconnected items together, as a layout's final ladder compares its
+  boards). The first pass without gain ends it. The layout's repairs from KiCad's report then run on the board
+  as on any layout ([repairs.md](repairs.md)).
+- **What is returned.** The continued board, with what it leaves open
+  named: `route_reuse.unconnected` and `previous_unconnected` give KiCad's
+  totals, `added_unconnected` the nets with more unconnected items than on
+  the previous board (the nets routed anew that stayed open, and a net
+  that kept its copper where a pad of it moved or lost its contact; the
+  log says which), and the verdict is `incomplete` while any is open.
+  Open connections alone do not start a layout from nothing: it has the
+  same room to route in, takes the whole budget and gives up every kept
+  part and track. Of the three requests laid out both ways so far, it ended
+  with more unconnected items in two (9 against 2 on a four-layer board
+  with two BGAs whose previous board was complete; 52 against 41 on
+  pico-ice, whose previous board had 29) and with fewer in one (36
+  against 41 on pico-ice, with an earlier state of the continuation that
+  now ends at 31 to 34 there). For that layout run the command without
+  `--reuse-routes`. New warnings (a
+  dangling stub at a connection left open, a fill island) are counted in
+  `route_reuse.new_findings`; the verdict judges the board as any other.
+- **Laid out both ways** where KiCad finds new *errors* on the continued
+  board (they come from what was kept, and a layout from nothing would
+  not have them): the board is then also laid out from nothing with the
+  work that is left, and the better of the two is returned by the
+  verdict's order: a complete board first, then fewer unconnected items,
+  then fewer errors, and the continued board where they stand alike.
+  `route_reuse.incremental.compared` has both standings. The other
+  board's whole output directory stays inside the returned one:
+  `reuse-attempt/` (the continued board, when the layout from nothing was
+  returned) or `from-nothing/`.
+- **Laid out from nothing only** where no continued board exists to
+  return: schematic parity findings about footprints or nets in the input
+  (below), a project without a schematic for KiCad's parity check
+  (`schematic parity is unavailable for the current board`), no part that
+  can keep its pose, no prior copper to offer, kept copper that came out
+  of the route changed, too little budget for the route and its checks,
+  or the wall guard. `route_reuse.reason` says which. The work that is
+  left goes to that layout, without a second trial on its new placement.
+  A refused attempt's files are in `<out-dir>/reuse-attempt/`.
+
+`route_reuse.incremental.decision` (and the log's last `layout: reuse:`
+line) says in a sentence which board was returned and why.
+
+**`reuse-attempt/` and `from-nothing/` are whole layout outputs.** Where
+the attempt was routed, `reuse-attempt/reuse/trial/` is a complete KiCad
+project (board, schematic, rules, libraries) with the continued board:
+`route-kicad-board <out-dir>/reuse-attempt/reuse/trial board-id next auto`
+routes on it with its tracks kept, and `repair-kicad-opens` or
+`drc-kicad-board` take it as they take any project. The same holds for
+`reuse/input/` (the placement with only the kept copper) and for
+`result/` of a returned board.
+
+**Schematic parity blocks a continued board, and is said first.** The
+layout asks KiCad for the input's schematic parity before it places
+anything. Findings that say the board's footprints, pads or nets differ
+from the schematic (every type but `footprint_symbol_field_mismatch`)
+block the continuation: the log says `layout: reuse: blocked before the
+run:` with the types and the fix, and the board is laid out from nothing.
+Every verdict of a layout or route whose board has such findings carries
+the action `schematic parity findings block --reuse-routes (...)` among
+its first `next:` lines, also when the run had no previous board: a board
+that will not be continued says so when it is made, not when the change
+request comes. The fix for `footprint_symbol_mismatch` is to give the
+Footprint field of the symbol KiCad names the footprint the board has,
+in every unit of a multi-unit symbol; for the other types, correct the
+schematic or update the board from it. `pcb-maker drc-kicad-board` lists
+the findings under `schematic_parity`.
 
 The log says each decision when it is made, on lines starting
 `layout: reuse:`: how many parts keep their poses and which are placed
 anew and why, the nets offered, the nets KiCad withheld, the unconnected
-counts, and `accepted` or `fallback` with the reason. `board-layout.json`
+counts, each further route pass with what it left, and `accepted` or
+`fallback` with the reason. `board-layout.json`
 has the same under `route_reuse_placement.incremental` (`status`,
-`kept_poses`, `moved_to_previous`, `held_by_request`, `replaced[]` with
-`part` and `why`, `work_seconds`), and the verdict under
-`route_reuse.incremental`.
+`decision`, `compared`, `kept_poses`, `moved_to_previous`,
+`held_by_request`, `replaced[]` with `part` and `why`, `work_seconds`),
+and the verdict under `route_reuse.incremental`.
+
+A layout from nothing that takes the previous poses all at once (no part
+could keep its pose one by one, so no continuation was planned) judges
+them with the spacing and halos its new placement was made with. A
+previous board placed with smaller halos fails that wholesale; the log
+then says how many parts are too close at that spacing and how many
+also at the placer's tightest (`the previous poses are not taken
+together (...)`), and the trial keeps only the copper between pads the
+new placement left in place.
 
 Both commands compare the trial's KiCad report with the input's without
 the items KiCad names for a narrow connection (`connection_width`): which
@@ -185,7 +244,7 @@ fresh native connectivity, schematic parity and all-severity DRC check.
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `accepted` means the returned board contains the verified prior copper (a layout continuing a board that was not complete may still have that board's open connections: `unconnected`). `skipped` means reuse ended before the trial. `fallback` means the warm candidate was set aside and ordinary routing continued. |
+| `status` | `accepted` means the returned board contains the verified prior copper (a layout's continued board may leave connections open: `unconnected`). `skipped` means reuse ended before the trial. `fallback` means the warm candidate was set aside and ordinary routing continued. |
 | `reason` | Why reuse was skipped or fell back. |
 | `retained_nets`, `retained_segments`, `retained_arcs`, `retained_vias` | Counts of copper retained from the previous board. All four are zero after a skip or fallback. |
 | `partial_nets` | Accepted branch reuse, keyed by current net name. Each entry gives the `pruned_terminal`, counts of retained and pending terminals, and counts of retained and pruned segments. `spliced_segments` counts new segments that reconnect a moved terminal. The detailed report also records branches offered in a rejected trial. |
@@ -196,8 +255,8 @@ fresh native connectivity, schematic parity and all-severity DRC check.
 | `keepout_skipped_nets` | Current net names withheld from reuse because their previous copper would encounter an explicit current copper keepout. Ordinary routing handles these nets. |
 | `withheld_nets` | Layouts continuing a previous board, accepted only. Current net names whose previous copper KiCad found in conflict with the current board before anything was routed (a part moved onto a track). They were routed anew. |
 | `unconnected`, `previous_unconnected` | Layouts continuing a previous board. KiCad's unconnected items on the trial's board and, where it left any, on the previous board. |
-| `added_unconnected` | Layouts continuing a previous board that was not complete. The nets with more unconnected items than on the previous board, each `[before, now]`: nets the change touched, routed anew and left open. Every net that kept its copper has at most as many as before. |
-| `incremental` | Layouts only. What the layout continuing the previous board did with the parts: `status` (`accepted`, `fallback`: laid out from nothing, with `reason`; `skipped`: no part could keep its pose), `kept_poses`, `moved_to_previous`, `held_by_request`, `replaced[]` (each `part` placed anew with `why`) and the attempt's `work_seconds`. |
+| `added_unconnected` | Layouts continuing a previous board. The nets with more unconnected items than on the previous board, each `[before, now]`: nets the change touched, routed anew and left open, and nets that kept their copper where a pad moved or lost its contact. |
+| `incremental` | Layouts only. What the layout continuing the previous board did: `status` (`accepted`: the continued board is the returned one; `fallback`: the returned board was laid out from nothing, with `reason`; `skipped`: nothing was continued, because no part could keep its pose or the input's schematic parity blocks it), `decision` (which board was returned and why, in a sentence), `compared` (where the board was laid out both ways: `continued` and `from_nothing`, each `complete`, `unconnected`, `errors` by KiCad), `kept_poses`, `moved_to_previous`, `held_by_request`, `replaced[]` (each `part` placed anew with `why`) and the attempt's `work_seconds`. |
 | `baseline_schematic_parity_by_type` | KiCad schematic parity findings on the current input that prevented the reuse trial from starting, counted by type. |
 | `new_findings` | Counts by KiCad finding type when the reuse comparison found new violations on the rejected candidate. |
 | `new_finding_examples` | Up to six of those findings, favoring different types. Each shows the native severity and description, a named rule when available, and up to three items with their native descriptions, net names, and anchors where available. |
