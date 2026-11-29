@@ -421,11 +421,31 @@ fn strips_overfull(problem: &Problem) -> bool {
     })
 }
 
-/// The board area per side (front, back) that fixed parts leave free, on
-/// a coarse raster: overlapping fixed bodies (a copper graphic and its
-/// mask twin) count once; cutouts take no room from bodies; a hollow
-/// part blocks with its boxes only.
-fn free_areas(problem: &Problem) -> [f64; 2] {
+/// The board area per side (front, back) that fixed parts leave free
+/// (`fixed_raster`'s first result): what `fit_halos` fits the halos to.
+pub fn free_areas(problem: &Problem) -> [f64; 2] {
+    fixed_raster(problem, 0.0).0
+}
+
+/// The area per side (front, back) the fixed parts' bodies cover inside
+/// the outline, on the raster `fit_halos` decides by, so that the room a
+/// report states and the room the placer acts on are one computation.
+/// Left out: what lies within `band` of the outline's edge (the band
+/// bodies keep free: a report takes it off as a whole) and what lies in a
+/// solid cutout (`constraints.solid_cutouts`, taken off likewise).
+pub fn fixed_areas(problem: &Problem, band: f64) -> [f64; 2] {
+    fixed_raster(problem, band).1
+}
+
+/// Per side (front, back), on a coarse raster of the outline: the area
+/// fixed parts leave free, and the area they cover beyond `band` of the
+/// outline's edge and outside the solid cutouts. A fixed part is anything
+/// held that blocks bodies: a footprint, a board mark, a rule area, a
+/// panel's stock. Overlapping fixed bodies (a copper graphic and its mask
+/// twin, a header's pin labels on the header) count once and only inside
+/// the outline; cutouts take no room from bodies; a hollow part blocks
+/// with its boxes only.
+fn fixed_raster(problem: &Problem, band: f64) -> ([f64; 2], [f64; 2]) {
     let bounds = problem.bounds();
     let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
     let cell = (width.max(height) / 200.0).max(1.0e-6);
@@ -464,7 +484,42 @@ fn free_areas(problem: &Problem) -> [f64; 2] {
             }
         }
     }
+    let holes: Vec<&[Point]> = problem
+        .constraints
+        .solid_cutouts
+        .iter()
+        .map(|index| problem.components[*index].cutout_outline.as_slice())
+        .collect();
+    // Whether a covered point counts as cover: beyond the band, in no hole.
+    let counts = |point: Point| {
+        if holes
+            .iter()
+            .any(|hole| crate::problem::point_in_polygon(point, hole))
+        {
+            return false;
+        }
+        band <= 0.0
+            || (0..problem.outline.len()).all(|index| {
+                let (a, b) = (
+                    problem.outline[index],
+                    problem.outline[(index + 1) % problem.outline.len()],
+                );
+                let (edge, to) = (
+                    [b[0] - a[0], b[1] - a[1]],
+                    [point[0] - a[0], point[1] - a[1]],
+                );
+                let length = edge[0] * edge[0] + edge[1] * edge[1];
+                let along = if length > 0.0 {
+                    ((to[0] * edge[0] + to[1] * edge[1]) / length).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let off = [to[0] - along * edge[0], to[1] - along * edge[1]];
+                off[0] * off[0] + off[1] * off[1] >= band * band
+            })
+    };
     let mut free = [0.0; 2];
+    let mut cover = [0.0; 2];
     for y in 0..ny {
         for x in 0..nx {
             let point = [
@@ -474,14 +529,17 @@ fn free_areas(problem: &Problem) -> [f64; 2] {
             if !crate::problem::point_in_polygon(point, &problem.outline) {
                 continue;
             }
+            let mut counted = None;
             for side in 0..2 {
                 if !covered[side][y * nx + x] {
                     free[side] += cell * cell;
+                } else if *counted.get_or_insert_with(|| counts(point)) {
+                    cover[side] += cell * cell;
                 }
             }
         }
     }
-    free
+    (free, cover)
 }
 
 /// Shrinks the routing halos until each side's movable bodies, halos and

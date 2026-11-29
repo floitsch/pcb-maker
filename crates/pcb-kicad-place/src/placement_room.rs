@@ -26,8 +26,11 @@ pub struct KiCadRoom {
     /// The outline's bounding box, width and height.
     pub outline_mm: [f64; 2],
     /// Per side (front, back): the outline's area less the band along its
-    /// edge that bodies keep free (the edge margin) and less the fixed
-    /// parts' bodies there.
+    /// edge that bodies keep free (the edge margin), less the cutouts and
+    /// less what the fixed parts cover of the rest: the union of their
+    /// bodies inside the outline (footprints held, board marks, rule areas
+    /// that keep bodies out), each place counted once. The placer fits its
+    /// halos to the same raster.
     pub usable_mm2: [f64; 2],
     /// Per side: the movable parts' bodies (courtyards, or the body box
     /// without one) with the spacing around them; a row is one body.
@@ -267,7 +270,13 @@ pub fn room(problem: &core::Problem, references: &[String], wanting: bool) -> Ki
     let inner =
         (polygon_area(&problem.outline) - polygon_perimeter(&problem.outline) * margin - holes)
             .max(0.0);
-    let mut fixed = [0.0f64; 2];
+    // What the fixed parts cover of that: their union inside the outline,
+    // beyond the band and outside the holes, on the raster the placer fits
+    // its halos by (`pcb_placer::fixed_areas`). Their boxes summed counted
+    // overlaps twice (a header's pin labels on the header), area outside
+    // the outline and the band again: pico-ice Rev3 had 126 mm2 usable
+    // where 480 are free (docs/experiments/escape-room.md).
+    let fixed = core::fixed_areas(problem, margin);
     let mut parts = [0.0f64; 2];
     let sides = |side: core::Side| -> &'static [usize] {
         match side {
@@ -278,22 +287,16 @@ pub fn room(problem: &core::Problem, references: &[String], wanting: bool) -> Ki
         }
     };
     for component in &problem.components {
-        if component.copper_only {
+        if component.copper_only || component.fixed {
             continue;
         }
         let area = if !component.hollow.is_empty() {
             component.blocking_area()
-        } else if component.fixed {
-            component.body_size[0] * component.body_size[1]
         } else {
             (component.body_size[0] + problem.spacing) * (component.body_size[1] + problem.spacing)
         };
         for side in sides(component.side) {
-            if component.fixed {
-                fixed[*side] += area;
-            } else {
-                parts[*side] += area;
-            }
+            parts[*side] += area;
         }
     }
     let usable = fixed.map(|fixed| (inner - fixed).max(0.0));
@@ -657,6 +660,56 @@ mod tests {
             super::room(&problem, &references, false).suggested_outline_mm,
             None
         );
+    }
+
+    #[test]
+    fn fixed_parts_take_their_union_inside_the_outline() {
+        // On 40 x 20 mm with a 1 mm edge band (800 less 120): a held
+        // 10 x 10 mm part in the middle, a mark of 10 x 4 mm lying on it,
+        // a held part half outside the outline whose inner half lies
+        // 4 mm deep (1 mm of it in the band), and one outside altogether.
+        // Summed boxes would take 100 + 40 + 80 + 16 = 236 mm2; covered
+        // beyond the band are 100 + 10 x 3 = 130.
+        let held = |size: [f64; 2], at: [f64; 2]| {
+            let mut part = part(size);
+            part.fixed = true;
+            (
+                part,
+                core::Pose {
+                    position: at,
+                    angle: 0.0,
+                },
+            )
+        };
+        let (parts, poses): (Vec<_>, Vec<_>) = [
+            held([10.0, 10.0], [20.0, 10.0]),
+            held([10.0, 4.0], [20.0, 10.0]),
+            held([10.0, 8.0], [20.0, 0.0]),
+            held([4.0, 4.0], [60.0, 10.0]),
+            (
+                part([5.0, 4.0]),
+                core::Pose {
+                    position: [5.0, 5.0],
+                    angle: 0.0,
+                },
+            ),
+        ]
+        .into_iter()
+        .unzip();
+        let mut problem = board(40.0, 20.0, parts);
+        problem.poses = poses;
+        problem.edge_margin = 1.0;
+        let references: Vec<String> = (1..=5).map(|n| format!("U{n}")).collect();
+        let room = room(&problem, &references, false);
+        assert_eq!(room.usable_mm2, [550.0, 680.0]);
+        assert_eq!(room.parts_mm2, [20.0, 0.0]);
+        // The placer fits its halos to the same raster: free of fixed
+        // bodies are 800 less 100 and less the 10 x 4 mm inside, 660
+        // (to a raster cell's row).
+        let free = core::free_areas(&problem);
+        assert!((free[0] - 660.0).abs() < 1.0, "{free:?}");
+        assert!((free[1] - 800.0).abs() < 1.0, "{free:?}");
+        assert!((room.usable_mm2[0] - (free[0] - 120.0 + 10.0)).abs() < 1.0);
     }
 
     #[test]
