@@ -523,24 +523,27 @@ pub fn import_kicad_netlist_with_options(
         options.keep_footprint_clearances,
     )?;
     let schematic_parity = is_schematic.then(|| parity::check(input, output, board_id));
-    if let Some(parity) = schematic_parity
-        .as_ref()
-        .filter(|parity| !parity.introduced.is_empty())
-    {
+    // A part left out for want of a footprint is in `missing` already.
+    let introduced: Vec<&str> = schematic_parity
+        .iter()
+        .flat_map(|parity| &parity.introduced)
+        .map(String::as_str)
+        .filter(|line| !line.contains(": missing_footprint ("))
+        .collect();
+    if !introduced.is_empty() {
         eprintln!(
             "import: {} schematic parity findings {} (schematic_parity.introduced): {}{}",
-            parity.introduced.len(),
-            if parity.compared_with.is_some() {
+            introduced.len(),
+            if schematic_parity
+                .as_ref()
+                .is_some_and(|parity| parity.compared_with.is_some())
+            {
                 "the source project does not have"
             } else {
                 "on the imported board"
             },
-            parity.introduced[..parity.introduced.len().min(5)].join("; "),
-            if parity.introduced.len() > 5 {
-                "; ..."
-            } else {
-                ""
-            }
+            introduced[..introduced.len().min(5)].join("; "),
+            if introduced.len() > 5 { "; ..." } else { "" }
         );
     }
     let (edges, edge_connectors) = edge_entries(&board)?;

@@ -44,11 +44,15 @@ pub struct KiCadImportedMechanics {
     pub unmatched_locks: Vec<KiCadUnmatchedMechanicalLock>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conflicting_locks: Vec<String>,
+    /// Held parts whose only reason is the donor's lock: a designer locks a
+    /// part for the enclosure or to keep it under its tracks, and the
+    /// import cannot tell which. Deleting the `place` entry and importing
+    /// again releases one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held_by_lock_alone: Vec<String>,
     /// Donor parts that could be held and are not, each with the reason
-    /// and its donor pose: a part locked on a routed donor that is no
-    /// mechanical part by shape (`--mechanical-hold <reference>` holds it),
-    /// a mechanical part the kept constraints give no pose, one that is
-    /// not in the schematic.
+    /// and its donor pose: a mechanical part the kept constraints give no
+    /// pose, one that is not in the schematic.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_held: Vec<KiCadMechanicalNotHeld>,
     /// The brief in words: one line per held part with its pose and why,
@@ -112,6 +116,13 @@ pub(super) struct Mechanical {
     pub copper_layers: usize,
     pub report: KiCadImportedMechanics,
 }
+
+/// The reason of a hold that rests on the donor's lock alone: the designer
+/// fixed the part, for the enclosure or to keep it under its tracks. Of
+/// six routed boards with such locks, three hold LEDs, connectors and a
+/// speaker this way and three BGAs and regulators, so the lock is kept and
+/// said to be the only reason.
+const LOCK_ONLY: &str = "locked in the donor (no mechanical part by its shape, place or library)";
 
 fn read(path: &Path) -> Result<(Expr, String), String> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -272,6 +283,7 @@ impl Mechanical {
             excluded_board_objects: Vec::new(),
             unmatched_locks: Vec::new(),
             conflicting_locks: Vec::new(),
+            held_by_lock_alone: Vec::new(),
             not_held: Vec::new(),
             brief: Vec::new(),
         };
@@ -534,28 +546,6 @@ impl Mechanical {
                 local: self.previous.as_ref(),
             })
         };
-        // A lock on a part with tracks on its pads keeps it from moving
-        // under them; on a part without, it states where the part is.
-        let track_ends: Vec<[f64; 2]> = self
-            .donor
-            .children()
-            .iter()
-            .flat_map(|item| match item.head() {
-                Some("segment" | "arc") => vec![form_xy(item, "start"), form_xy(item, "end")],
-                Some("via") => vec![form_xy(item, "at")],
-                _ => Vec::new(),
-            })
-            .flatten()
-            .collect();
-        let routed = |part: &Expr| {
-            footprint_bodies::pad_boxes(part).is_ok_and(|pads| {
-                pads.iter().any(|(pad, ..)| {
-                    track_ends.iter().any(|end| {
-                        (pad[0]..=pad[2]).contains(&end[0]) && (pad[1]..=pad[3]).contains(&end[1])
-                    })
-                })
-            })
-        };
         let donor_loops = outline::board_loops(&self.donor).ok();
         let donor_contour = donor_loops.as_ref().map(|loops| loops.outline.as_slice());
         let named = |part: &Expr| {
@@ -606,12 +596,11 @@ impl Mechanical {
             } else if let Some(shape) = &shape {
                 shape.clone()
             } else {
-                "locked in the donor".to_string()
+                LOCK_ONLY.to_string()
             };
             // Held for what it is alone: where it cannot be held it is
             // listed, and the import stays complete.
             let by_shape = !outline_owner && !explicit && !named(part) && !footprint_locked(part);
-            let lock_only = !outline_owner && !explicit && !named(part) && shape.is_none();
             let mut leave = |reason: String| {
                 let (at, layer) = pose_of(part);
                 not_held.push(KiCadMechanicalNotHeld {
@@ -723,12 +712,6 @@ impl Mechanical {
                     });
                 continue;
             };
-            if lock_only && routed(part) {
-                leave(format!(
-                    "locked in the donor with tracks on its pads (a lock that protects routing), and no mechanical part by its shape, place or library: --mechanical-hold {source} holds it"
-                ));
-                continue;
-            }
             let native_counts = if outline_owner {
                 &geometry_counts
             } else {
@@ -972,6 +955,19 @@ impl Mechanical {
             }
         }
         self.report.not_held = not_held;
+        self.report.held_by_lock_alone = self
+            .report
+            .locks
+            .iter()
+            .filter(|lock| lock.applied && lock.reason == LOCK_ONLY)
+            .map(|lock| lock.reference.clone())
+            .collect();
+        if !self.report.held_by_lock_alone.is_empty() {
+            eprintln!(
+                "import: held only because the donor locks them, not as mechanical parts by shape, place or library: {}; to let one move, delete its place entry in constraints.json and import again",
+                self.report.held_by_lock_alone.join(", ")
+            );
+        }
         self.report.brief = self
             .report
             .locks
@@ -986,7 +982,7 @@ impl Mechanical {
             .collect();
         if !self.report.brief.is_empty() {
             self.report.brief.push(
-                "to release a part, list its reference in placer.free in layout.json (or delete its place entry and import again)"
+                "to release a part, delete its place entry in constraints.json and import again (or, without a new import, also list it in placer.free in layout.json: the board holds it with a native lock)"
                     .into(),
             );
         }
@@ -1815,7 +1811,8 @@ mod tests {
                 // Unlocked, over the edge: held. Unlocked spacer: held.
                 part("K1", "10 0.5", "", pad),
                 part("SP1", "4 4", "", hole),
-                // Locked under a track: reported. Locked without: held.
+                // Locked, with or without a track: held, and said to be
+                // held by the lock alone.
                 part("U1", "20 15", "locked", pad),
                 part("U2", "30 15", "locked", pad),
                 // Named: held. An ordinary part: neither.
@@ -1848,7 +1845,7 @@ mod tests {
             .collect();
         assert_eq!(
             held.keys().copied().collect::<Vec<_>>(),
-            ["K1", "SP1", "U2", "U3"]
+            ["K1", "SP1", "U1", "U2", "U3"]
         );
         assert!(held.values().all(|(applied, _)| *applied));
         assert!(
@@ -1859,19 +1856,13 @@ mod tests {
             held["SP1"].1.contains("mounting hole or spacer"),
             "{held:?}"
         );
-        assert_eq!(held["U2"].1, "locked in the donor");
+        assert_eq!(held["U2"].1, LOCK_ONLY);
+        assert_eq!(mechanical.held_by_lock_alone, ["U1", "U2"]);
         assert_eq!(held["U3"].1, "named with --mechanical-hold");
-        assert_eq!(mechanical.not_held.len(), 1);
-        assert_eq!(mechanical.not_held[0].reference, "U1");
-        assert_eq!(mechanical.not_held[0].at, [20.0, 15.0, 0.0]);
-        assert!(
-            mechanical.not_held[0]
-                .reason
-                .contains("--mechanical-hold U1")
-        );
-        assert_eq!(mechanical.brief.len(), 5);
+        assert!(mechanical.not_held.is_empty());
+        assert_eq!(mechanical.brief.len(), 6);
         assert!(mechanical.brief[0].starts_with("K1 held at 10 0.5 0 on F.Cu: "));
-        assert!(mechanical.brief[4].contains("placer.free"));
+        assert!(mechanical.brief[5].contains("delete its place entry"));
         // The board-only mounting hole comes along though it is not locked.
         assert_eq!(mechanical.retained_board_objects.len(), 1);
         assert_eq!(mechanical.retained_board_objects[0].reference, "H1");
@@ -1891,14 +1882,20 @@ mod tests {
             .collect();
         assert_eq!(
             placed,
-            [("K1", 10.0), ("SP1", 4.0), ("U2", 30.0), ("U3", 20.0)]
+            [
+                ("K1", 10.0),
+                ("SP1", 4.0),
+                ("U1", 20.0),
+                ("U2", 30.0),
+                ("U3", 20.0)
+            ]
         );
         let pcb = parse(&fs::read_to_string(&report.board).unwrap()).unwrap();
         let locked: Vec<_> = board_parts(&pcb)
             .filter(|part| footprint_locked(part))
             .filter_map(footprint_reference)
             .collect();
-        assert_eq!(locked, ["K1", "SP1", "U2", "U3", "H1"]);
+        assert_eq!(locked, ["K1", "SP1", "U1", "U2", "U3", "H1"]);
 
         // The kept brief decides: a mechanical part it gives no pose is
         // listed, not held, and the import stays complete.
@@ -1918,8 +1915,9 @@ mod tests {
             .iter()
             .map(|part| part.reference.as_str())
             .collect();
-        assert_eq!(left, ["K1", "U1"]);
+        assert_eq!(left, ["K1"]);
         assert!(mechanical.not_held[0].reason.contains("kept constraints"));
+        assert_eq!(mechanical.not_held[0].at, [10.0, 0.5, 0.0]);
         assert!(mechanical.conflicting_locks.is_empty());
         fs::remove_dir_all(directory).unwrap();
     }

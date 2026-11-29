@@ -3,10 +3,9 @@
 //! Which parts of a donor board a mechanical brief means, by what the
 //! footprint is and where the designer put it: mounting holes and spacers,
 //! parts that reach over the board edge, connectors, controls and
-//! indicators. `--mechanical-from` holds these at the donor's poses; a lock
-//! on a part the donor has routed protects its routing and is no such statement
-//! (hdmi-mipi-bridge: the two BGAs were the only locked parts, the three
-//! connectors and four spacers were not).
+//! indicators. `--mechanical-from` holds these at the donor's poses beside
+//! the parts the donor locks (hdmi-mipi-bridge: the two BGAs were the only
+//! locked parts, the three connectors and four spacers were not).
 
 use super::*;
 
@@ -26,9 +25,16 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// What a footprint ID and the symbol's library say the part is.
+/// What a footprint ID and the symbol's library say the part is. A test
+/// point is in KiCad's `Connector` library and meets a probe, not the
+/// enclosure.
 fn class(footprint_id: &str, symbol_library: Option<&str>) -> Option<&'static str> {
     let footprint = words(footprint_id);
+    if footprint.iter().any(|word| {
+        matches!(word.as_str(), "tp" | "probe" | "fiducial") || word.starts_with("testpoint")
+    }) {
+        return None;
+    }
     let symbol = symbol_library.map(words).unwrap_or_default();
     let any = |keys: &[&str]| {
         footprint
@@ -189,7 +195,12 @@ pub(super) fn reason(
     let connector_reference = matches!(prefix, "J" | "P" | "CN" | "CON" | "X" | "USB");
     distance
         .filter(|distance| connector_reference && *distance <= AT_EDGE_MM)
-        .map(|distance| format!("a connector {distance:.2} mm from the board edge"))
+        .map(|distance| {
+            format!(
+                "a connector {:.2} mm from the board edge",
+                distance.max(0.0)
+            )
+        })
 }
 
 #[cfg(test)]
@@ -249,6 +260,8 @@ mod tests {
             ("LED_SMD:LED_0603_1608Metric", None, Some("an indicator")),
             ("Capacitor_SMD:C_0402_1005Metric", Some("Device"), None),
             ("Package_BGA:BGA-64", Some("Interface"), None),
+            ("TestPoint:TestPoint_Pad_D1.0mm", Some("Connector"), None),
+            ("lib:TP_SMD_0.75mm", Some("Connector"), None),
         ] {
             let found = why(&part(id, "U2", "25 15", PADS), symbol);
             assert_eq!(

@@ -212,7 +212,9 @@ pcb-maker fab-kicad-board layout/result myboard release
 
 If a KiCad board already defines the enclosure, use it as the mechanical
 input. The importer carries over its board outline and rule areas and holds
-matching locked components at their original positions, angles and sides.
+its mounting holes, the parts at the board edge, its connectors, switches
+and indicators and its locked components at their original positions,
+angles and sides (`--mechanical-hold U1,U4` names more).
 
 ```sh
 pcb-maker import-kicad-netlist myproject/myboard.kicad_sch board myboard --mechanical-from enclosure.kicad_pcb
@@ -221,8 +223,8 @@ pcb-maker layout-kicad-board board myboard layout auto board/layout.json
 
 Add `--footprints-from` when the source PCB supplies custom footprints
 missing from the libraries, or `--stackup-from` to carry its fabrication
-stack. The import report lists the locks it applied and any it could not
-match. [Schematic and mechanical brief examples](benchmarks/from-schematic/README.md#supplied-schematic-and-mechanical-constraints)
+stack. The import report lists each held part with the reason
+(`mechanical_from.brief`) and what it did not hold (`not_held`). [Schematic and mechanical brief examples](benchmarks/from-schematic/README.md#supplied-schematic-and-mechanical-constraints)
 
 After importing a schematic edit, pass the previous routed board to the
 next layout. The placer checks the old poses against the revised brief,

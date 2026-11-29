@@ -12,6 +12,9 @@ use serde_json::Value;
 pub struct KiCadImportParity {
     /// Whether KiCad ran the check on the imported board.
     pub checked: bool,
+    /// Why it did not (kicad-cli missing or failing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_checked: Option<String>,
     /// Findings on the imported board against the copied schematic.
     pub findings: usize,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -55,28 +58,44 @@ fn findings(report: &Value) -> Vec<(Key, String)> {
         .collect()
 }
 
-fn run(board: &Path, report: &Path) -> Option<Value> {
+fn run(board: &Path, report: &Path) -> Result<Value, String> {
     let prl = board.with_extension("kicad_prl");
     let had_prl = prl.exists();
-    let ran = crate::native_report::run_kicad_report(
-        &[
+    // The plain command, as the pad check runs it: a fresh import has no
+    // outline yet, which the layout's report reading needs.
+    let mut command = Command::new(crate::native_report::kicad_cli());
+    command
+        .args([
             "pcb",
             "drc",
             "--schematic-parity",
             "--severity-all",
             "--format",
             "json",
-            "--output",
-        ],
-        report,
-        board,
-    );
+            "-o",
+        ])
+        .arg(report)
+        .arg(board);
+    crate::kicad_config::configure_drc(&mut command, &crate::native_report::kicad_cli(), board);
+    let ran = crate::native_report::with_one_rerun(|| {
+        let _ = fs::remove_file(report);
+        let output = match crate::ledger::kicad_check(|| command.output()) {
+            Ok(output) => output,
+            Err(error) => return Err(format!("kicad-cli did not run: {error}")),
+        };
+        if !output.status.success() {
+            return Err(format!(
+                "kicad-cli pcb drc failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(crate::native_report::read_kicad_report(report))
+    });
     if !had_prl {
         let _ = fs::remove_file(prl);
     }
-    let value = ran.ok().and_then(|()| read_json(report).ok());
     let _ = fs::remove_file(report);
-    value
+    ran
 }
 
 /// The source project's findings, checked on a copy (KiCad writes beside
@@ -94,7 +113,7 @@ fn source_findings(input: &Path, output: &Path) -> Option<(PathBuf, BTreeSet<Key
         copy_schematic_project(input, project, &scratch, "source").ok()?;
         let copy = scratch.join("source.kicad_pcb");
         fs::copy(&board, &copy).ok()?;
-        let report = run(&copy, &scratch.join("parity.json"))?;
+        let report = run(&copy, &scratch.join("parity.json")).ok()?;
         Some(findings(&report).into_iter().map(|(key, _)| key).collect())
     })();
     let _ = fs::remove_dir_all(&scratch);
@@ -106,8 +125,14 @@ fn source_findings(input: &Path, output: &Path) -> Option<(PathBuf, BTreeSet<Key
 pub(super) fn check(input: &Path, output: &Path, board_id: &str) -> KiCadImportParity {
     let board = output.join(format!("{board_id}.kicad_pcb"));
     let report = temporary_next_to(&output.join("parity.json"));
-    let Some(report) = run(&board, &report) else {
-        return KiCadImportParity::default();
+    let report = match run(&board, &report) {
+        Ok(report) => report,
+        Err(error) => {
+            return KiCadImportParity {
+                not_checked: Some(error),
+                ..Default::default()
+            };
+        }
     };
     let found = findings(&report);
     let mut parity = KiCadImportParity {

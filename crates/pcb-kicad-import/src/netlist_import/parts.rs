@@ -898,6 +898,19 @@ fn set_fitted_flags(items: &mut Vec<Expr>, flags: &BTreeSet<String>) {
         }
     };
     if let Expr::List(parts) = &mut items[attr] {
+        // KiCad 5's `virtual` reads as excluded from the BOM and the
+        // position files: the first is the symbol's to say (KiCad's parity
+        // check: "'Exclude from bill of materials' settings differ"), the
+        // second stays the footprint's.
+        if let Some(index) = parts.iter().position(|item| item.atom() == Some("virtual")) {
+            parts.remove(index);
+            if !parts
+                .iter()
+                .any(|item| item.atom() == Some("exclude_from_pos_files"))
+            {
+                parts.push(Expr::Atom("exclude_from_pos_files".into()));
+            }
+        }
         parts.retain(|item| !matches!(item.atom(), Some("dnp" | "exclude_from_bom")));
         for flag in ["exclude_from_bom", "dnp", "exclude_from_pos_files"] {
             if flags.contains(flag) && !parts.iter().any(|item| item.atom() == Some(flag)) {
@@ -908,6 +921,35 @@ fn set_fitted_flags(items: &mut Vec<Expr>, flags: &BTreeSet<String>) {
     if items[attr].children().len() == 1 {
         items.remove(attr);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_virtual_footprint_is_in_the_bom_when_its_symbol_is() {
+    let attr = |footprint: &str, flags: &[&str]| {
+        let Expr::List(mut items) = parse(footprint).unwrap() else {
+            unreachable!()
+        };
+        set_fitted_flags(
+            &mut items,
+            &flags.iter().map(|flag| flag.to_string()).collect(),
+        );
+        items
+            .iter()
+            .find(|item| item.head() == Some("attr"))
+            .map(encode)
+    };
+    let hole = r#"(footprint "H" (attr virtual) (pad "" np_thru_hole circle))"#;
+    assert_eq!(
+        attr(hole, &[]).as_deref(),
+        Some("(attr exclude_from_pos_files)")
+    );
+    assert_eq!(
+        attr(hole, &["exclude_from_bom"]).as_deref(),
+        Some("(attr exclude_from_pos_files exclude_from_bom)")
+    );
+    let smd = r#"(footprint "C" (attr smd exclude_from_bom) (pad "1" smd rect))"#;
+    assert_eq!(attr(smd, &[]).as_deref(), Some("(attr smd)"));
 }
 
 fn unambiguous_net(bindings: &[PinNet]) -> Option<&PinNet> {
