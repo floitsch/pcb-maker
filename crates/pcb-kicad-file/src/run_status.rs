@@ -564,6 +564,37 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_outside_the_work_is_said_until_the_last_one_ends() {
+        // The only test on the process's own status (the others hold
+        // theirs).
+        let directory =
+            std::env::temp_dir().join(format!("pcb-maker-run-status-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let read = || -> Value {
+            let text = std::fs::read_to_string(directory.join(STATUS_FILE)).unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        begin(&directory, Place::InDirectory, "layout", Some(100.0));
+        assert_eq!(read()["waiting"], Value::Null);
+        wait_begins("the machine's memory ledger");
+        wait_begins("the machine's memory ledger");
+        assert_eq!(read()["waiting"], "the machine's memory ledger");
+        wait_ends();
+        assert_eq!(read()["waiting"], "the machine's memory ledger");
+        wait_ends();
+        assert_eq!(read()["waiting"], Value::Null);
+        assert_eq!(read()["state"], "running");
+        finish("done", Some(42.0));
+        assert_eq!(read()["state"], "done");
+        assert_eq!(read()["work_seconds"], 42.0);
+        // A run that ended stays ended.
+        finish("failed", None);
+        assert_eq!(read()["state"], "done");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
     fn a_routes_file_lies_beside_its_output_until_the_run_ends() {
         let root = std::env::temp_dir().join(format!(
             "pcb-maker-run-status-beside-{}-{:?}",
