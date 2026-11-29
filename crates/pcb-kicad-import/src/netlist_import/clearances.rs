@@ -59,10 +59,14 @@ fn isolated_footprint_drc(board: &Expr, project: &Path, board_id: &str) -> Resul
         if x + 2.0 * reach > 1000.0 {
             (x, y, row) = (0.0, y + row, 0.0);
         }
+        // A held footprint is turned, and a board keeps its pads' angles
+        // absolute: the angle stays, or the pads would be turned in place
+        // and their gaps wrong.
+        let angle = form_at(footprint).map_or(0.0, |at| at[2]);
         if let Expr::List(parts) = footprint
             && let Some(at) = parts.iter_mut().find(|item| item.head() == Some("at"))
         {
-            *at = parse(&format!("(at {} {})", x + reach, y + reach))?;
+            *at = parse(&format!("(at {} {} {angle})", x + reach, y + reach))?;
         }
         x += 2.0 * reach;
         row = row.max(2.0 * reach);
