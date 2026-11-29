@@ -102,7 +102,9 @@ does what KiCad's "Update PCB from Schematic" does for a new board, on
 
 - every symbol's footprint from the project's and the user's
   `fp-lib-table` (KiCad's own libraries without one), with its fields (an
-  `LCSC` field ends up in the BOM) and its DNP and BOM flags. The user's
+  `LCSC` field ends up in the BOM) and its DNP and BOM flags (a KiCad 5
+  footprint's `virtual` becomes `exclude_from_pos_files`, and the symbol
+  says whether the part is in the BOM). The user's
   table is KiCad 10's (else 9's) under `KICAD_CONFIG_HOME`,
   `~/.config/kicad` (Linux), `~/Library/Preferences/kicad` (macOS) or
   `%APPDATA%\kicad` (Windows). KiCad's own libraries are the folder
@@ -411,7 +413,8 @@ mechanical brief means:
 
 - mounting holes and spacers (a round hole of 2 mm or more on a part with
   at most one net, or a footprint named for mounting);
-- parts whose courtyard (else pads) reaches over the board edge;
+- parts whose courtyard (else pads) reaches more than 0.3 mm over the
+  board edge;
 - connectors, switches and controls, and indicators, told by the footprint
   ID and the symbol's library (`Connector_*`, `Button_Switch_*`,
   `LED_*`, a name with `Conn`, `Receptacle`, `Header`, `FFC`, ...), or by

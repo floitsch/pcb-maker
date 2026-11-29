@@ -12,8 +12,9 @@ use super::*;
 /// A hole at least this wide on a part with at most one net is for a
 /// screw, a spacer or a post (M2 clears 2.2 mm).
 const MOUNTING_DRILL_MM: f64 = 2.0;
-/// A part's box this far outside the outline hangs over the edge.
-const OVERHANG_MM: f64 = 0.05;
+/// A part's box this far outside the outline hangs over the edge. A small
+/// part set flush with the edge has its courtyard margin (0.25 mm) outside.
+const OVERHANG_MM: f64 = 0.3;
 /// A part with a connector's reference this near the outline is at the edge.
 const AT_EDGE_MM: f64 = 2.0;
 
@@ -53,7 +54,6 @@ fn class(footprint_id: &str, symbol_library: Option<&str>) -> Option<&'static st
             "header",
             "pinheader",
             "pinsocket",
-            "socket",
             "terminal",
             "ffc",
             "fpc",
@@ -248,6 +248,8 @@ mod tests {
         // Over the edge, whatever it is called.
         let over = why(&part("lib:Thing", "U9", "25 0.5", PADS), None).unwrap();
         assert!(over.contains("0.50 mm over the board edge"), "{over}");
+        // A courtyard margin over the edge is a part set flush with it.
+        assert_eq!(why(&part("lib:Thing", "R9", "25 0.8", PADS), None), None);
         // Inside the board: the library says what it is.
         for (id, symbol, expected) in [
             ("lib:Conn_FFC_50", None, Some("a connector")),
@@ -261,6 +263,8 @@ mod tests {
             ("Capacitor_SMD:C_0402_1005Metric", Some("Device"), None),
             ("Package_BGA:BGA-64", Some("Interface"), None),
             ("TestPoint:TestPoint_Pad_D1.0mm", Some("Connector"), None),
+            // An IC in a socket is no connector.
+            ("Package_DIP:DIP-40_W15.24mm_Socket", Some("CPU"), None),
             ("lib:TP_SMD_0.75mm", Some("Connector"), None),
         ] {
             let found = why(&part(id, "U2", "25 15", PADS), symbol);
