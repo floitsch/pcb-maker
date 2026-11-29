@@ -21,9 +21,9 @@ Now one computation serves both (`pcb_placer::fixed_raster`): the raster
 `fit_halos` decides by also gives the room its fixed cover, the union of
 the fixed bodies inside the outline, beyond the edge band and outside the
 solid cutouts. `usable_mm2` is the outline's area less the band, less the
-cutouts and less that cover. The two numbers differ only by the band's
-free part (`fit_halos` leaves the band in; unchanged, so that no placement
-moves).
+cutouts and less that cover. The two numbers differ by the band's free
+part (`fit_halos` leaves the band in) and by the raster's resolution
+(below); `fit_halos` is unchanged, so that no placement moves.
 
 Fixed bodies are everything held that keeps bodies out: footprints,
 board marks, rule areas that forbid footprints, a panel's stock. The
@@ -43,10 +43,11 @@ pico-ice, place check, the trial's first constraints:
 | | usable front / back | utilization | missing | smallest outline | `allow_back_additions` |
 | --- | ---: | ---: | ---: | --- | ---: |
 | before | 126.4 / 1057.2 | 3.017 / 0.284 | 418.2 | 26.5 x 70.0 | 23 parts, 101.4 mm2 |
-| after | 472.7 / 981.2 | 0.806 / 0.306 | 71.9 | 23.5 x 62.5 | 8 parts, 50.9 mm2 |
-| `fit_halos` | 480 / 1084 free | 0.79 | | | |
+| after | 498.8 / 1044.6 | 0.764 / 0.287 | 45.8 | 23.5 x 62.0 | 5 parts, 37.3 mm2 |
+| `fit_halos` (its coarser raster, the band left in) | 480 / 1084 free | 0.79 | | | |
 
-The placed board is the same byte for byte.
+The placed board is the same byte for byte. A layout of the board (seed
+1) now states the same room as the place check, 0.764 / 0.287 in both.
 
 ### What reads the room
 
@@ -69,7 +70,36 @@ The placed board is the same byte for byte.
 
 ### Which placements change
 
-PLACEMENTS
+None. The room is computed after the placement (the report), in the
+error path of the outline tests and in `move_to_back`, which returns
+before it without `allow_back`; `fit_halos` calls the same raster code at
+its own resolution and gets the same number as before, bit for bit.
+Checked with `place-kicad-board` on the stored task directories of the
+short tier and the 25 sweep boards (their `source/` and `layout.json`,
+placer seed 1), the base against the branch with only this part
+(`tools/placecheck.sh`, `placequick.sh`, `placecmp.py`):
+
+| | boards | placed board |
+| --- | ---: | --- |
+| the layout's placement budget (the short tier's 12 and eurorack-pmod) | 13 | the same file, byte for byte, on each |
+| 20 s of placement work | 14 | the same on each |
+| 3 s of placement work (the largest five) | 5 | the same on each |
+
+(The machine was at a load of 60 to 75 from other projects; the full
+budget on the remaining sweep boards would have taken the afternoon's
+cores from the judge below, whose base side is the same binary.) The
+fingerprints tier routes stored placements and does not place.
+
+What changes is the report: `usable_mm2` rises where fixed boxes
+overlapped or lay off the board (eurorack-pmod's front 748 to 1374 mm2,
+utilization 1.65 to 0.90; the framework board's 241 to 362) and falls a
+little where the sum had missed nothing (1337-v4.0's front 3249 to 3170:
+the raster's cells around the bodies). The room's raster has four times
+`fit_halos`' resolution (800 cells along the longer side): at 200 a
+fixed body covers every cell it touches, which on urchin (99 held parts)
+took 15 % off the back's usable area. `fit_halos` keeps its 200 cells,
+since a finer raster there changes the halos' fit and so placements: a
+lead, to be judged like any lever.
 
 ## B. The escape demand's guard
 
