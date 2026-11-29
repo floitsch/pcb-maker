@@ -326,6 +326,7 @@ fn ablation_problem(
         turn_tolerance: 0.05,
         measured: None,
         measure_every: 20,
+        walled: Vec::new(),
     };
     Ok((lowered, fact))
 }
@@ -1682,6 +1683,7 @@ mod tests {
             turn_tolerance: 0.05,
             measured: None,
             measure_every: 20,
+            walled: Vec::new(),
         };
         (problem, fact)
     }

@@ -1057,6 +1057,7 @@ mod check_mode_tests {
             turn_tolerance: 0.05,
             measured: None,
             measure_every: 0,
+            walled: Vec::new(),
         }));
         problem
     }

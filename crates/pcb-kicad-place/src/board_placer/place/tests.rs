@@ -566,3 +566,43 @@ fn a_certified_pair_points_to_side_or_region_instead_of_moving_the_blocker() {
             .is_none()
     );
 }
+
+#[test]
+fn the_escape_guard_counts_footprints_not_the_boards_marks() {
+    // One held test pad, two movable resistors and four silkscreen texts:
+    // a third of the footprints is fixed, though five of the placer's
+    // seven parts are (the marks are fixed obstacles).
+    let pcb = parse(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 30) (layer "Edge.Cuts"))
+        (gr_text "A" (at 10 10 0) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.13))))
+        (gr_text "B" (at 10 20 0) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.13))))
+        (gr_text "C" (at 50 10 0) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.13))))
+        (gr_text "D" (at 50 20 0) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.13))))
+        (footprint "TP" (layer "F.Cu") (at 20 25) (locked yes)
+            (property "Reference" "TP1")
+            (fp_rect (start -1.3 -1.3) (end 1.3 1.3) (layer "F.CrtYd"))
+            (pad "1" smd circle (at 0 0) (size 1.5 1.5) (layers "F.Cu") (net 1 "A")))
+        (footprint "R" (layer "F.Cu") (at 25 3)
+            (property "Reference" "R1")
+            (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu") (net 1 "A"))
+            (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu") (net 2 "B")))
+        (footprint "R" (layer "F.Cu") (at 35 3)
+            (property "Reference" "R2")
+            (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu") (net 1 "A"))
+            (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu") (net 2 "B"))))"#,
+    )
+    .unwrap();
+    let lowered = lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap();
+    let all_fixed = lowered
+        .problem
+        .components
+        .iter()
+        .filter(|component| component.fixed)
+        .count();
+    assert_eq!((all_fixed, lowered.problem.components.len()), (5, 7));
+    assert_eq!(demand::fixed_footprints(&pcb, &lowered.problem), (1, 3));
+}
