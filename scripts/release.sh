@@ -13,7 +13,7 @@
 #
 #   bash scripts/release.sh package <platform> <binary> <dist>
 #       writes <dist>/pcb-maker-<platform>.tar.gz (the binary, README.md,
-#       LICENSE, VERSION, docs/agents.md, docs/agents/, skills/pcb-maker/SKILL.md) and
+#       LICENSE, VERSION, docs/agents.md, docs/agents/, docs/constraints.md, skills/pcb-maker/SKILL.md) and
 #       <dist>/VERSION (the commit, its date, the build date)
 #   bash scripts/release.sh publish <dist>
 #       deletes the `snapshot` release and its tag and creates them again at
@@ -54,7 +54,7 @@ package() {
   mkdir -p "$work/$stage/docs" "$work/$stage/skills/pcb-maker"
   cp "$binary" "$work/$stage/pcb-maker"
   cp README.md LICENSE "$dist/VERSION" "$work/$stage/"
-  cp docs/agents.md "$work/$stage/docs/"
+  cp docs/agents.md docs/constraints.md "$work/$stage/docs/"
   cp -r docs/agents "$work/$stage/docs/"
   cp skills/pcb-maker/SKILL.md "$work/$stage/skills/pcb-maker/"
   tar czf "$dist/$stage.tar.gz" -C "$work" "$stage"
@@ -105,7 +105,7 @@ publish() {
   (cd "$dist" && "${sum[@]}" pcb-maker-*.tar.gz VERSION > SHA256SUMS)
   notes="Automatic build of \`$sha\` ($(git log -1 --format=%cs HEAD)), the latest commit on \`main\` that passed \`scripts/check.sh --fast\`.
 
-Archives: $(cd "$dist" && ls pcb-maker-*.tar.gz | sed 's/^/`/; s/$/`/' | paste -sd, - | sed 's/,/, /g'). Each holds the \`pcb-maker\` binary, README.md, LICENSE, VERSION, docs/agents.md with docs/agents/ and skills/pcb-maker/SKILL.md. KiCad 10 (\`kicad-cli\`) must be on the PATH.
+Archives: $(cd "$dist" && ls pcb-maker-*.tar.gz | sed 's/^/`/; s/$/`/' | paste -sd, - | sed 's/,/, /g'). Each holds the \`pcb-maker\` binary, README.md, LICENSE, VERSION, docs/agents.md with docs/agents/, docs/constraints.md and skills/pcb-maker/SKILL.md. KiCad 10 (\`kicad-cli\`) must be on the PATH.
 
 This is a moving pre-release: every push to \`main\` replaces it. To pin a version, keep the archive and record the commit in \`VERSION\` (\`pcb-maker --version\` prints it), or build that commit from source (\`git checkout <commit> && cargo build --release\`)."
   # The release is updated in place and never deleted first: a failing
