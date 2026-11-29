@@ -2453,7 +2453,7 @@ fn designer_via_spans_action(spans: &[crate::board_router::KiCadViaSpanEntry]) -
         .first()
         .map_or("the designer's board", |span| span.source.as_str());
     Some(format!(
-        "{source} has {total} vias that pierce only some layers ({}: rules.via_spans_designer in the report), and this run laid through vias only (blind_vias is off by default): add \"blind_vias\": true to the router config to route with those spans, the layers a via skips staying free for other nets (docs/agents.md, blind_vias)",
+        "{source} has {total} vias that pierce only some layers ({}: rules.via_spans_designer in the report), and this run laid through vias only (blind_vias is off by default): add \"blind_vias\": true to the router config to route with those spans, the layers a via skips staying free for other nets (docs/agents/routing.md, blind_vias)",
         listed.join(", ")
     ))
 }
@@ -2978,7 +2978,7 @@ pub struct KiCadVerdict {
     /// KiCad keeps the graphic copper of no net, so no connection to the
     /// pad is without them; they do not count, and next_actions offers
     /// the two ways on: accept them as the footprint's, or rework the
-    /// footprint (docs/agents.md, "Pads walled by their own footprint").
+    /// footprint (docs/agents/verdict.md, "Pads walled by their own footprint").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub walled_pads: Vec<crate::KiCadWalledPad>,
     /// KiCad checked the result and finds no unconnected item and no error

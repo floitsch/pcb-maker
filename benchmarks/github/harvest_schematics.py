@@ -332,7 +332,7 @@ def harvest(board, refresh):
     # what a designer's absolute path or a library outside the project
     # folder points to. The schematic tier adds these to the project's
     # fp-lib-table after the import reports them missing, as an agent
-    # would (docs/agents.md, section 0), and imports again.
+    # would (docs/agents/schematic.md), and imports again.
     files_by_name = {}
     for path in sizes:
         if path.endswith(".kicad_mod"):

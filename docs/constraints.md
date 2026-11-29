@@ -43,7 +43,7 @@ takes the constraints inline.
 
 A `comment` (a text or a list of texts) is for the reader and is not
 read: `import-kicad-netlist`'s `constraints.starter.json` says there what
-it inferred ([agents.md](agents.md#0-from-a-schematic)).
+it inferred ([agents/schematic.md](agents/schematic.md)).
 
 Parts are named by reference. `fixed`, `back`, `front`, `hollow` and the
 `parts` of `region`, `group` and `row` also take glob patterns (`*`, `?`).
@@ -62,7 +62,7 @@ order, and its anchor (`pin_of`, `part_of`, `below`, ...) about the
 anchor reference's footprint that shares the most nets with that one
 (its own copy's on a panel; since 2026-11-04). On a panel of copies a
 `near`, `relative` or `apart` between two parts of one copy holds in
-every copy ([agents.md](agents.md#panels-of-copies)). Coordinates are millimetres, in KiCad's orientation: y grows
+every copy ([agents/panels.md](agents/panels.md#panels-of-copies)). Coordinates are millimetres, in KiCad's orientation: y grows
 downwards, so `top` is the smaller y.
 
 | Key | Meaning | Kind |
@@ -84,7 +84,7 @@ downwards, so `top` is the smaller y.
 | `module_nonoverlap` | The mounted outlines of the listed modules must clear each other when mounted on the same face. Each must have a unique reference and a closed convex footprint contour on the specified graphics layer. See [Mounted module outlines](#mounted-module-outlines). | hard |
 | `near` | The gap between the part's body and another part's body (`part_of`) or a pad (`pin_of`, `REF:PAD`) is at most `max_mm`. Set `pad` to a pad number on `part` alongside `pin_of` to measure the straight-line distance between the two pad centres. With both pad identities, `minimize: true` requests the smallest feasible distance the placer can find. Each named pad must have one centre. | soft |
 | `group` | The parts (references or globs) stay together: each body within `max_mm` of the central part's body, `around` (default: the largest member). Reported as one `near` per member. | soft |
-| `row` | The parts (in the order given; a glob's parts in natural order, D2 before D10) lie in a line along the board's `axis` (`x`, default, or `y`), `pitch_mm` apart, turned alike. With `columns`, the parts fill a grid line by line (a keyboard's switches), the lines `row_pitch_mm` apart (default `pitch_mm`). The row is placed as one part: it moves and turns (by half turns) as a whole. Its parts keep, within the row, the angle they have on the board; for parts that stand a quarter turn from the row's line (vertical jacks down a narrow board) give the row the other axis and its first part a `rotation` a quarter turn from its angle: trial 6's eight jacks (12 x 18.2 mm) down a 110 mm eurorack board at 13.79 mm were `"axis": "x"` with `"rotation": [{"part": "J11", "angle": 90}]`, the parts given J11 first (with `"axis": "y"` the row was 114.7 mm long and refused); the refusal says so where the turned parts fit (since 2026-11-04). The row runs from its first part along the axis in that part's frame: `x` turned 90 degrees runs up the board (towards smaller y), 270 down, so a placed first part goes at the end the row leaves from; a `place` that sends the row off the board is refused (since 2026-11-04; trial 6's J4 placed at the top, turned 90, had its seven jacks 96 mm beyond the outline). Other constraints name its first part only, and then hold the whole row (`"below": "SW1"` is below the grid); naming another part of a row is an error. The exception: `near`'s `part_of` and `pin_of` may name any part of a row (a keyboard's diode at its switch), measured to that part's place in the row and reported against it. A pitch at which two members' pads meet, or pads of two nets come closer than the copper clearance (every member takes the first part's angle, so two lines of a bank face each other with opposite nets), is refused before the run with the pitch needed along the board's axis and the setting it is: `pitch_mm` for neighbours in a line, `row_pitch_mm` for two lines of a grid (since 2026-11-08; trial 8's bank of capacitors was told "pitch_mm" with the parts' size in their own frame while its lines were too close, and a row whose lines cleared by 0.1 mm left 16 clearance findings). `describe-kicad-board --constraints-template` writes the row for a bank of parts on two nets, with the pitches from their pads, in a `bank:` comment ([agents.md](agents.md#1-look-at-the-board)). | hard |
+| `row` | The parts (in the order given; a glob's parts in natural order, D2 before D10) lie in a line along the board's `axis` (`x`, default, or `y`), `pitch_mm` apart, turned alike. With `columns`, the parts fill a grid line by line (a keyboard's switches), the lines `row_pitch_mm` apart (default `pitch_mm`). The row is placed as one part: it moves and turns (by half turns) as a whole. Its parts keep, within the row, the angle they have on the board; for parts that stand a quarter turn from the row's line (vertical jacks down a narrow board) give the row the other axis and its first part a `rotation` a quarter turn from its angle: trial 6's eight jacks (12 x 18.2 mm) down a 110 mm eurorack board at 13.79 mm were `"axis": "x"` with `"rotation": [{"part": "J11", "angle": 90}]`, the parts given J11 first (with `"axis": "y"` the row was 114.7 mm long and refused); the refusal says so where the turned parts fit (since 2026-11-04). The row runs from its first part along the axis in that part's frame: `x` turned 90 degrees runs up the board (towards smaller y), 270 down, so a placed first part goes at the end the row leaves from; a `place` that sends the row off the board is refused (since 2026-11-04; trial 6's J4 placed at the top, turned 90, had its seven jacks 96 mm beyond the outline). Other constraints name its first part only, and then hold the whole row (`"below": "SW1"` is below the grid); naming another part of a row is an error. The exception: `near`'s `part_of` and `pin_of` may name any part of a row (a keyboard's diode at its switch), measured to that part's place in the row and reported against it. A pitch at which two members' pads meet, or pads of two nets come closer than the copper clearance (every member takes the first part's angle, so two lines of a bank face each other with opposite nets), is refused before the run with the pitch needed along the board's axis and the setting it is: `pitch_mm` for neighbours in a line, `row_pitch_mm` for two lines of a grid (since 2026-11-08; trial 8's bank of capacitors was told "pitch_mm" with the parts' size in their own frame while its lines were too close, and a row whose lines cleared by 0.1 mm left 16 clearance findings). `describe-kicad-board --constraints-template` writes the row for a bank of parts on two nets, with the pitches from their pads, in a `bank:` comment ([agents/board.md](agents/board.md#look-at-the-board)). | hard |
 | `apart` | Every body of `parts` stays at least `min_mm` from every body of `from` (references or globs): a temperature sensor away from the regulator, an audio input away from the switcher. Reported per pair. | soft |
 | `relative` | The part lies `below`/`above`/`left_of`/`right_of` another part: it does not overlap it along that axis, its centre lies within the other part's extent across it, and the gap is at most `max_gap_mm` (default 5). | soft |
 
@@ -281,7 +281,7 @@ each decoupling capacitor's `near` to the closest supply pin of its IC
 with the plug-in connectors as `edge` entries and an RF module whose
 footprint draws its antenna keepout as an `edge` entry with `overhang`
 (without a keepout, a comment with the rotations that turn its antenna
-end to each edge; [agents.md](agents.md#1-look-at-the-board)).
+end to each edge; [agents/board.md](agents/board.md#look-at-the-board)).
 A layout under 60 % of its capacitors within 3 mm of a pin says so in its
 verdict's next_actions.
 
@@ -704,12 +704,12 @@ every remaining part on the front, the verdict omitted the suggestion.
 
 - Routing intent in the constraints: differential pairs and length
   matching come from the project's custom rules and the router config
-  (`diff_pairs`, `length_matching`; [agents.md](agents.md)), not from
+  (`diff_pairs`, `length_matching`; [agents/routing.md](agents/routing.md)), not from
   `constraints.json`; the placer knows no pair. Where a pair runs through
   AC-coupling or series parts, a `row` of each pair's two parts keeps
   them side by side so that the router can couple the pair between them.
   Track widths and clearances come from the project's KiCad net classes,
-  or from the router config's `net_classes` ([agents.md](agents.md)).
+  or from the router config's `net_classes` ([agents/routing.md](agents/routing.md)).
 
 ## From a netlist to a board
 

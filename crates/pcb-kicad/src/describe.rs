@@ -47,7 +47,7 @@ pub struct KiCadBoardDescription {
     /// with them under the project's rules: the vias it would put in pads
     /// (where the board's own vias lie in that footprint's pads) and the
     /// footprints it does not admit (`via_in_pad` in the router config
-    /// admits them; docs/agents.md, "Vias in BGA pads").
+    /// admits them; docs/agents/routing.md, `via_in_pad`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vias_in_pads: Option<crate::KiCadViaInPadReport>,
     /// Where the outline falls into pieces at tabs, narrow necks or

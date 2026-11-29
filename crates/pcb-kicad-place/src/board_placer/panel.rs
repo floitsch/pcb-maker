@@ -1244,7 +1244,7 @@ fn make_inert(component: &mut core::Component) {
 /// of the copies `from` (those that take this copy's placement) holds in
 /// this copy too, between the same parts of the circuit (`carried_relations`):
 /// a constraint on any copy's parts holds in every copy that copies the
-/// placement (docs/agents.md, "Panels of copies").
+/// placement (docs/agents/panels.md, "Panels of copies").
 fn reference_problem(
     problem: &core::Problem,
     copies: &PanelCopies,
@@ -1831,7 +1831,7 @@ pub(crate) fn place_copies(
     // copy's part than the first's, or towards a shared part) is placed
     // again with the rest, in its copy's region, as a part a hard
     // constraint holds is (it is not legal there): a constraint holds in
-    // the copy whose part it names (docs/agents.md, "Panels of copies").
+    // the copy whose part it names (docs/agents/panels.md, "Panels of copies").
     // Until 2026-11-04 the replication overrode them unseen. These do not
     // count towards the share of illegal parts above.
     let unkept = unkept_relations(problem, copies, &replicated, &illegal);

@@ -462,7 +462,7 @@ CPU pairs reserve for both sides at once and start both inside it
 | The code's map: crates, stages, files | [architecture.md](architecture.md) |
 | The KiCad side's crates, bottom up | `crates/pcb-kicad-file` (KiCad's files as data), `pcb-kicad-check` (kicad-cli, the DRC cache, the ledger, the work rate), `pcb-kicad-route` (rules, the router side, quality), `pcb-kicad-place` (the placer side), `pcb-kicad` (the layout, the verdict, the reports), beside it `pcb-kicad-import`, on top `pcb-kicad-lab`; each `lib.rs` says what it holds |
 | Every setting with its default | [config-reference.md](config-reference.md) (generated: `cargo run -p config-reference`) |
-| The agent contract | [agents.md](agents.md), [constraints.md](constraints.md), [skills/pcb-maker/SKILL.md](../skills/pcb-maker/SKILL.md) |
+| The agent contract | [agents.md](agents.md) (the entry) and its topic files [agents/](agents/), [constraints.md](constraints.md), [skills/pcb-maker/SKILL.md](../skills/pcb-maker/SKILL.md) |
 | Design notes | [router.md](router.md), [placer.md](placer.md), [global-route.md](global-route.md), [pin-swap.md](pin-swap.md), [profiling.md](profiling.md) |
 | Results | [benchmarks.md](benchmarks.md); the tiers and the measurement discipline in [benchmarks/agent-tasks/README.md](../benchmarks/agent-tasks/README.md); the harvest in [benchmarks/github/README.md](../benchmarks/github/README.md) |
 | Nightly logs | `build/nightly/<date>/` (`summary.md`, `gap.txt`, `diff-*.txt`, one directory and log per stage); the newest 14 nights keep their board directories |
@@ -506,8 +506,11 @@ CPU pairs reserve for both sides at once and start both inside it
 - skills/pcb-maker/SKILL.md is tested (tests/cli_exit_codes.rs): every
   `<verb>-kicad-<noun>` or `inspect-...` word in it must be an agent
   command named in docs/agents.md, and every agent command must be in
-  it. The binary prints agents.md's section names in its next actions:
-  do not rename them.
+  it. docs/agents.md is the entry an agent reads whole (keep it under
+  about 25 KB); the detail lives in the topic files under docs/agents/
+  (each under about 40 KB). Help texts, one next action and code comments
+  cite the topic files by path (`git grep docs/agents/`): do not rename
+  them without the citations.
 - One task list per comparison: every tier defaults to
   `benchmarks/agent-tasks/tasks/v7`. compare.py's first line says TASK
   LISTS DIFFER when two logs ran on different lists; rows on other

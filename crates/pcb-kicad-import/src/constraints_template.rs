@@ -682,7 +682,7 @@ fn decoupling_nets(capacitors: &DecouplingCapacitors<'_>) -> Vec<(String, String
 }
 
 /// The starter constraints for `directory/<board_id>.kicad_pcb`
-/// (`describe-kicad-board --constraints-template`): docs/agents.md, "Starter
+/// (`describe-kicad-board --constraints-template`): docs/agents/board.md, "Starter
 /// constraints for a board".
 pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_json::Value, String> {
     let path = directory.join(format!("{board_id}.kicad_pcb"));

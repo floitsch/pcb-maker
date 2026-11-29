@@ -743,7 +743,7 @@ pub(super) fn write_new_model(
 }
 
 /// Add-on libraries a schematic may name that KiCad does not ship, with
-/// where to get them (docs/agents.md, "From a schematic").
+/// where to get them (docs/agents/schematic.md).
 pub(super) const ADD_ON_LIBRARIES: [(&str, &str); 1] = [(
     "Espressif",
     "Espressif's library: KiCad's Plugin and Content Manager, \"Espressif KiCad Library\" (installed as PCM_Espressif), or github.com/espressif/kicad-libraries",

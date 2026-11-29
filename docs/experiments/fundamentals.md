@@ -162,7 +162,7 @@ Run outputs stay outside the tree, in the shared untracked `build/`:
    retry found no local path on the 11-24 sweep's 17. Look at the model walls
    on those boards, the window census's classes, before any joint solver.
    Main since records the router's own reason per open terminal
-   (`routed.nets[]`'s `open`, [agents.md](../agents.md)), and the nightly
+   (`routed.nets[]`'s `open`, [agents/troubleshooting.md](../agents/troubleshooting.md)), and the nightly
    has a census of open causes (`scripts/nightly-causes.py`).
 6. **Unexplained:** the counter RNG's illegal placements (only on
    `fund-noise`), and why the 2026-11-24 nightly's layouts took about 6 h of

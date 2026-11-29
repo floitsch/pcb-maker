@@ -1,0 +1,458 @@
+# Routing: the router config and route mode
+
+Answers: what the router config (the file passed in place of `auto`) can set: seeds, pours and planes, vias in pads, pin lines, blind vias, net classes, differential pairs, length matching; how `route-kicad-board` keeps the copper a board already has; and how to compare pour policies.
+
+Entry point and cookbook: [../agents.md](../agents.md).
+
+## The router config
+
+- **Router options.** Pass a JSON file instead of `auto`, for example
+  `{"seeds": 4}`. The rules still come from the project: they are the
+  base, and a key the file sets replaces the project's value of that key
+  only (`edge_clearance_mm`, `hole_clearance_mm`,
+  `solder_mask_to_copper_mm`, ...). `connection_rules` and
+  `default_rules` together are the classes: a file setting either routes
+  by its own classes, still with the project's other rules.
+  - `seeds`: route that many ways in parallel and keep the best: fewest
+    opens, then vias, then copper. Worth it on idle cores in route mode; In `layout-kicad-board` a value
+    above 1 turns the placement race off: the placer makes 3 placements
+    instead of 16, its own pick is kept without ranking or probing the
+    others, and that one placement is routed `seeds` ways (the log says
+    `layout: router seeds N: no placement race`, and the `layout: placed`
+    line then counts 3 seeds). The race decides more than the router's
+    order does ([race-seeds.md](../experiments/race-seeds.md)), so leave
+    `seeds` unset for a layout.
+  - `pours`: `auto`, `connect` or `tracks`.
+  - `add_pours`: planes to add before routing, such as
+    `[{"net": "GND", "layers": ["B.Cu"]}]`. Each covers the board outline;
+    pads connect to it, and islands are stitched with vias. A layer where
+    that net already has a zone is skipped, also when the zone covers a
+    layer set (`F&B.Cu`, `*.Cu`). With `"plane": true` no track
+    of any net goes on those layers, only vias through them: a rule area
+    keeping tracks off each layer is written beside the zone (also where
+    the zone exists), so every rung of the ladder and KiCad's DRC keep
+    the plane whole. This replaces drawing the rule area by hand (a
+    per-layer net restriction in KiCad's sense does not exist; the rule
+    area is how KiCad says it).
+  - `keep_whole` in an `add_pours` entry: regions where that pour stays
+    whole on its layers, for a two-layer board's ground that `plane`
+    would make unroutable. Each entry is `{"parts": ["U1", "U4"]}` (each
+    part's courtyard, else its pads, grown by `margin_mm`, default 0.5)
+    or a box `{"x": [0, 76.2], "y": [30, 33]}` (from the outline's
+    top-left corner unless `"origin": "absolute"`; `margin_mm` default
+    0). Other nets' tracks stay off the layer there and their vias out;
+    the pour's own net may pass, so its fill there is one piece. Each
+    region is written as a rule area `keep whole <net> <layer>` with
+    everything allowed (KiCad has no rule by net; it only marks the
+    region), which the router lowers by its name. The parts are taken
+    where they are when the pours are added (in a layout, after
+    placement). Another net's pad on that layer inside a region can
+    only be left on the other side: keep regions off them. The input
+    check warns of it before the run, naming the pads (in the log and
+    first in the verdict's next_actions: `keep_whole of the GND pour on
+    F.Cu covers 22 pads of other nets on that layer (U2:1, U2:2, ...)`):
+    in route mode every pad inside a region, in a layout (which places
+    first) a named part's own pads, which move with it. A region under a
+    signal IC on its own layer is the case; under the IC on the other layer
+    of a two-layer board it is what the cookbook's "keep the bottom
+    ground solid under the MCU" means.
+  - `via_in_pad` (**vias in BGA pads**): by default no
+    via goes inside an SMD pad but an exposed (thermal) pad; a pad's own
+    net's vias sit beside it. A via in a reflowed pad takes its solder
+    unless the fab fills and caps it (via-in-pad, IPC-4761 type VII), at
+    extra cost. A fine-pitch BGA's inner balls have no other way out,
+    though: at 0.5 mm pitch no track passes between two balls. Where the
+    designer's board holds vias in a footprint's small pads (the input
+    board's own vias, or the `--reference` board's), the designer has
+    told the router the fab does it: each pad of that footprint (same
+    reference, or same footprint name) that no track at the neck width
+    can leave between its neighbours gets a filled and capped via of its
+    net at its centre, of the designer's size where it fits, else of the
+    largest of the project's via sizes that keeps every clearance (the
+    other side's parts too: the via goes through; a pad 2 mm across or
+    more gets it off its centre where the centre does not fit, and no via
+    goes into a rule area without vias). A pad inside another net's pad
+    of a small footprint (a dome switch's centre in its ring) counts as
+    enclosed too, and a via in a large pad on the designer's board is
+    evidence as well. Other pads and
+    other footprints stay closed. For a board without such a reference (from a
+    netlist), name the parts or footprints: `"via_in_pad": ["U106"]`
+    (a reference or a footprint name, with or without its library), or
+    `[{"part": "U106", "via_mm": [0.35, 0.25]}]` for a via size of your
+    fab's. `true` lets vias into every SMD pad (all vias filled and
+    capped) and puts one in every such enclosed pad; `false` none, the
+    designer's neither. board-router.json's `vias_in_pads` says what was
+    done: `placed`, per footprint the `rule` that admitted it (`the board
+    has 10 vias in U106's pads B2, ...` or `via_in_pad: ["U106"]`), the
+    `via_mm` and the `pads`, and under `closed` the footprints whose
+    enclosed pads no rule admits, each with `why` (route.log's `pads no
+    track leaves, no via allowed`); the verdict repeats them as
+    `closed_pads`, with the nets among them that are open, and the open
+    connections' action points there. The verdict groups equivalent land
+    patterns under `via_in_pad_retries` when KiCad names those exact pads
+    as open endpoints. The report lists the pad UUIDs, nets and references.
+    `router_config_patch` gives explicit part entries to merge into the
+    existing `via_in_pad` list when the fabrication process permits it.
+    The through vias need clearance on the opposite side.
+    `describe-kicad-board` lists enclosed pads before routing
+    (`vias_in_pads`). The vias are written
+    `(capping yes) (filling yes)`, so KiCad's fab outputs carry the
+    process, and score-kicad-board's "vias in pads" does not count them
+    (`filled_vias_in_pads` does; `vias_in_pads_at` lists every via in a
+    small pad, filled or not, `vias_in_large_pads_at` those in large
+    pads, which no count includes).
+  - Open connections at a fine-pitch row: run with
+    `PCB_ROUTER_TROUBLE_WHY=1` in the environment to see which open pads
+    are boxed in by a neighbour whose route must cross theirs (the log's
+    `crossing census` lines; docs/router.md "The crossing census").
+  - `bga_fanout` (default true; docs/router.md "Prepared fan-outs for
+    BGAs"): a ball grid array's inner balls, which no track between the
+    outer balls serves and whose net's via is too large for the diagonal
+    gap between four balls, each get a short track and a via in that gap
+    before routing (the largest of the project's via sizes that keeps its
+    clearances, the canonical dog-bone); the route ends on the via on any
+    layer, and a dog-bone the route does not use is not written. The
+    placer keeps the board's other side free under those vias. Set it to
+    false to route without; run with `PCB_ROUTER_BGA_FANOUT_WHY=1` to see
+    each array's plan (the balls planned, kept, and refused where a part
+    on the other side or a neighbour's copper takes the gap). The
+    placer's `bga_room` (default true; layout.json
+    `{"placer": {"bga_room": false}}` turns it off; docs/placer.md "Room
+    around grid arrays") keeps room around an array whose inner balls
+    take those dog-bones: no part within a band on its side (the outer
+    rings' tracks and a row of the class's vias: 1.5 mm beyond the balls
+    at a 0.8 mm pitch), and on the other side only the array's
+    own decoupling capacitors under it, off the fan-out's vias;
+    board-placer.json's `array_rooms` says each band and which parts it
+    let in. Arrays
+    whose inner balls leave by vias in their pads or on the surface keep
+    no room.
+  - `pin_lines` (default unset: the router decides; docs/router.md
+    "The rows decided at the probes" and "Lattice lines at pin rows"): the router's lattice gets lines
+    through the pads of fine-pitch rows it misses. Unset, route mode
+    decides twice: at the probes, where the leader's probe leaves pads
+    unfinished at such rows, its rung is probed once more with the lines
+    and they stay on when that probe leaves a tenth fewer nets unfinished
+    (the run log: `probe pours=... with lines at the pin rows: 18 nets
+    unfinished ...: it leads`); else after the ladder's leader's run when
+    KiCad's open pads are in such parts (`open pads at pin rows the
+    regular lattice misses (U19, U15)`). A board that completes without
+    them never pays for them. Set it true in route mode when the open
+    connections are pads of a 0.4 to 0.5 mm row with nothing else in the
+    way and neither log line shows (a board without probes: fewer than
+    four layers or 120 connections, on a short budget; the census line
+    `no straight way out` under `PCB_ROUTER_TROUBLE_WHY`, or `dead_pads`
+    on the row with no wall named); on every attempt it moves other
+    boards' routes. False
+    keeps the regular lattice. Whether the lines were on and why is in the
+    report:
+    `verdict.pin_lines` and board-router.json's `pin_lines` (`decided at
+    the probes: the probe pours=tracks left 74 nets unfinished with pads at
+    pin rows the regular lattice misses, 59 with lines at those rows, so
+    the lines stayed on ...`, `decided after the leader's run: open pads at
+    pin rows ... (U19, U15) ...`, or `on: pin_lines true in the router
+    config`), stdout's `pin lines: ...` line and each attempt's
+    `attempts[].pin_lines`; absent where the run had none. A layout
+    decides them itself too (docs/router.md "A layout's
+    rows decided by its probe's open pads"): where the race's probe of the
+    placement it keeps leaves pads unfinished at rows the regular lattice
+    misses, the first route starts over with the lines and every route
+    after it (the moves, the final ladder) has them (`decided at the kept
+    placement's probe: ...` in `verdict.pin_lines` and board-layout.json's
+    `pin_lines`); otherwise the final ladder decides at its probes as
+    route mode does. Set it true in a layout only where the verdict's
+    action names it (a hot spot at a 0.5 mm row or finer that the layout
+    routed without lines: its probes left no pad open at a missed row);
+    false keeps every route of the layout on the regular lattice.
+  - `blind_vias` (default false; docs/router.md "Blind, buried and
+    micro vias"): on a board of three or more layers that allows them,
+    a via that joins two layers pierces only the shortest allowed span
+    holding both, so the layers it skips stay free for other nets, and
+    is written as KiCad's blind, buried or micro via (KiCad's DRC
+    accepts them: copper and a hole on their span only). What allows a
+    span: `via_spans` in the router file (`["F.Cu-In1.Cu:micro",
+    "In1.Cu-In4.Cu"]`, or the keywords `"blind"`, `"buried"`,
+    `"micro"`), else the designer's own vias of those spans on the board
+    or the `--reference` board (board-router.json's
+    `rules.via_spans_designer` lists them), else a KiCad 6 or 7
+    project's "allow blind/buried vias" and "allow micro vias". KiCad 8
+    and later have no such switch: on a fresh board say `via_spans`
+    yourself, and only when the fab builds them (they cost extra
+    laminations). A route of a designer's board built with such vias
+    (the input before `--strip`, or `--reference`) with the setting off
+    gets a next action naming the board's spans and `"blind_vias": true`. Pour nets keep through vias; a BGA's dog-bone takes
+    the shortest span to a layer it can route on (a micro via at the
+    project's micro via size). `PCB_ROUTER_BLIND_VIAS=1` forces it on.
+  - `automatic_planes` (default true): a board with four or more copper
+    layers and no pours gets ground as a plane on the first inner layer
+    and the supply rail with the most pads on the last inner layer, as a
+    designer would lay it out. `add_pours` replaces this.
+  - `exclusive_planes`: an inner-layer pour over the whole board is a
+    plane. Left unset, the router first keeps other nets' tracks out of it
+    (it stays whole) and, if connections stay open, then lets them cut it
+    as designers do (`plane_cut_cost`, default 3, prices that). `true` or
+    `false` picks one.
+  - `net_classes`: track widths and clearances for named nets, such as
+    `[{"name": "Power", "nets": ["VBUS", "+5V", "GND"], "track_width_mm": 0.6,
+    "clearance_mm": 0.3}]`. The fields are `via_diameter_mm` and
+    `via_drill_mm` besides those two. Nets take KiCad wildcards (`*`, `?`)
+    and may leave out the sheet path's leading `/`. The first class naming
+    a net wins. The classes go into the result's `.kicad_pro` ahead of the
+    project's own, so KiCad and its DRC use the same rules. Without them,
+    net classes come from the project.
+  - **Below the project's minimum**: a class's,
+    `default_rules`' or a net's (`connection_rules`) track width below the
+    board's `min_track_width`, a clearance below its `min_clearance` (and
+    `default_rules`' or `connection_rules`' below the project's class
+    clearance), `neck_width_mm` or `narrow_signal_mm` below
+    `min_track_width`, `relaxed_clearance_mm` below `min_clearance`: the
+    run is refused before any work (exit 2), one line naming each value,
+    the project's minimum and where it comes from (`net_classes[Narrow]
+    asks for track width 0.15 mm below the project's 0.2 mm
+    (board.design_settings.rules.min_track_width in the .kicad_pro) on
+    QSPI_SCLK`). KiCad's DRC holds the board to the project's rules, so
+    narrower classes give width findings. To route with them anyway (a
+    diagnostic control), add `"allow_below_project_minimum": true`: the
+    run goes on, board-router.json's `rules.overrides` lists them and the
+    verdict's first next actions warn. The verdict's `rule_overrides` says per value what became of it:
+    `requested_mm`, `project_minimum_mm` with `project_source`,
+    `routed_with_mm`, `emitted_track_widths_mm` (the widths written on its
+    nets) and `emitted_below_minimum` (how many tracks are narrower than
+    the minimum; both `null` for a clearance), `native_required_mm` (what
+    KiCad's DRC holds the board to: the project's minimum, unchanged) and
+    `native_findings` (KiCad's `track_width` or `clearance` findings on
+    its nets; `null` when KiCad did not check). `describe-kicad-board` on the
+    result shows both: `track_width_mm` (the project's, raised to the
+    minimum) and `class_track_width_mm` (the class's own, which that run
+    routed with); it does not report a changed minimum, since the
+    project's is unchanged.
+  - `existing_tracks` (default `keep`): route mode's handling of the
+    board's own tracks and vias; `strip` is `--strip`.
+  - `retained_pad_tips`: exact pad names for the detailed Keep router,
+    for example `["U1:42", "U1:43"]`. See the retained-tip procedure below.
+  - `prepared_row_escape_pads`: two to four exact consecutive pad names
+    of one dense surface row on a fixed placement. Use on copper-free
+    input or with `--strip`. See the prepared row escape procedure below.
+  - `diff_pairs` (default by need; `PCB_ROUTER_DIFF_PAIRS=1` or `0`
+    where the settings name none): route mode routes differential pairs
+    (KiCad's names: `D+`/`D-`, `USB_DP`/`USB_DN`) as coupled runs at the
+    project's pair width and gap, negotiated with the other nets, their
+    nets kept to the layers the rules allow. It is on by default where the
+    project's custom rules ask for pairs (a `diff_pair_gap` or
+    `diff_pair_uncoupled` constraint holding for a paired net; a net
+    class's diff pair width and gap do not), off otherwise; `true` or
+    `false` always wins. The verdict's `diff_pairs` says whether it was on
+    and why (`default`: `rules`, `off` or `explicit`) and what became of
+    the pairs. Without such rules it can cost connections on dense boards
+    (docs/router.md, "Differential pairs"): compare with a run without it.
+    **In a layout** the default is off, whatever the rules ask: give
+    `"diff_pairs": true` in the router config
+    (`layout-kicad-board <dir> <id> <out> router.json layout.json`) to
+    couple the pairs there too. A pair couples between two parts whose
+    pads of the pair lie side by side (at most 3 mm apart, no other net
+    between them). A pair with no such link also takes
+    a part's two pads with a ground pin between them as such a part (an
+    HDMI receptacle's or an HDMI ESD part's shielded pairs), except where
+    the pin would be walled in by the stubs (a 0.4 mm pitch USB mux: the
+    pair's `why` says "the pin between its pads (U17.4) would be walled in
+    by its stubs"). A pair's AC-coupling or series capacitor the placer
+    put apart from its partner leaves the pair uncoupled ("fewer than two
+    parts ... side by side"): a `row`
+    of the two (`{"parts": ["C150", "C151"], "pitch_mm":
+    1.0, "axis": "y"}`, a pitch no shorter than the parts along the axis)
+    keeps them side by side. The placer's `pair_rows` (layout.json
+    `{"placer": {"pair_rows": true}}`, off by default)
+    makes those rows itself: two free parts of one footprint with two pads
+    each, whose pads of one number lie on the two nets of a pair (the
+    pair's AC-coupling capacitors or series resistors) become a row of two
+    when they share a face and have no authored position or rotation
+    constraints. The row runs across their pads at the
+    pair's track width plus gap where the footprint allows it (else the
+    courtyards' width), turned so that each side faces its own nets' far
+    pins (the pair's source and destination; any quarter turn where they
+    lie to one side); `constraints[]` lists each as `pair_row` with a
+    `detail` (the pitch and why, and whether it faces the pair's ends)
+    and stderr says `placer: pair rows: ...`. Where the pairs route coupled it couples more, but `diff_pair_gap_out_of_range` rises
+    (docs/placer.md, "Pair rows"). **Every route of a layout
+    plans the pairs** (the first route, the placement
+    race's probes, the moves, the final ladder), so the board kept is
+    coupled where coupling is possible whichever stage made it, and
+    `verdict.diff_pairs` is always filled when `diff_pairs` is on: no
+    need to route the layout's `placed` board in route mode for the
+    pairs. A
+    run where only the first route ran and left pairs uncoupled says so
+    in one next action (`diff_pairs: only the first route ran ...`) with
+    the lever. The price: the links are nets of every route, and on a
+    dense board with many pairs they cost connections (docs/placer.md, "Following diff_pairs"):
+    compare with a layout without it, and with `diff_pair_give_up` below. `pair_rows` does not follow
+    `diff_pairs`; set it where the rows help.
+    A `diff_pair_*` finding's next action says which of these happened:
+    the setting where the pairs were off, else the counts and, per pair,
+    why the links fell back (board-router.json `diff_pairs.pairs[].why`).
+    For a native-checked board with zero opens,
+    `verdict.diff_pairs.fallback_lengths` gives the exact net names, pads and
+    planar track lengths of simple pairs routed separately. Use those net
+    names to scope a KiCad `skew` rule if the electrical brief specifies a
+    timing limit. [Skew on separately routed pair members](../router.md#skew-on-separately-routed-pair-members)
+  - `diff_pair_give_up` (default off; `PCB_ROUTER_DIFF_PAIRS_GIVE_UP=1`
+    where the settings name none): a link the negotiation finds no path
+    for, or whose conflicts stop falling once the price of sharing is high,
+    is given up there; its pair's two nets route uncoupled from then on,
+    in the same attempt, and the hard repair tries the link once more
+    (docs/router.md, "Giving up on a link"). The verdict's
+    `diff_pairs.given_up` counts the links given up, `not_routed` names
+    them "given up in the negotiation: no room" (or "no path"). Where a
+    dense board with many pairs loses connections to the pairs, try it and compare the two verdicts: it can cost coupled pairs and connections too, so it is
+    not the default.
+  - `diff_pair_return_vias` (default on with the pairs;
+    `PCB_ROUTER_DIFF_PAIRS_RETURN_VIAS=0` where the settings name none)
+    and `diff_pair_return_net` (default `GND`): a via of the reference
+    net beside each via of a coupled run where one fits (docs/router.md, "Differential pairs"); the verdict's `diff_pairs.return_vias` counts them.
+  - `length_matching` (default on; `PCB_ROUTER_LENGTH_MATCHING=0` or `1`
+    where the settings name none): the project's custom `length` and
+    `skew` rules over single nets and groups of nets. After the route a
+    net shorter than a `length` minimum, or further than a `skew` maximum
+    below the longest net of its rule, gets a meander on a straight track
+    of its route (a KiCad tuning pattern), in route mode and on a
+    layout's own routes alike. A net over a `length` maximum after the
+    route is routed again the short way, pushing the nets in its way
+    aside, where that opens nothing (no hard bound: a placement that puts
+    the net's pads further apart than the maximum leaves it over). The
+    verdict's `lengths` says per net what came of it. Only where the
+    project has such a rule; elsewhere nothing changes. With
+    `length_reroute` (off by default) a net still below its minimum after the meanders is routed
+    again with room beside it for the bumps and meandered again, kept
+    where it ends nearer the rule (docs/router.md, "Length minima: the placer's share and the reroute").
+    In a layout the placer keeps every two pins of such a net within 0.8
+    of the maximum (`length_maxima`, on); with `length_minima` (off by default: it can meet more lengths and lose connections) it also keeps a two-part net's pins at least half the
+    minimum apart: closer, no route with meanders makes up the minimum.
+    board-placer.json's `length_rules` says per net what the placer held
+    and where the pins ended (with either switch), and the constraints
+    template names the rule with its nets and parts. A minimum the layout
+    leaves short: lay out again with `{"placer": {"length_minima": true}}`
+    and compare, or hold the parts apart with an `apart` entry
+    (docs/constraints.md). What still needs `strip-kicad-tracks
+    --keep-nets` ([other-commands.md](other-commands.md)) or tracks routed by hand: a dense bus on
+    a fixed placement whose inner nets have a neighbour at the clearance
+    on either side (the reroute finds them no room), and a minimum
+    that needs a layer the route keeps for a plane. The
+    `length_out_of_range` action says what the meanders added, what is
+    missing and which lever is left.
+
+## Pre-routed nets: keep what is routed
+
+Route the traces that matter by hand (a differential pair, a crystal, a
+switching loop; in KiCad or through its API), save the board, and route
+the rest:
+
+```sh
+pcb-maker route-kicad-board <project-dir> <board-id> <out-dir> auto
+```
+
+- The board's own track segments, arcs and vias are **kept as they are**:
+  the same items at the same coordinates, widths, layers and nets in the
+  result. The router never owns them, so it never rips one up or reroutes
+  it; other nets keep their clearance from them.
+- **Their connectivity counts.** Pads a piece of kept copper joins (copper
+  of the net overlapping on a layer both have, as KiCad's connectivity
+  joins it) are one terminal of the net: that connection is made. A net
+  they join whole has nothing left to route; a net they join in part is
+  routed from the joined group to the rest. A piece on no pad of its net
+  is a terminal of its own (KiCad wants it joined), unless the net has a
+  pour, whose fill joins it (a stitching via).
+- `board-router.json` reports `kept_copper`: `segments`, `arcs`, `vias`,
+  `nets`, `connections_made`, `nets_complete` and `floating` (pieces on no
+  pad); stdout has a line `kept: ...`. `routable_connections` and the
+  nets' `terminals` count what was left to route.
+- The router joins a kept group at one pad, so a route can be longer
+  than a connection to the nearest point on the existing track. KiCad
+  checks the entire result, including any copper that was already there.
+  By default `--reference` uses the input to identify pre-existing findings.
+- When an authored short trace already escapes a crowded surface pad,
+  select its exact `REF:PAD` in `retained_pad_tips` in the router JSON.
+  The trace must be a single retained straight segment, at most 2.5 mm,
+  with a stable UUID, one endpoint at the pad centre and a free tip
+  outside the pad on the same layer. The source pad must have its own
+  copper component. The router uses that tip as its terminal so it can
+  extend the existing trace. Keep the original project and named areas
+  with the board so KiCad checks the actual clearances. Use
+  `kept_copper.retained_pad_tips` in `board-router.json` for selected
+  tips and ignored pads. Check the returned native findings and opens
+  to see whether each extension worked.
+- If KiCad reports several open pads on one dense row, look for
+  `prepared_row_escape_advice` in `inspect-routing-run`. Merge its
+  `router_config_patch` into an ordinary route config and rerun on the
+  same copper-free placement. To reroute the routed board itself, pass
+  `--strip`. The planner sizes all of the short planar launches together
+  using the project's item-specific clearance and minimum track widths.
+  It leaves spacing for neighboring pad exits. Use the same router
+  configuration with `layout-kicad-schematic --router-config` to plan
+  launches on a new placement. The imported and placed boards remain
+  copper-free, and the selected launches are part of the routed result.
+  The project rules stay in place. Review `kept_copper.retained_pad_tips`,
+  native opens and DRC before adopting the returned project.
+- With an authored copper zone and existing tracks, `route-kicad-board`
+  can use a fresh KiCad check to recognize connections through plane fill.
+  It returns the original PCB byte for byte when all these connections
+  already pass. On an eligible partial board, it can route the open nets
+  while protecting the plane nets KiCad already verified. A protected trial
+  must reduce native opens and preserve existing copper and native DRC.
+  `input_connectivity` in `verdict.json` reports the decision, native open
+  counts as stored and after refill, and any rejected trial. For a trial
+  that introduced a reported error, `trial_rejection` includes KiCad's
+  description and up to two affected items. Use `rejected_drc` for the
+  complete trial report, including item UUIDs and positions. When KiCad
+  caps a footprint-library warning category, `source_library_sample`
+  points to a second check of the original project with its footprints
+  listed in reverse order. Each additional trial warning must match an
+  original warning, including its item UUIDs and multiplicity. If only the
+  refilled result is closed, use the supplied `retry_argv` to save and verify
+  the fills in a separate output directory.
+- `--strip` (router config `"existing_tracks": "strip"`) removes the
+  board's tracks, arcs and vias first: the board is routed from nothing.
+  Copper zones stay either way. `layout-kicad-board` always strips (it
+  moves the parts).
+
+## Compare explicit copper pour policies
+
+Run `compare-kicad-pour-policies` to compare several requested pours on
+one layout brief. The policy file is a JSON array. Omit `add_pours` from
+an entry to keep the shared router settings. An entry with `add_pours`
+replaces that list and uses the ordinary layout's format for the requests.
+
+```sh
+cat > policies.json <<'EOF'
+[
+  {"name":"as supplied"},
+  {"name":"ground on both sides","add_pours":[{"net":"GND","layers":["F.Cu","B.Cu"]}]}
+]
+EOF
+pcb-maker compare-kicad-pour-policies project board comparison policies.json auto project/layout.json
+```
+
+Every policy gets the layout file's full `total_seconds` budget, so two
+policies request twice that work. The comparison holds the work rates,
+project, design rules, placement constraints and starting seed fixed.
+The ordinary layout can choose different movable placements as it routes
+each policy. The report includes initial and final placement digests.
+
+`comparison/pour-policies.json` gives per-policy and total planned work,
+the work reported by each run, raw and counted opens, raw errors, counted
+new errors and inherited findings. On a panel, the raw open count includes
+links between separate sub-boards that the layout verdict sets aside. The
+comparison includes incomplete runs and their logs.
+
+For a pad-relative zone, `bounded_regions` reports the requested rectangles
+and the other nets' track length through them. A `keep_whole` suggestion for
+that zone requires a part's proposed region to fit inside one rectangle and
+to leave other nets' pads clear on the named layer. Apply the suggestion to
+the existing bounded request on that layer.
+
+A policy qualifies when the ordinary native layout verdict passes, all
+placement constraints hold, and a schematic, where supplied, was checked
+for parity. If a policy keeps the shared router settings, its parity
+findings are the baseline and a candidate adding any of them is ineligible.
+The comparison prefers fewer parity findings, then shorter physical track
+length, then fewer vias. Inherited DRC findings can remain. The chosen
+project, board and verdict are in `selected`. Exit 1 means `selected` is
+`null` because no policy qualified.

@@ -1,0 +1,496 @@
+# From a schematic to a board project
+
+Answers: how a schematic or a KiCad netlist becomes a board project (`import-kicad-netlist`, `layout-kicad-schematic`), what the import's report lists (missing and substituted footprints, pin and clearance findings), and how footprints, a stackup, mechanical parts and an outline are taken from an existing board.
+
+Entry point and cookbook: [../agents.md](../agents.md).
+
+## One command: `layout-kicad-schematic`
+
+When the mechanical brief is ready, run import and ordinary layout together.
+
+```sh
+pcb-maker layout-kicad-schematic hardware/board.kicad_sch board run \
+  --constraints constraints.json --mechanical-from hardware/board.kicad_pcb \
+  --layout-config layout.json
+```
+
+Create a fresh output directory by passing its path as `run`. The
+mechanical donor and the layout config are optional. The command places
+the supplied constraints in `run/project` before import so the importer
+can apply any `add` entries and explicit mechanical poses. Layout reads
+that same brief. A supplied layout config can omit `placer.constraints`
+or point it at `constraints.json`.
+
+When a donor has a locked schematic footprint, give it an absolute
+`place` entry with a matching `front` or `back` assignment. To let that
+part move, explicitly name it in the layout config's `placer.free`.
+The workflow stops at import if it finds an unapplied donor hold.
+
+Read `run/workflow.json` for the current stage, exit code, next actions
+and report paths. If import stops, `run/import.json` and `run/import.log`
+record what it found and `run/project` retains the generated files.
+The initial layout streams to `run/layout.log`. Read `outputs.result`
+and `outputs.layout_verdict` in the workflow report for the selected
+project and verdict.
+
+The workflow's `schematic_parity` records the check against the staged
+schematic that accompanies the returned PCB. If the importer assigned
+different footprint IDs, `footprint_identity` points to `footprint_id_changes`
+in `import.json` for each source and imported ID. Verify against the
+original KiCad project when its exact assignments are required.
+
+When native checks leave one to three opens, the workflow can spend
+the remaining modeled budget on one advised recovery. It first
+considers the result's prepared row-escape advice and can apply its
+exact pad list to the current router settings. An explicit list takes
+precedence. Otherwise it can use an alternate placement seed suggested
+by the result. Both strategies use the same imported project and brief.
+Explicit seeds, route reuse and reserved recovery are honored. The
+candidate must satisfy placement constraints, close every native
+open in both copper states and introduce no active errors or parity
+findings. `placement_retry` records the strategy, budget, work,
+decision and both results. On a tie or a failed check, the first
+result stays selected.
+
+If the board is already connected and has one supported body-to-pin
+distance miss, the layout can check a neighboring position on the
+selected grid with its existing tracks and vias. This keeps the applied
+grid, halos and footprint faces. When `spacing_mm` is omitted, the trial
+may use the placer's courtyard-clearance model. A candidate must meet
+every placement constraint and preserve native quality in both stored
+and refilled copper. `body_near_grid_retry` records the result and modeled
+work. The verdict links to the final placement report and playback and
+identifies the pre-retry placement report.
+
+The schematic workflow can also retry at a new pose on a finer local
+pitch with the two inferred routing halos varied. Explicit grid and halo
+settings take precedence for that search. The retry reuses eligible
+copper and keeps the original brief, rules and other poses. The
+`placement_retry.body_near_reseat` receipt records the measured gap,
+requested limit and trial pose. A skipped retry reports why, including
+when the geometry was ineligible or the search ran out of work.
+
+`stored_delivery` reports the returned copper's verification scope.
+With the default `save_zone_fills`, a refill-only completion is
+incomplete at the workflow level until stored copper is verified.
+The first action shows how to save fills and check them in a separate
+directory. With `save_zone_fills: false`, the workflow can complete
+with the reported refill-only scope. An unapplied donor hold also
+returns exit 1.
+
+When an unplaced RF module has a native antenna keepout and no existing
+location constraint, the placement verdict can suggest the same
+`edge` entry as the constraints template. Try it only when the enclosure
+allows the antenna to extend beyond the board. The command reports the
+edit in `next_actions` and leaves the brief intact.
+
+Use the separate import when you still need to inspect footprints or
+draft the constraints.
+
+```sh
+pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-id> [--layers 4]
+```
+
+does what KiCad's "Update PCB from Schematic" does for a new board, on
+`--layers` copper layers. Without an explicit count, the importer uses the
+`--stackup-from` board's count, the mechanical board's count, the
+`--footprints-from` board's count, or two layers, in that order. The report records `copper_layers` and
+`copper_layers_from`. The import includes the following schematic data.
+
+- every symbol's footprint from the project's and the user's
+  `fp-lib-table` (KiCad's own libraries without one), with its fields (an
+  `LCSC` field ends up in the BOM) and its DNP and BOM flags. The user's
+  table is KiCad 10's (else 9's) under `KICAD_CONFIG_HOME`,
+  `~/.config/kicad` (Linux), `~/Library/Preferences/kicad` (macOS) or
+  `%APPDATA%\kicad` (Windows). KiCad's own libraries are the folder
+  `KICAD10_FOOTPRINT_DIR` (else `KICAD9_FOOTPRINT_DIR`,
+  `KICAD8_FOOTPRINT_DIR`) names, else the first of
+  `/usr/share/kicad/footprints`, `/usr/local/share/kicad/footprints`,
+  `/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints` and
+  `%ProgramFiles%\KiCad\<version>\share\kicad\footprints` that exists;
+  set `KICAD10_FOOTPRINT_DIR` for an install elsewhere;
+- pads on their nets, footprints linked to their symbols, so KiCad's
+  schematic parity check passes. Pads in older libraries that lack an ID
+  get a deterministic UUID per footprint instance and pad. Re-importing
+  the same design preserves the pad identities reported in native DRC;
+- the schematic, project file and the project's own libraries copied
+  next to the board.
+
+The import copies the input's companion `.kicad_dru` to
+`<project-dir>/<board-id>.kicad_dru`. For a netlist without a companion
+file, it also looks for the rules of the schematic named in the netlist.
+An existing output rules file takes precedence and is retained on
+re-import. To use revised rules from the source, update the output
+rules file or import into a fresh directory.
+
+A KiCad netlist (`.net`, from `kicad-cli sch export netlist`) works in
+place of the schematic; its footprints come from the libraries of the
+netlist's folder and of the project the netlist names as its source. A
+same-stem `.kicad_pro` beside the `.net` supplies the project rules under
+the chosen output board ID. An existing output `.kicad_pro` takes
+precedence. A file that is not a KiCad netlist is an input error (exit 2). Footprints
+from KiCad 5 and 6 libraries (`module`, `fp_text reference`, arcs given by
+centre and angle) are brought to today's form, so KiCad loads the board
+and reads the schematic's reference, not the library's. Libraries outside
+the project folder (`${KIPRJMOD}/../lib`) are used but not copied. All
+footprints sit at one point and there is no outline. Next to the board it writes, unless they exist:
+- `constraints.json`: `"move_all": true`, `"outline": {}` (sized from the
+  parts), and the plug-in connectors (USB, RF, audio and barrel jacks,
+  D-sub, network, video, card edges, terminal blocks) on `"edge": "any"`,
+  facing out. Edit it: it is where what the user wants goes. With
+  `--near-decoupling` (off by default) it also holds the
+  decoupling capacitors' `near` entries that `describe-kicad-board
+  --constraints-template` writes for the imported board (each at a supply
+  pin of the IC the schematic draws it nearest to; the report's
+  `near_entries` counts them). They are hard constraints a layout can
+  miss ([benchmarks.md](../benchmarks.md));
+  the placer's own pull (`decoupling_near`) is softer.
+- `layout.json`, which uses it, so that
+  `pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto <project-dir>/layout.json`
+  lays the board out.
+
+**A keyboard: `constraints.starter.json`.** When the netlist holds a key
+matrix, the import also writes `constraints.starter.json` beside
+`constraints.json` (rewritten on every import; `constraints.json` never
+is). From the netlist alone it finds the switches (footprint or symbol
+named `SW`, `KEY`, `MX`, `Choc`, `hotswap`, or a two-pin part on a row and
+a column), each key's diode (a two-pin `D` part on a net with that switch
+alone), the rows and columns (a switch's two nets, directly or through its
+diode: rows by their names, `ROW0`, `r2`, `col_3`, else the side with
+fewer nets) and the halves of a split keyboard (two matrices no switch
+joins, or columns named for a hand, `col_L1` and `col_R1`). The file is
+the import's starter constraints plus:
+- a `row` per matrix row, its keys in column order at the key pitch
+  (Choc 18 x 17 mm, else 19.05 mm, or the switch body where it is wider);
+  rows over the same columns, one after the other, are one grid
+  (`columns`, `row_pitch_mm`); keys larger than the pitch (1.5u, 2u, an
+  ISO enter) stay out of the rows, `near` their neighbour, the keys after
+  them `relative` right of the keys before; a row whose columns have a gap
+  (thumb keys of both hands on one row) is a row per piece;
+- each row `relative` below the one before (short rows, the thumb keys,
+  up to 10 mm below);
+- each diode `near` its key (3 mm);
+- per half, a `region` in words (`"at": "left-half"`) with its rows and its
+  controller (the part with the most pins on the half's lines);
+- `comment`: what was inferred and what needs your decision (key pitch and
+  stagger, thumb clusters, the controller's edge, the outline, the switches
+  outside the matrix).
+
+Copy it to `constraints.json` and edit it there. The report's `starter`
+says what was found: `matrix` (row and column nets), `switches`,
+`diodes`, `halves` (each with its rows, columns, switches, controller),
+`unassigned` (switch-like parts outside the matrix: reset and power
+switches), `wide`, `alternates` (a second footprint on the same key), or
+`why` no file was written (keys wired each to its own pin: no matrix).
+
+The report lists what needs a look:
+- `missing`: footprints not found in any library (the board leaves them
+  out), or unreadable, one line per footprint and reason with the parts
+  that share it (`8 parts: D27, D29, ... (LLP1006-2M:VISHAY-LLP1006-2M
+  not found: ...)`, a single part's `R2 (...)`;
+  `missing_parts` counts the parts), each with where it was looked for: no library of
+  that name (add it to the schematic project's `fp-lib-table`, or put its
+  `.pretty` folder in the schematic's folder or in `<project-dir>`, the
+  output), a table entry whose folder is not there (the message names the
+  table's folder), or the library without that footprint; or give
+  a board that has them (`--footprints-from`, below). Then
+  import again into the same directory: the board is written anew,
+  `constraints.json` and `layout.json` are kept (the report still names
+  both, and lists them in `kept`);
+- `substituted`: footprints found in another library, under KiCad 9's
+  name (`DSUB-25_Female` is now `DSUB-25_Socket`), under KiCad 10's (a
+  vendor prefix: where the library lacks the name, its one footprint
+  whose name ends in `_<name>`, so
+  `Package_SON:WSON-8-1EP_2x2mm_P0.5mm_EP0.9x1.6mm_ThermalVias` becomes
+  `Package_SON:Texas_DSG0008A_WSON-8-1EP_2x2mm_P0.5mm_EP0.9x1.6mm_ThermalVias`,
+  "(KiCad 10's name: a vendor prefix)") or in an add-on library under
+  its Plugin and Content Manager nickname (`Espressif:` as
+  `PCM_Espressif:`); the board and the copied schematic use the name
+  found;
+- `add_on_libraries`: footprints taken from KiCad's add-on libraries,
+  which the import reads from the Plugin and Content Manager's folder
+  (`KICAD10_3RD_PARTY`, else `~/.local/share/kicad/10.0/3rdparty` on
+  Linux, `~/Documents/KiCad/10.0/3rdparty` on macOS and Windows; 9.0
+  after 10.0) also without a table entry, under the folder's name and
+  `PCM_<name>`. Used, not copied into the project. Add-on libraries
+  schematics name that KiCad does not ship, and where `missing` says to
+  get them: `Espressif` (the ESP32 modules: the Plugin and Content
+  Manager's "Espressif KiCad Library", or
+  github.com/espressif/kicad-libraries);
+- `relocated_libraries`: libraries a `fp-lib-table`
+  names at a folder that is not there (a path on the designer's machine,
+  `/home/seb/dev/eurorack-pmod/hardware/libs/custom/AudioJacksFixed.pretty`),
+  found by their last folders under the schematic's folder or one of its
+  three parents (`<checkout>/hardware/libs/custom/AudioJacksFixed.pretty`)
+  and used from there;
+- `unmatched_pins` lists schematic pins missing from the selected footprint.
+  `unmatched_pin_details` identifies each part, footprint, pin, and net.
+  Its `connection` field distinguishes a named net, an explicit
+  no-connect pin, and an unwired pin. For a named net, check the footprint
+  variant and pin numbering before routing. Then re-import and check parity.
+  With an own-reference `--footprints-from` match, the detail can include
+  `donor_pin_numbering`. A `unique_candidate` is one donor pad number
+  present in the selected footprint, absent from the schematic pin list,
+  and on the same authored net. Repeated physical pads of that number are
+  shown separately, with their source IDs and footprint-local positions.
+  `ambiguous` and `no_candidate` give the reason mapping evidence was
+  insufficient. Review any candidate against the source symbol and
+  footprint before correcting the source. The importer keeps the original
+  numbering. `layout-kicad-schematic` surfaces unique matches in
+  `workflow.json.pin_numbering_review`.
+- For KiCad's `footprint_filters_mismatch`, open the named symbol in the
+  schematic and compare its assigned footprint with its footprint filters.
+  Check the package and pad numbers first. If the assignment is wrong,
+  correct the footprint. If the custom footprint is intentional, add a
+  filter specific to its library and name to the corresponding symbol
+  and run schematic parity again.
+- `donor_connectivity`: when a footprint donor is supplied, compares
+  electrical groups on shared, unambiguous reference and pad numbers.
+  Renaming a net or relabeling an isolated terminal as a no-connect
+  preserves connectivity. A `different` report gives counts and examples
+  of split, merged or isolated groups to review before layout. The
+  imported board uses the schematic or netlist's connections. The report
+  counts pads found on only one side and excludes repeated references and
+  conflicting duplicate pad numbers from comparison;
+- For an authored footprint ID without a library nickname, an
+  unambiguous same-reference donor with the same name supplies the model.
+  The board keeps the schematic's footprint ID and the importer stages a
+  local library copy of the model;
+- `clearances` lists the footprint clearance overrides applied for gaps
+  below the net class clearance that meet the board minimum;
+- `clearance_conflicts` names the footprint, measured pad gap and
+  required clearance when a board minimum or explicit rule requires more
+  spacing, or when `--keep-footprint-clearances` retains an inherited
+  net class requirement. Check the footprint and the named rule before
+  laying out the board;
+- Pass `--keep-footprint-clearances` to keep the clearance policy of the
+  supplied footprints. `footprint_clearance_policy` records the choice.
+  For each footprint with a supplied override or an eligible own-pad
+  gap, `footprint_clearance_evidence` records the supplied value if
+  present, the measured gap and rule, the proposed value, and whether
+  import applied it. The same diagnostic check runs in either mode;
+- `footprint_findings` reports KiCad errors on the pads or drills of one
+  footprint from the importer's existing isolated DRC. Each group gives
+  the reference, library footprint, finding type, count, and KiCad's
+  measured and required values where reported. Read the evidence and
+  check the part drawing and the project's fabrication rules before
+  routing. This check covers built-in hole clearance, hole-to-hole,
+  annular width, drill size and padstack errors. A zero-width annulus
+  on an unnumbered plated hole with no net prompts a check of the
+  part drawing's plating specification. A plated electrical pad needs
+  the required copper annulus around its drill. Placement, board geometry
+  and custom-rule findings remain for the final KiCad check;
+- `added`: the parts of `constraints.json`'s `add` (below).
+
+**A board to take footprints from: `--footprints-from <board.kicad_pcb>`.**
+Designers keep footprints in personal libraries that do not travel with
+the project, and libraries change after a board is made (a courtyard that
+grew, a hotswap socket redrawn). When you have a board with these parts
+(the designer's, an older revision, a colleague's), give it:
+
+```sh
+pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-id> --footprints-from old/<name>.kicad_pcb
+```
+
+- The importer assigns each footprint on that board to at most one symbol.
+  A path unique in both files follows the symbol even after renumbering.
+  When a path repeats, the importer matches unique references within that
+  path, then matches unique references among the remaining parts. If the
+  symbol still needs a model and its library lacks it, the importer can
+  copy an unambiguous donor model of the same name. It restores library
+  form by bringing the footprint to the front at the origin, removing
+  its rotation and dropping pad nets. An exact qualified ID from the
+  symbol's own donor footprint can be kept when the current KiCad
+  library lacks the model. The importer adds it to the staged project
+  library or copies every existing model under that nickname into a
+  project-local library before adding it. Equivalent models can share
+  the authored ID when their hidden properties have different positions
+  on individual footprints. The board instances keep those positions and
+  the property values. With a schematic as input, several parts can also
+  share a land pattern when each part's own donor agrees exactly with
+  that symbol's hidden `Datasheet`, `Description`, `LCSC`, `MFG` and
+  `MFGPN` fields. Each PCB footprint retains its own field forms.
+  The shared library model has standard Reference and Value defaults.
+  Distinct geometry, assembly attributes, visible field positions and
+  unresolved property differences can still produce individual models in
+  `from_board.pretty`. These choices appear in `footprints_from_board`.
+  A symbol without a footprint takes the board's footprint of it too.
+- A schematic's footprint table can point to a missing legacy `.mod`
+  library. Import into a separate output project with `--footprints-from`
+  to restore the nickname there for exact, unambiguous models from each
+  symbol's own donor footprint. The importer stages a native `.pretty`
+  library and preserves the original table. If the legacy file exists or
+  its location cannot be resolved, the donor model gets a separate ID.
+  To use the models from a legacy library itself, convert that library to
+  KiCad's `.pretty` format first.
+- To keep a schematic export portable, the importer copies regular
+  footprint models from a native `.pretty` library referenced by a
+  project-relative path outside the source folder. The copied project's
+  table keeps the library nickname and points to the local copy. A
+  different library already available at the output path keeps precedence
+  in the output table.
+- Where the board has the symbol's footprint, **the board's version is
+  used over the library's**: the board is what was made and checked, the
+  library is what changed since. The count is `board_versions`;
+  `drifted_footprints` lists the ones whose library version differs from
+  the board's by more than a fifth on a side or in pad count, with both
+  sizes (`lib:SW (64 parts: SW1, ...): library 15.93 x 12.20 mm, 10 pads;
+  board 12.85 x 11.60 mm, 6 pads`). Where the board's footprint has another
+  name than the schematic's (the board was changed after the schematic, or
+  the schematic after the board), the board's is used under its own name
+  and listed in `substituted`. The copied schematic links the selected model
+  for each symbol. `schematic_footprint_link_conflicts` lists links the
+  importer could not update, such as a symbol in a modern shared sheet
+  whose instances use different footprint IDs on the board. Import without
+  `--footprints-from` to use the library versions.
+  When the symbol's own donor instances share a footprint ID and differ
+  only in User.Drawings shapes or supported Fab reference text
+  presentation, the importer keeps that ID and preserves each instance's
+  drawings and text on the board. For a Fab reference at the same anchor,
+  the instance angle can differ. `footprints_from_board` records that choice.
+  Nested footprint groups share a model when their names and member trees
+  agree after resolving item UUIDs. Each instance keeps its own group links
+  and child IDs. Different or unresolved group membership keeps models
+  distinct.
+  A missing model for a two-terminal rectangular SMD footprint can retain
+  its authored ID when every donor belongs to its own schematic symbol and
+  differences are limited to one nanometre per local pad-centre or solid
+  silkscreen line coordinate, line direction, and the presentation of
+  standard hidden Fab fields. The comparison preserves one exact donor
+  model in the project library and each instance's own geometry on the PCB.
+- A symbol's own footprint (and a `from_board` part's) **keeps the board's
+  ids** (the footprint's, its pads' and drawings'), as KiCad's "Update PCB
+  from Schematic" does: the project's DRC exclusions name items by them,
+  so a finding the designer excluded (two courtyards that overlap by
+  design, a key socket over the edge) stays excluded on the new board
+  where the part stays where the designer put it. A copy of a footprint
+  (another part of that name) gets ids of its own.
+- `missing` then says when the board lacks a part as well.
+
+**An authored fabrication stackup** can be copied with
+`--stackup-from old.kicad_pcb`. This imports the board thickness and the
+complete copper, dielectric and finish definitions. The donor's active
+copper layers and authored stackup must agree with each other and with
+any `--layers` value. The import report records the donor and its SHA-256.
+The standalone from-schematic workflow takes the same option. Its
+prepared package and saved-board scorer check the whole stackup. They use
+KiCad's nanometre precision for thickness and the physical order of its
+numbered dielectric layers. Material and electrical properties must match.
+
+**A mechanical starter board** can supply its board-level Edge.Cuts, rule
+areas and locked schematic-backed footprint poses and sides.
+
+```sh
+pcb-maker import-kicad-netlist hardware/board.kicad_sch work board \
+  --mechanical-from hardware/starter.kicad_pcb
+pcb-maker layout-kicad-board work board result auto work/layout.json
+```
+
+The imported project contains schematic-derived pads and nets. Parts
+without a hold are movable. Add `--footprints-from` or `--stackup-from` explicitly
+to use a PCB's footprint definitions or fabrication stackup. The
+`mechanical_from` report gives the source and geometry hashes, counts of
+edge items and rule areas, and each locked match's pose, side and applied
+status. When a schematic footprint carries the supplied perimeter, the
+import also holds that footprint at its authored pose and reports its
+exact native local shape count as `locks[].perimeter_edge_cuts`. Its
+existing schematic pad assignments stay in place. A movable part with a
+slot inside the board keeps its usual placement behavior. The import
+also transfers locked board-only footprints that provide
+unnetted non-plated drills or footprint Edge.Cuts. These retain their
+native UUIDs and poses even when display references repeat. See
+`retained_board_objects` for their drill and edge counts. Footprint
+edges can join the main contour. The importer checks closure with
+those edges at their retained positions. For a held footprint with a
+closed interior cutout drawn as connected lines and arcs, an absolute
+`place` entry lets the placer establish the cutout at that pose before
+seating the other parts. Duplicate UUIDs on hidden
+footprint metadata fields are recorded under `reidentified_metadata`.
+`--mechanical-footprint UUID` explicitly transfers a board-only physical
+footprint at its native pose, even if it is unlocked on the source PCB.
+Repeat the option for each UUID and repeat the selection when reimporting.
+This accepts unnetted, circular plated drills with concentric standard
+lands on all copper layers. Their pad UUIDs, local positions, drill and
+land diameters appear in `retained_board_objects[].plated_drills`.
+A bare UUID also accepts a board-only footprint tagged `fiducial`, with a
+single unnumbered circular copper mark and explicitly sized solder mask
+opening on the same face. `retained_board_objects[].optical_fiducial`
+records the pad UUID, local center, copper and mask diameters, and any
+pad clearance. The mark stays netless at its authored pose and side.
+Use `--mechanical-footprint UUID=NET` for an explicitly board-only
+footprint whose plated drills already use one named schematic net.
+The import checks the existing assignments against the requested net
+and an imported schematic pad. Bound drill receipts include `net`.
+Unassigned drills keep their unassigned state. Reimport repeats the
+selection and checks each plated pad UUID against the donor's binding.
+The same receipt sets `explicit_selection`. The transferred footprints
+are locked on the imported board.
+`excluded_board_objects` identifies omitted locked or selected physical objects
+with their reference, available UUID and reason. These make the import
+incomplete. Reconcile an omitted drill or cutout with the mechanical source.
+Other unmatched locks, including
+artwork, appear in `unmatched_locks`. Mixed
+copper and technical rule-area layers are preserved when the generated
+stack supports their names. A locked footprint must have a unique
+matching reference. When both boards have schematic paths for that
+reference, the paths must agree. Ambiguous or conflicting identities
+appear under `conflicting_locks` and cause an incomplete import exit.
+
+An explicit `add.from_board` can also satisfy an authored board-only
+lock when both donor options read the same PCB bytes. Keep the original
+reference, footprint UUID, pose, side, pad nets and physical model.
+`mechanical_from.matched_additions` lists the verified copies. A renamed,
+moved or missing object still requires resolving its mechanical transfer.
+
+Pass `--mechanical-from` again when reimporting. The importer keeps
+existing constraints and layout files. When the output PCB already has
+an outline, it keeps its local Edge.Cuts and rule areas. The kept
+constraints are authoritative for footprint poses and sides. Use a
+fresh output directory to start from a different mechanical source.
+Applied holds are native PCB footprint locks, so KiCad also keeps them
+in place. On reimport the importer uses the current layout's absolute
+pose and explicit side for each matching hold. Removing the pose or
+listing the reference in `placer.free` releases that native lock.
+To release a component that carries the perimeter, first transfer its
+outline geometry to board-level Edge.Cuts in the existing project.
+Matching board-only mechanical UUIDs keep admissible local geometry
+and poses. Reimporting from the donor restores an absent donor object.
+
+If a held footprint carries the whole outline and represents rows of
+perimeter contacts without a separate body shape, the placer can retry
+failed placement using all of that footprint's pad and copper obstacles.
+`board-placer.json.perimeter_contact_recovery` reports the attempt and
+modeled cost. This retry keeps the held pose and accepts a placement
+only when every part fits and all authored placement constraints pass.
+
+When front-side crowding blocks placement and movable SMD passives can
+be considered for the rear, `verdict.json.rear_placement_recovery`
+lists exact references in `allow_back_additions`. If the assembly
+permits rear mounting, append the approved references to
+`placer.allow_back` and retry. `affected_movable` counts movable parts
+without a legal position. `rear_headroom_mm2` estimates rear area at the
+placer’s utilization target. The retry must still pass placement and
+routing checks.
+When placement uses the input PCB’s supplied Edge.Cuts,
+`outline_from_input` is true and the verdict keeps that outline as the
+basis for recovery.
+
+Set `placer.signal_anchor_seed` to `true` to try one alternate starting
+pose for a signal-dense movable footprint connected to held interfaces.
+The placer estimates its orientation and position from the pad graph and
+projects the estimate to a legal body position. That footprint remains
+movable during full placement. Ordinary seeds still compete on the same
+layout. When the placer proposes a pose, `board-placer.json` records the
+reference, estimated and projected positions, angle, seed number and
+estimated work in `signal_anchor_seed`. Use `seed_kept` to identify the
+placement the solver selected and `footprints` for the final positions.
+
+**Parts the schematic does not have** (mounting holes plated on GND, a
+second footprint for another switch): an `add` entry in
+`<project-dir>/constraints.json`, then import again into the same
+directory. `{"part": "H1", "footprint": "MountingHole:MountingHole_3.2mm_M3_Pad",
+"nets": {"1": "GND"}, "x": 3.5, "y": 3.5}` adds a library footprint there;
+`{"part": "H1", "from_board": true}` takes the `--footprints-from` board's
+H1 with its nets, where that board has it. The parts are `board_only` (the
+parity check leaves them out) and are routed like the others;
+[constraints.md](../constraints.md#parts-the-schematic-does-not-have-add).
