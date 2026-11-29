@@ -1,0 +1,254 @@
+# The room number, the escape demand's guard, blocked exits (2026-11-29)
+
+Three follow-ups of [dense-qfn.md](dense-qfn.md) (pico-ice Rev3, two
+fine-pitch QFNs between two headers, about 40 unconnected where the
+designer's placement routes to 2). Each stands alone.
+
+Scripts and outputs: `build/scratch/escape-room/` (`tools/`, `place/` the
+place checks, `panel/` SmartSpin2k's panel, `c/` the census and traces,
+`screen/` and `judge/` the layouts; not in git). The base is main 46e5ac1c
+(`bin/pcb-maker-base`). Budgets in work, the reference work rate.
+
+## A. The reported room
+
+`placement_room::room` took the outline's area less its edge band and less
+the *sum* of every fixed part's box. Boxes overlap (a header's pin labels
+lie on the header), reach outside the outline (a USB socket, mounting
+holes) and lie in the band already taken off. pico-ice: 126 mm2 usable on
+the front where the placer's own raster (`fit_halos`) finds 480 mm2 free.
+
+Now one computation serves both (`pcb_placer::fixed_raster`): the raster
+`fit_halos` decides by also gives the room its fixed cover, the union of
+the fixed bodies inside the outline, beyond the edge band and outside the
+solid cutouts. `usable_mm2` is the outline's area less the band, less the
+cutouts and less that cover. The two numbers differ only by the band's
+free part (`fit_halos` leaves the band in; unchanged, so that no placement
+moves).
+
+Fixed bodies are everything held that keeps bodies out: footprints,
+board marks, rule areas that forbid footprints, a panel's stock. The
+board's marks and rule areas stay in the cover: the placer cannot put a
+body there, so the area is not room. What is gone is counting them a
+second time on top of the part they lie on.
+
+A layout's `room` was computed anew on the problem at the relaxation the
+placement was kept at (tight bodies, the reduced spacing), so the same
+board and constraints gave 3.02 at the place check and 0.66 in the layout.
+The layout now keeps the place stage's room (it states sizes and sides,
+not poses); only a part on another side than the place stage left it (a
+reused board) has it counted anew.
+
+pico-ice, place check, the trial's first constraints:
+
+| | usable front / back | utilization | missing | smallest outline | `allow_back_additions` |
+| --- | ---: | ---: | ---: | --- | ---: |
+| before | 126.4 / 1057.2 | 3.017 / 0.284 | 418.2 | 26.5 x 70.0 | 23 parts, 101.4 mm2 |
+| after | 472.7 / 981.2 | 0.806 / 0.306 | 71.9 | 23.5 x 62.5 | 8 parts, 50.9 mm2 |
+| `fit_halos` | 480 / 1084 free | 0.79 | | | |
+
+The placed board is the same byte for byte.
+
+### What reads the room
+
+- `board-placer.json` and the verdict: `room`, `utilization`, the hints
+  ("the front side is N % full"), `rear_routing_candidates` and
+  `rear_placement_recovery` (which parts to permit on the back, by the
+  area over the target), the next actions (`room_action`: the other side,
+  `smallest_outline_mm`, `suggested_outline_mm`).
+- `placement_constraints/fixed.rs`: the room noted with an input error
+  (a row or an edge's parts the outline cannot hold).
+- **One reader decides a placement**: `alternate_side::move_to_back`,
+  with `placer.allow_back` set. It moves permitted front parts to the
+  back while the front is over the target, sized by `usable_mm2` of both
+  sides. No task of the fingerprints tier, the short tier or the sweep
+  sets `allow_back` (only `benchmarks/from-schematic/` cases do); on a
+  board with fixed parts and the permission, fewer parts move now (the
+  front was over-stated).
+- Nothing else: the layout's automatic sizing and `free_dimension` do not
+  read it.
+
+### Which placements change
+
+PLACEMENTS
+
+## B. The escape demand's guard
+
+The guard switches the demand off where at least 0.6 of the placer's
+bodies are held, obstacles included. Counting footprints only won on
+pico-ice and lost SmartSpin2k's panel at two seeds (dense-qfn.md). The
+question here: what the demand does on the panel, and what separates
+"helps" from "hurts".
+
+### The panel is one cell nine times
+
+`panel_copies` places one copy (79 parts, 70 movable) and replicates it.
+Every open item is on a pad of U2 or U5 (two QFN-28 at 0.5 mm, thermal
+pads 0.175 and 0.375 mm inside the ring: no via fits inward), in every
+copy alike: 5 to 6 per copy with the demand off at seed 1, 6 to 9 with it
+on. The board's count is one cell's count times nine, and its seed spread
+is as wide: main alone 24 to 90 over five seeds.
+
+Further seeds, the base binary, the demand off (the guard) and on
+(`fixed_share` 0.9, which places the panel as counting footprints does);
+seeds 1 and 101 and the off side of 201 from dense-qfn's runs (main
+13145b79, which places this board as the base does: the nightly of
+2026-11-29 has the same 51 on the same kept seed):
+
+| placer seed | off | on |
+| ---: | ---: | ---: |
+| 1 | 51 | 65 |
+| 101 | 40 | 66 |
+| 201 | 24 | 46 |
+| 301 | 37 | 73 |
+| 401 | 90 | 89 |
+| pooled | 242 | 339 |
+
+Worse at four seeds of five, equal at one, 40 % pooled: the loss is real,
+not the cell's noise. (In October, with the board's obstacles not yet in
+the count, the demand was on for this panel and measured -37, +8, -4
+against off over three seeds: the sign of the demand on this board has
+changed with the placer around it.)
+
+### What the demand does there: it closes the rings' exits
+
+`tools/census.py` classes every row pad (a surface pad under 0.5 mm with
+a neighbour of its footprint closer than a track and two clearances) by
+whether a via fits inward of it and whether a straight track outward
+meets another footprint's other-net pad within 0.3 mm ("blocked", as in
+dense-qfn.md). On the panel, pads of rows without a via site inward that
+are blocked, per run (nine copies; a run whose U2 stands at 45 degrees
+counts U5 only):
+
+| | seed 1 | 101 | 201 | 301 | 401 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| off | 171 | 90 | 45 | 90 | not counted |
+| on | 126 | 225 | 180 | 170 | 269 |
+
+Pooled over these runs 283 of 1366 blocked pads are open (21 %) against
+126 of 2171 others of such rows (6 %), and no pad of a row with a via
+site inward is open at all (0 of 1539). With the demand on the rings have
+about twice the blocked exits. The channel rule explains it: a side
+facing a part *without demand towards it* costs nothing at any gap, and a
+part with no counted net (a capacitor between two pours) has no exits at
+all, so the demand pushes the parts with demand away from a dense side
+and leaves the place at the ring to exactly the parts whose pads close
+its exits.
+
+On pico-ice the demand does not raise them (blocked pads of such rows 17,
+19, 18 off and 17, 17, 11 on; open among them 34 and 22).
+
+### No property of the board separates the two
+
+- The share of held footprints is the property the guard was introduced
+  for (parts that are mostly passives among held parts); it is 0.21 on
+  pico-ice and 0.16 on the panel. Both get the demand under any honest
+  count.
+- Halos: both boards fit them to zero. Layers: 4 and 2, but two layers
+  are shared with boards the demand helps (MegaDrive in October). Copies:
+  the 0xCB panel lost and this one gained in October.
+- What separates them is what the demand does to the exits of rows that
+  cannot go inward, which is known only after placing: an effect of the
+  term, not a trait a guard can test.
+
+So no guard is the answer by itself. The guard is unchanged by this part
+(the code counts as before, docs/placer.md says what it counts); the
+term's blind spot is part C's subject.
+
+## C. Blocked outward exits
+
+### The objective prefers our QFN poses: a term is missing
+
+Holding U3 and U6 at the designer's poses halves pico-ice's open items
+(120 to 65, dense-qfn.md). Whether our objective scores those poses better
+or worse than ours, by the trace's whole objective without halos
+(`objective_bare` at `final`; `PCB_PLACER_TRACE`, a place check at seed 1,
+16 seeds each, `experiments/objective-terms/terms.py`'s split):
+
+| 16 seeds | total, median (min to max) | wire | crossings |
+| --- | ---: | ---: | ---: |
+| free | 3068 (2916 to 3362) | 1441 (1419 to 1461) | 532 |
+| U3, U6 held at the designer's poses | 3350 (3248 to 3433) | 1582 (1565 to 1599) | 578 |
+
+Every seed with the two held scores worse than the free median, and its
+wire is longer than every free seed's: 10 % more wire and 9 % more
+crossings for a placement that routes to half the open items. The search
+is not what keeps the QFNs close together; the objective is, and it has no
+term for what the designer's distance buys.
+
+### Blocked exits over the sweep
+
+`tools/census.py` over the nightly of 2026-11-29 (111 sweep boards, the
+45 with row pads on a result; pico-ice is not among them). Row pads by
+their way inward and outward, open over all:
+
+| | blocked outward (another net's pad within 0.3 mm) | free outward |
+| --- | ---: | ---: |
+| no via site inward | 46 of 237 (19 %) | 60 of 2534 (2.4 %) |
+| a via site inward | 167 of 1215 (14 %) | 223 of 11935 (1.9 %) |
+
+Six boards have open pads at blocked exits of rows without a via site:
+SmartSpin2k's panel (32), eurorack-pmod (5), Glasgow (4),
+poly_corne_split42_right (3), OpenRX's panel (1), the laptop's keyboard
+(1). A blocked exit goes with an open pad seven to eight times as often as
+a free one, with or without a via site inward. This is a correlation (a
+crowded place has both), which the screen below takes apart.
+
+### The mechanism: walled pads in the escape demand
+
+One mechanism, in the escape demand (so it holds where halos are dropped
+for crowding, and nowhere as a hard rule that could leave a part without
+a place). `escape::walled_pins`: a surface pad in a row no track passes
+(a pad of its footprint beside it closer than a track and two clearances)
+with no via site inward (less than a via and two clearances to the
+footprint's next pad that way) is *walled*. A walled pad's exit lies on
+its own side wherever its net goes, and its side's channel counts against
+any part with pads standing there, also one without demand towards it or
+without a counted net (the old rule: "a side facing a part without demand
+towards it costs nothing"). Rules: the default class of the router's
+configuration. A board without walled pads places as before, at the same
+work. On pico-ice U6's 48 ring pads, RN1 and three small parts are
+walled; U3 (1.4 mm inside its ring) is not.
+
+Together with it the guard counts footprints (part B's count, commit
+3bb795e4 again): the term acts on what made the demand lose where the
+guard was miscounted.
+
+### Screen
+
+Full layouts, KiCad unconnected; "demand" is the base with `fixed_share`
+0.9 (the demand on, no walled pads), "walled" the branch with the same
+override (commit 3d344fad; on these two boards the override places as the
+guard by footprints does):
+
+| pico-ice, placer seed | base (guard) | demand | walled |
+| ---: | ---: | ---: | ---: |
+| 1 | 40 | 37 | 41 |
+| 101 | 39 | 24 | 35 |
+| 201 | 41 | 35 | 31 |
+| pooled | 120 | 96 | 107 |
+
+| SmartSpin2k's panel, placer seed | base (guard) | demand | walled |
+| ---: | ---: | ---: | ---: |
+| 1 | 51 | 65 | 2 |
+| 101 | 40 | 66 | 27 |
+| 201 | 24 | 46 | 46 |
+| 301 | 37 | 73 | 19 |
+| 401 | 90 | 89 | 33 |
+| pooled | 242 | 339 | 127 |
+
+No run was cut by the wall clock (work 1027 to 1314 s on pico-ice, 1210
+to 1288 s on the panel).
+
+- **The panel**: the walled rule turns the demand's loss (339) into half
+  the base's count (127), better than the base at four seeds of five and
+  worse at one (seed 201: 46 against the base's best draw, 24). Blocked
+  pads of rows without a via site fall to 45 and 99 at seeds 1 and 101
+  (base 171 and 90, demand 126 and 225), and none of them is open.
+- **pico-ice**: the blocked pads of such rows fall from 17, 19, 18 (base)
+  and 17, 17, 11 (demand) to 8, 4, 6, and the open items do not follow:
+  107 against the plain demand's 96. The open pads move to the free pads
+  of the same rows (36 of 150 open). On this board a blocked exit marks a
+  crowded ring more than it causes an open pad; the room between the two
+  QFNs (above) is what the objective does not see.
+
+JUDGE
