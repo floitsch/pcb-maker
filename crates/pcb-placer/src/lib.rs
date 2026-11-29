@@ -422,33 +422,45 @@ fn strips_overfull(problem: &Problem) -> bool {
 }
 
 /// The board area per side (front, back) that fixed parts leave free
-/// (`fixed_raster`'s first result): what `fit_halos` fits the halos to.
+/// (`fixed_raster`'s first result at `HALO_RASTER`): what `fit_halos`
+/// fits the halos to.
 pub fn free_areas(problem: &Problem) -> [f64; 2] {
-    fixed_raster(problem, 0.0).0
+    fixed_raster(problem, 0.0, HALO_RASTER).0
 }
+
+/// Cells along the outline's longer side in `fit_halos`' raster. A fixed
+/// body covers every cell it touches, so the free area comes out up to a
+/// cell's width around each body short; a finer raster would change the
+/// halos' fit and with it placements.
+const HALO_RASTER: f64 = 200.0;
+
+/// Cells along the outline's longer side for a reported area.
+const REPORT_RASTER: f64 = 800.0;
 
 /// The area per side (front, back) the fixed parts' bodies cover inside
-/// the outline, on the raster `fit_halos` decides by, so that the room a
-/// report states and the room the placer acts on are one computation.
-/// Left out: what lies within `band` of the outline's edge (the band
-/// bodies keep free: a report takes it off as a whole) and what lies in a
-/// solid cutout (`constraints.solid_cutouts`, taken off likewise).
+/// the outline, by the raster computation `fit_halos` decides by (at four
+/// times its resolution: a report should not carry the coarse raster's
+/// margin), so that the room a report states and the room the placer acts
+/// on are one notion. Left out: what lies within `band` of the outline's
+/// edge (the band bodies keep free: a report takes it off as a whole) and
+/// what lies in a solid cutout (`constraints.solid_cutouts`, taken off
+/// likewise).
 pub fn fixed_areas(problem: &Problem, band: f64) -> [f64; 2] {
-    fixed_raster(problem, band).1
+    fixed_raster(problem, band, REPORT_RASTER).1
 }
 
-/// Per side (front, back), on a coarse raster of the outline: the area
-/// fixed parts leave free, and the area they cover beyond `band` of the
-/// outline's edge and outside the solid cutouts. A fixed part is anything
-/// held that blocks bodies: a footprint, a board mark, a rule area, a
-/// panel's stock. Overlapping fixed bodies (a copper graphic and its mask
-/// twin, a header's pin labels on the header) count once and only inside
-/// the outline; cutouts take no room from bodies; a hollow part blocks
-/// with its boxes only.
-fn fixed_raster(problem: &Problem, band: f64) -> ([f64; 2], [f64; 2]) {
+/// Per side (front, back), on a raster of the outline with `cells` cells
+/// along its longer side: the area fixed parts leave free, and the area
+/// they cover beyond `band` of the outline's edge and outside the solid
+/// cutouts. A fixed part is anything held that blocks bodies: a
+/// footprint, a board mark, a rule area, a panel's stock. Overlapping
+/// fixed bodies (a copper graphic and its mask twin, a header's pin
+/// labels on the header) count once and only inside the outline; cutouts
+/// take no room from bodies; a hollow part blocks with its boxes only.
+fn fixed_raster(problem: &Problem, band: f64, cells: f64) -> ([f64; 2], [f64; 2]) {
     let bounds = problem.bounds();
     let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
-    let cell = (width.max(height) / 200.0).max(1.0e-6);
+    let cell = (width.max(height) / cells).max(1.0e-6);
     let (nx, ny) = (
         (width / cell).ceil().max(1.0) as usize,
         (height / cell).ceil().max(1.0) as usize,
