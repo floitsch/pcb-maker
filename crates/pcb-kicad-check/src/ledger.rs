@@ -1687,6 +1687,13 @@ fn hold(base_mb: f64, extra_mb: f64, why: &str) {
                         floor.map_or(String::new(), |floor| format!("; {floor}")),
                         started.elapsed().as_secs_f64()
                     );
+                    // The run's status file says the wait once.
+                    if reported.is_none() {
+                        pcb_kicad_file::run_status::wait_begins(&format!(
+                            "the machine's memory ledger, to reserve {:.0} MB for {why}: other runs hold the memory",
+                            base_mb + extra_mb
+                        ));
+                    }
                     reported = Some(Instant::now());
                 }
                 // A request larger than the capacity runs only alone (and
@@ -1713,6 +1720,7 @@ fn hold(base_mb: f64, extra_mb: f64, why: &str) {
     }
     drop(waiting);
     if reported.is_some() {
+        pcb_kicad_file::run_status::wait_ends();
         eprintln!(
             "memory ledger: reserved {:.0} MB for {why} after waiting {:.0} s",
             base_mb + extra_mb,

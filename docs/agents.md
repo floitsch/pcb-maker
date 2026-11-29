@@ -1496,7 +1496,9 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     is `<out-dir>.status.json` beside the output and moves to
     `<out-dir>/status.json` when the route is done. It holds `state`
     (`running`, `done`, `failed`), `phase` and `phase_started`, `step`
-    (the ladder's: `3 rungs side by side`), `work_seconds` of
+    (the ladder's: `3 rungs side by side`), `waiting` (what the run waits
+    for outside its work: the machine's memory ledger while other runs
+    hold the memory; `null` otherwise), `work_seconds` of
     `work_budget_seconds` (work units, as the budgets; between two phases
     a lower bound), `attempts_judged`, `first_route_router_open_terminals`,
     `best_attempt` (the ladder's best so far: `kicad_unconnected_items`

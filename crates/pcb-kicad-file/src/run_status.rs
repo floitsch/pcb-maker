@@ -101,6 +101,10 @@ struct Status {
     attempts: usize,
     /// What the ladder is doing (`3 rungs side by side`).
     step: Option<String>,
+    /// What the run waits for outside its work (the machine's memory
+    /// ledger), and how many of its threads wait.
+    waiting: Option<String>,
+    waits: usize,
     best: Option<(usize, Attempt)>,
     first_route_open: Option<usize>,
     /// Whether the file was written once (its directory existed).
@@ -133,6 +137,8 @@ impl Status {
             budget,
             attempts: 0,
             step: None,
+            waiting: None,
+            waits: 0,
             best: None,
             first_route_open: None,
             written: false,
@@ -184,6 +190,7 @@ impl Status {
             "phase": self.phase,
             "phase_started": timestamp(self.phase_started),
             "step": self.step,
+            "waiting": self.waiting,
             "started": timestamp(self.started),
             "updated": timestamp(self.updated),
             "started_unix": unix(self.started),
@@ -353,6 +360,28 @@ pub fn ladder_starts(work_seconds: f64) {
     });
 }
 
+/// The run waits for something outside its work (`what`: the machine's
+/// memory ledger and what the memory is for); no work is counted
+/// meanwhile. Each call is paired with a `wait_ends`.
+pub fn wait_begins(what: &str) {
+    with(|status| {
+        status.waits += 1;
+        status.waiting = Some(what.to_string());
+        status.write();
+    });
+}
+
+/// A wait ended; the status stops saying so when no thread waits.
+pub fn wait_ends() {
+    with(|status| {
+        status.waits = status.waits.saturating_sub(1);
+        if status.waits == 0 {
+            status.waiting = None;
+        }
+        status.write();
+    });
+}
+
 /// Route mode: the ladder's work bound is the run's budget (a layout's
 /// budget is its own, given at `begin`).
 pub fn ladder_budget(work_bound_seconds: f64) {
@@ -478,6 +507,7 @@ mod tests {
         let value = status.json();
         assert_eq!(value["attempts_judged"], 3);
         assert_eq!(status.json()["step"], Value::Null);
+        assert_eq!(status.json()["waiting"], Value::Null);
         assert_eq!(value["work_seconds"], 673.5);
         // A later ladder counts from nothing: the work does not run back.
         status.note_attempt(attempt("after", 70, None), 20.0);

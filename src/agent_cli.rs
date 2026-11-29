@@ -3629,7 +3629,7 @@ const STATUS_HELP: &str = "\
 While it runs, a status file says where the run is: <out-dir>/status.json for a layout;
 <out-dir>.status.json beside the output for a route, whose output directory appears only at the end
 (the file moves to <out-dir>/status.json then). It holds state (running, done, failed), phase,
-step, work_seconds of work_budget_seconds (work units, as the budgets are), attempts_judged,
+step, waiting (the machine's memory ledger, when other runs hold the memory), work_seconds of work_budget_seconds (work units, as the budgets are), attempts_judged,
 best_attempt (the ladder's best so far: kicad_unconnected_items where KiCad checked it,
 router_unconnected_terminals, ranking_count), started and updated. It is rewritten whole at each
 phase change, each step of the router's ladder and each attempt judged, and every 30 s otherwise
