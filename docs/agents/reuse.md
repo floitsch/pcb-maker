@@ -81,7 +81,7 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
 - **Otherwise** (the placer finds no legal place for a part among the
   kept ones, new findings stay, a kept net is more open than before, a
   complete board would become incomplete, schematic parity findings
-  about footprints or nets in the input, too little budget) the board is laid out from nothing with the work that is left,
+  about footprints or nets in the input, a project without a schematic for KiCad's parity check (`schematic parity is unavailable for the current board`), too little budget) the board is laid out from nothing with the work that is left,
   as without the flag, and `route_reuse` says why; the refused attempt's
   files are in `<out-dir>/reuse-attempt/`. In that layout a trial as in
   route mode still keeps the copper between parts the new placement left
