@@ -263,6 +263,19 @@ fn copy_first_companion(
     Ok(())
 }
 
+/// The schematic sheets, settings and tables of `input`'s project under
+/// `board_id` in `output`, without its libraries (the parity check's copy
+/// of the source project).
+pub(super) fn copy_schematic_project(
+    input: &Path,
+    project: &Path,
+    output: &Path,
+    board_id: &str,
+) -> Result<(), String> {
+    copy_project_files(input, project, output, board_id, false)?;
+    copy_nested_sheets(project, output)
+}
+
 /// The project travels with the board: schematic sheets (the root
 /// renamed after the board), project settings, library tables.
 fn copy_project_files(

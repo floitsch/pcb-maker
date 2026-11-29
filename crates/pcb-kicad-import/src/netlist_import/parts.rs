@@ -11,7 +11,7 @@ use super::*;
 use crate::board_footprints::{
     BoardFootprint, BoardFootprints, DonorModels, Found, same_library_model,
     same_library_model_with_fab_text, same_library_model_with_instance_documentation,
-    same_two_pad_donor_model,
+    same_physical_model, same_two_pad_donor_model,
 };
 
 /// What the symbols' footprints are looked up in.
@@ -361,18 +361,32 @@ fn footprint_from_board(
     let resolves = find_footprint(libraries, &wanted).is_some_and(|(_, found)| found == wanted);
     let authored_bare = !unnamed && !footprint_id.contains(':') && same_name && how == Found::Own;
     let authored_model = !unnamed && footprint_id == theirs.id && how == Found::Own;
-    let donor_models =
+    let models_by = |equivalent: fn(&Expr, &Expr) -> bool| {
         lookup
             .designer
             .filter(|_| authored_model)
             .map_or(DonorModels::Same, |donor| {
-                donor.donor_models(
-                    &wanted,
-                    &form,
-                    |_, _| {},
-                    same_library_model_with_instance_documentation,
-                )
-            });
+                donor.donor_models(&wanted, &form, |_, _| {}, equivalent)
+            })
+    };
+    let documented_models = models_by(same_library_model_with_instance_documentation);
+    // Instances that differ in more than documentation graphics can still
+    // be one land pattern: the same pads, courtyard, body and 3D model
+    // under texts the designer moved and fields the symbols own
+    // (hdmi-mipi-bridge: seven "models" of one 0402 capacitor).
+    let donor_models = if documented_models == DonorModels::Incompatible {
+        models_by(same_physical_model)
+    } else {
+        documented_models
+    };
+    let land_pattern_model = (documented_models == DonorModels::Incompatible
+        && donor_models == DonorModels::PerInstanceDocumentation)
+        .then(|| {
+            lookup
+                .designer
+                .map(|donor| shared_land_pattern(donor, &wanted, &form))
+        })
+        .flatten();
     let metadata_model = (donor_models == DonorModels::Incompatible)
         .then(|| schematic_metadata_model(lookup, &wanted, theirs, &form))
         .flatten();
@@ -390,9 +404,15 @@ fn footprint_from_board(
                     && donor.donor_models(&wanted, &form, |_, _| {}, same_two_pad_donor_model)
                         == DonorModels::PerInstanceDocumentation
             });
-    let shared_form = metadata_model.as_ref().map_or(&form, |(_, model)| model);
+    let shared_form = metadata_model
+        .as_ref()
+        .map(|(_, model)| model)
+        .or(land_pattern_model.as_ref())
+        .unwrap_or(&form);
     let equivalent_presentation = if metadata_model.is_some() {
         same_library_model_with_fab_text
+    } else if land_pattern_model.is_some() {
+        same_physical_model
     } else {
         same_library_model_with_instance_documentation
     };
@@ -489,7 +509,11 @@ fn footprint_from_board(
     if ambiguous {
         whose.push_str("; donor instances of the schematic's footprint ID have different models");
     }
-    if instance_documentation && id == wanted {
+    if land_pattern_model.is_some() && id == wanted {
+        whose.push_str(
+            "; one model for the land pattern, this instance keeps its own texts and fields",
+        );
+    } else if instance_documentation && id == wanted {
         whose.push_str(
             "; shared the footprint ID and retained this instance's documentation graphics and fabrication text presentation",
         );
@@ -531,6 +555,39 @@ fn footprint_from_board(
         id,
         kept,
     })
+}
+
+/// The library model of a land pattern whose donor instances differ only
+/// in what an instance owns (`same_physical_model`): this instance's form
+/// with placeholder reference and value texts and without the fields that
+/// are not the same on every instance.
+fn shared_land_pattern(designer: &BoardFootprints, id: &str, form: &Expr) -> Expr {
+    let field = |item: &Expr| {
+        let fields = item.children();
+        (item.head() == Some("property")).then(|| {
+            (
+                fields.get(1).and_then(Expr::atom).map(str::to_owned),
+                fields.get(2).and_then(Expr::atom).map(str::to_owned),
+            )
+        })
+    };
+    let others: Vec<BTreeSet<_>> = designer
+        .footprints
+        .iter()
+        .filter(|other| other.id == id)
+        .map(|other| other.expr.children().iter().filter_map(field).collect())
+        .collect();
+    let mut model = form.clone();
+    if let Expr::List(items) = &mut model {
+        items.retain(|item| {
+            field(item).is_none_or(|field| {
+                matches!(field.0.as_deref(), Some("Reference" | "Value"))
+                    || others.iter().all(|fields| fields.contains(&field))
+            })
+        });
+    }
+    clear_example_text(&mut model, crate::board_footprints::name_of(id));
+    model
 }
 
 fn schematic_metadata_model(
@@ -585,7 +642,7 @@ fn distinct_donor_id(name: &str, form: &Expr, lookup: &Lookup, findings: &Findin
         if findings
             .local_footprints
             .get(&id)
-            .is_some_and(|other| !same_library_model(other, form))
+            .is_some_and(|other| !same_physical_model(other, form))
         {
             continue;
         }
@@ -595,7 +652,7 @@ fn distinct_donor_id(name: &str, form: &Expr, lookup: &Lookup, findings: &Findin
                 && !fs::read_to_string(&file)
                     .ok()
                     .and_then(|text| parse(&text).ok())
-                    .is_some_and(|other| same_library_model(&other, form))
+                    .is_some_and(|other| same_physical_model(&other, form))
             {
                 continue;
             }
@@ -841,6 +898,19 @@ fn set_fitted_flags(items: &mut Vec<Expr>, flags: &BTreeSet<String>) {
         }
     };
     if let Expr::List(parts) = &mut items[attr] {
+        // KiCad 5's `virtual` reads as excluded from the BOM and the
+        // position files: the first is the symbol's to say (KiCad's parity
+        // check: "'Exclude from bill of materials' settings differ"), the
+        // second stays the footprint's.
+        if let Some(index) = parts.iter().position(|item| item.atom() == Some("virtual")) {
+            parts.remove(index);
+            if !parts
+                .iter()
+                .any(|item| item.atom() == Some("exclude_from_pos_files"))
+            {
+                parts.push(Expr::Atom("exclude_from_pos_files".into()));
+            }
+        }
         parts.retain(|item| !matches!(item.atom(), Some("dnp" | "exclude_from_bom")));
         for flag in ["exclude_from_bom", "dnp", "exclude_from_pos_files"] {
             if flags.contains(flag) && !parts.iter().any(|item| item.atom() == Some(flag)) {
@@ -851,6 +921,35 @@ fn set_fitted_flags(items: &mut Vec<Expr>, flags: &BTreeSet<String>) {
     if items[attr].children().len() == 1 {
         items.remove(attr);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_virtual_footprint_is_in_the_bom_when_its_symbol_is() {
+    let attr = |footprint: &str, flags: &[&str]| {
+        let Expr::List(mut items) = parse(footprint).unwrap() else {
+            unreachable!()
+        };
+        set_fitted_flags(
+            &mut items,
+            &flags.iter().map(|flag| flag.to_string()).collect(),
+        );
+        items
+            .iter()
+            .find(|item| item.head() == Some("attr"))
+            .map(encode)
+    };
+    let hole = r#"(footprint "H" (attr virtual) (pad "" np_thru_hole circle))"#;
+    assert_eq!(
+        attr(hole, &[]).as_deref(),
+        Some("(attr exclude_from_pos_files)")
+    );
+    assert_eq!(
+        attr(hole, &["exclude_from_bom"]).as_deref(),
+        Some("(attr exclude_from_pos_files exclude_from_bom)")
+    );
+    let smd = r#"(footprint "C" (attr smd exclude_from_bom) (pad "1" smd rect))"#;
+    assert_eq!(attr(smd, &[]).as_deref(), Some("(attr smd)"));
 }
 
 fn unambiguous_net(bindings: &[PinNet]) -> Option<&PinNet> {
@@ -1330,25 +1429,47 @@ mod tests {
             output.contains(r#"(property "Value" "100nF""#)
                 && output.contains(r#"(property "Value" "10k""#)
         );
-        assert!(
-            !import(&designer, false)
-                .1
-                .local_footprints
-                .contains_key("Stock:Case0402")
-        );
-        for (code, extra) in [
-            ("C999", ""),
-            ("C202", "(attr smd dnp)"),
-            ("C202", "(solder_mask_margin 0.15)"),
+        // A field is the symbol's, also where no schematic vouches for the
+        // donor's copy of it: the land pattern stays one model.
+        let (_, findings) = import(&designer, false);
+        assert_eq!(findings.local_footprints.len(), 1);
+        assert!(!encode(&findings.local_footprints["Stock:Case0402"]).contains("LCSC"));
+        for (code, extra, models) in [
+            // What the symbol or the instance owns: a stale field, the
+            // fitted flag, a documentation drawing.
+            ("C999", "", 1),
+            ("C202", "(attr dnp)", 1),
             (
                 "C202",
                 r#"(fp_rect (start 5 5) (end 6 6) (layer "User.Drawings"))"#,
+                1,
+            ),
+            // Another land pattern.
+            ("C202", "(solder_mask_margin 0.15)", 2),
+            (
+                "C202",
+                r#"(pad "2" smd rect (at 1 0) (size 0.8 1) (layers "F.Cu" "F.Mask"))"#,
+                2,
             ),
         ] {
             designer.footprints[1] = footprint("R2", code, extra);
-            let (_, findings) = import(&designer, true);
-            assert_eq!(findings.local_footprints.len(), 2, "{code}, {extra}");
-            assert!(!findings.local_footprints.contains_key("Stock:Case0402"));
+            let (board, findings) = import(&designer, true);
+            assert_eq!(findings.local_footprints.len(), models, "{code}, {extra}");
+            assert_eq!(
+                findings.local_footprints.contains_key("Stock:Case0402"),
+                models == 1
+            );
+            // Each instance keeps its own form either way.
+            let own = board
+                .children()
+                .iter()
+                .find(|item| footprint_reference(item).as_deref() == Some("R2"))
+                .unwrap();
+            let text = encode(own);
+            assert!(text.contains(r#"(property "LCSC" "C202""#), "{text}");
+            if extra.starts_with("(fp_rect") || extra.starts_with("(pad") {
+                assert!(text.contains(extra.split(' ').next().unwrap()), "{extra}");
+            }
         }
     }
 }

@@ -24,7 +24,10 @@ or point it at `constraints.json`.
 When a donor has a locked schematic footprint, give it an absolute
 `place` entry with a matching `front` or `back` assignment. To let that
 part move, explicitly name it in the layout config's `placer.free`.
-The workflow stops at import if it finds an unapplied donor hold.
+The workflow stops at import if it finds an unapplied donor hold. The
+donor's unlocked mechanical parts do not stop it: the supplied brief
+decides them (`mechanical_from.not_held` lists the ones it
+leaves free; see `--mechanical-from` below).
 
 Read `run/workflow.json` for the current stage, exit code, next actions
 and report paths. If import stops, `run/import.json` and `run/import.log`
@@ -99,7 +102,9 @@ does what KiCad's "Update PCB from Schematic" does for a new board, on
 
 - every symbol's footprint from the project's and the user's
   `fp-lib-table` (KiCad's own libraries without one), with its fields (an
-  `LCSC` field ends up in the BOM) and its DNP and BOM flags. The user's
+  `LCSC` field ends up in the BOM) and its DNP and BOM flags (a KiCad 5
+  footprint's `virtual` becomes `exclude_from_pos_files`, and the symbol
+  says whether the part is in the BOM). The user's
   table is KiCad 10's (else 9's) under `KICAD_CONFIG_HOME`,
   `~/.config/kicad` (Linux), `~/Library/Preferences/kicad` (macOS) or
   `%APPDATA%\kicad` (Windows). KiCad's own libraries are the folder
@@ -193,7 +198,9 @@ The report lists what needs a look:
   `.pretty` folder in the schematic's folder or in `<project-dir>`, the
   output), a table entry whose folder is not there (the message names the
   table's folder), or the library without that footprint; or give
-  a board that has them (`--footprints-from`, below). Then
+  a board that has them (`--footprints-from`, below; when a board is
+  beside the schematic, the first line on stderr and
+  `footprints_from_candidate` name it with the option to add). Then
   import again into the same directory: the board is written anew,
   `constraints.json` and `layout.json` are kept (the report still names
   both, and lists them in `kept`);
@@ -281,6 +288,14 @@ The report lists what needs a look:
   the required copper annulus around its drill. Placement, board geometry
   and custom-rule findings remain for the final KiCad check;
 - `added`: the parts of `constraints.json`'s `add` (below).
+- `schematic_parity` (from a schematic): KiCad's schematic parity check on
+  the imported project: `findings`, `by_type`, and `introduced`, the
+  findings the source project's own board (the one beside the schematic,
+  `compared_with`) does not have, or all of them without such a board.
+  They are also on stderr. `missing_footprint` findings repeat `missing`.
+  An import that changes nothing the schematic says has none; one that
+  has is a footprint the libraries chose with other pads, or an import
+  defect.
 
 **A board to take footprints from: `--footprints-from <board.kicad_pcb>`.**
 Designers keep footprints in personal libraries that do not travel with
@@ -311,9 +326,22 @@ pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-i
   that symbol's hidden `Datasheet`, `Description`, `LCSC`, `MFG` and
   `MFGPN` fields. Each PCB footprint retains its own field forms.
   The shared library model has standard Reference and Value defaults.
-  Distinct geometry, assembly attributes, visible field positions and
-  unresolved property differences can still produce individual models in
-  `from_board.pretty`. These choices appear in `footprints_from_board`.
+  Beyond that, **one land pattern is one model**: donor footprints of
+  one ID whose pads, courtyard, body and other graphics, zones, 3D model
+  and attributes (apart from the fitted and BOM flags, which the symbol
+  sets) are the same share the authored ID and one library model, however
+  the designer moved, turned, justified or hid their reference, value and
+  hidden texts, and whatever their fields say (`C1: lib:C_0402 (the
+  board's C1; one model for the land pattern, this instance keeps its own
+  texts and fields)`). The library model has `REF**` and the footprint
+  name as reference and value and only the fields all instances agree on;
+  each PCB footprint keeps its own texts, and its fields come from its
+  symbol. A visible text with fixed contents is artwork and still tells
+  models apart. Footprints of one ID that differ in pads, courtyard,
+  graphics, 3D model or attributes get individual models in
+  `from_board.pretty` (`Name`, `Name_2`, ...: one per distinct land
+  pattern, not per instance). These choices appear in
+  `footprints_from_board`.
   A symbol without a footprint takes the board's footprint of it too.
 - A schematic's footprint table can point to a missing legacy `.mod`
   library. Import into a separate output project with `--footprints-from`
@@ -339,7 +367,8 @@ pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-i
   name than the schematic's (the board was changed after the schematic, or
   the schematic after the board), the board's is used under its own name
   and listed in `substituted`. The copied schematic links the selected model
-  for each symbol. `schematic_footprint_link_conflicts` lists links the
+  for each symbol, on every unit of a multi-unit symbol.
+  `schematic_footprint_link_conflicts` lists links the
   importer could not update, such as a symbol in a modern shared sheet
   whose instances use different footprint IDs on the board. Import without
   `--footprints-from` to use the library versions.
@@ -377,8 +406,42 @@ prepared package and saved-board scorer check the whole stackup. They use
 KiCad's nanometre precision for thickness and the physical order of its
 numbered dielectric layers. Material and electrical properties must match.
 
-**A mechanical starter board** can supply its board-level Edge.Cuts, rule
-areas and locked schematic-backed footprint poses and sides.
+**A mechanical brief from a board: `--mechanical-from <board.kicad_pcb>`.**
+A starter board or the designer's finished board supplies its board-level
+Edge.Cuts and rule areas and, at its poses and sides, the parts a
+mechanical brief means:
+
+- mounting holes and spacers (a round hole of 2 mm or more on a part with
+  at most one net, or a footprint named for mounting);
+- parts whose courtyard (else pads) reaches more than 0.3 mm over the
+  board edge;
+- connectors, switches and controls, and indicators, told by the footprint
+  ID and the symbol's library (`Connector_*`, `Button_Switch_*`,
+  `LED_*`, a name with `Conn`, `Receptacle`, `Header`, `FFC`, ...), or by
+  a connector's reference (`J`, `P`, `CN`, `X`) together with a place
+  within 2 mm of the edge;
+- locked footprints, as the designer's statement of a position. A
+  designer also locks a part to keep it under its tracks (a routed
+  board's BGA), and the import cannot tell which: the parts held by the
+  lock alone are in `mechanical_from.held_by_lock_alone` and on stderr,
+  for you to release the ones that are no mechanical parts;
+- the references you name: `--mechanical-hold U1,U4`.
+
+Each held part is native-locked at the donor's pose on the imported
+board, gets an absolute `place` entry and its side in the new
+`constraints.json`, and is in `mechanical_from.locks` with its `reason`.
+`mechanical_from.brief` has one line per held part (`J2 held at 136.999
+94.303 180 on F.Cu: it reaches 2.25 mm over the board edge`). To release
+one, delete its `place` entry in `constraints.json` and import again (the
+second import keeps your constraints and drops the native lock); without a
+new import, delete the entry and also list the reference in `placer.free`
+in `layout.json`. `placer.free` alone does not release a part that has a
+`place` entry.
+`mechanical_from.not_held` lists what could be held and is not, with the
+reason: a mechanical part the kept constraints give no
+pose, a part of the donor that the schematic does not have. A board-only
+mounting hole (unnetted, non-plated) comes along locked even when the
+donor has it unlocked (`retained_board_objects`).
 
 ```sh
 pcb-maker import-kicad-netlist hardware/board.kicad_sch work board \
@@ -387,7 +450,10 @@ pcb-maker layout-kicad-board work board result auto work/layout.json
 ```
 
 The imported project contains schematic-derived pads and nets. Parts
-without a hold are movable. Add `--footprints-from` or `--stackup-from` explicitly
+without a hold are movable. When a `constraints.json` exists already (a
+supplied brief, a second import), it decides: a part is held where it
+gives an absolute `place` entry with a side, and the mechanical parts it
+gives none are listed in `not_held`. Add `--footprints-from` or `--stackup-from` explicitly
 to use a PCB's footprint definitions or fabrication stackup. The
 `mechanical_from` report gives the source and geometry hashes, counts of
 edge items and rule areas, and each locked match's pose, side and applied

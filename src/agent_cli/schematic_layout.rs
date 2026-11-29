@@ -27,7 +27,8 @@ pub(super) const HELP: &str = concat!(
     "  --layout-config FILE   ordinary layout settings. Omit placer.constraints or use constraints.json.\n",
     "  --router-config FILE   ordinary router settings. Default: auto.\n",
     "  --layers N, --footprints-from BOARD, --stackup-from BOARD, --mechanical-from BOARD,\n",
-    "  --mechanical-footprint UUID[=NET], --keep-footprint-clearances\n",
+    "  --mechanical-footprint UUID[=NET], --mechanical-hold REF[,REF...],\n",
+    "  --keep-footprint-clearances\n",
     "                        passed to import-kicad-netlist with the same meanings.\n",
     "  --reference DIR|none, --reuse-routes BOARD, --placement-seed N,\n",
     "  --plane-escape-budget S, --terminal-launch-budget S\n",
@@ -180,6 +181,7 @@ fn arguments(args: Vec<String>) -> Result<Arguments, Failure> {
             | "--footprints-from"
             | "--stackup-from"
             | "--mechanical-from"
+            | "--mechanical-hold"
             | "--mechanical-footprint" => import_options.extend([option.clone(), value.clone()]),
             "--reference"
             | "--reuse-routes"
