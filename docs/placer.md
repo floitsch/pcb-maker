@@ -572,21 +572,29 @@ refinement corrects the estimate by the global route's overflow per part
 (`measured`, every 20 kept moves; `board_placer/measured.rs`,
 [global-route.md](global-route.md)).
 
-Guard: where at least `fixed_share` (0.6) of the footprints are held,
-escape demand is not applied (the share is taken over the placer's parts,
-which also hold the board's obstacles, silkscreen marks among them, all
-fixed: a board with few held footprints and many marks is guarded too.
-Counting footprints only was measured on 2026-11-28 and lost SmartSpin2k's
-panel: [experiments/dense-qfn.md](experiments/dense-qfn.md); on 2026-11-29
-together with "walled pads", a rule that makes a pad row without a via
-site inward need its gap against any part with pads: the sweep subset fell
-7.5 % over three seeds and the panel by half over five, but it missed
-three of the judge's conditions and is not merged:
-[experiments/escape-room.md](experiments/escape-room.md)). On such boards the movable parts are mostly
-passives among held parts, and their nets leave towards the parts they
-belong to whatever the estimate says. Measured: the dense boards' KiCad
-unconnected fell 7 %; the guard recovered the fixed-heavy boards it lost
-(katia 162 to 38).
+A side facing a part without demand towards it costs nothing, with one
+exception, **walled pads** (`escape::walled_pins`): a surface pad in a row
+no track passes (a pad of its footprint beside it closer than a track and
+two clearances) with no via site inward (less than a via and two
+clearances to the footprint's next pad that way: a QFN's ring 0.2 mm off
+its thermal pad, a resistor network). Such a pad has one way out on its
+layer. It leaves through its own side wherever its net goes, and its
+side's channel counts against any part with pads standing there, also one
+without demand towards it or without a counted net at all (a capacitor
+between two pours): the gap must hold the walled pads' tracks. The rules
+are the default class's of the router's configuration (a layout and a
+place check have one; a placement without has no walled pads). Without
+the exception the demand cleared a dense side of the parts with demand and
+left the place at a ring to the parts that close its exits
+([experiments/escape-room.md](experiments/escape-room.md)).
+
+Guard: where at least `fixed_share` (0.6) of the board's footprints are
+held, escape demand is not applied (the board's marks and rule areas,
+which the placer also holds as fixed bodies, do not count). On such
+boards the movable parts are mostly passives among held parts, and their
+nets leave towards the parts they belong to whatever the estimate says.
+Measured: the dense boards' KiCad unconnected fell 7 %; the guard
+recovered the fixed-heavy boards it lost (katia 162 to 38).
 
 ### Ratsnest crossings
 
