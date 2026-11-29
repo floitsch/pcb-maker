@@ -34,12 +34,20 @@ use crate::board_router::{RouteReuseIdentities, read_route_reuse};
 #[derive(Clone, Debug, Serialize)]
 pub struct KiCadIncrementalReuse {
     /// `planned` (while the layout runs), `accepted` (the returned board
-    /// continues the previous one), `fallback` (the layout was redone
-    /// from nothing; `reason` says why) or `skipped` (no part could keep
-    /// its previous pose; `reason`).
+    /// continues the previous one), `fallback` (the returned board was
+    /// laid out from nothing; `reason` says why the continued one was not
+    /// kept or was contested) or `skipped` (no part could keep its
+    /// previous pose; `reason`).
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Which board the layout returned and why, in a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    /// Where the board was laid out both ways (the continued board had
+    /// new KiCad errors): how each stands, as `decide_between` ranks them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compared: Option<KiCadReuseComparison>,
     /// Parts kept at the previous board's poses.
     pub kept_poses: usize,
     /// Of those, the parts the input board had elsewhere.
@@ -51,6 +59,98 @@ pub struct KiCadIncrementalReuse {
     /// The work of the attempt (placement, checks and routes), charged to
     /// the layout's budget also where it fell back.
     pub work_seconds: f64,
+}
+
+/// How a laid out board stands in KiCad's check: whether it is complete
+/// (no unconnected item, no error, parity and ERC clean), its unconnected
+/// items and its DRC errors. Boards rank by these in this order, as a
+/// layout's verdict does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct KiCadLayoutStanding {
+    pub complete: bool,
+    pub unconnected: usize,
+    pub errors: usize,
+}
+
+impl KiCadLayoutStanding {
+    pub(super) fn of(result: &KiCadBoardLayoutResult) -> Option<Self> {
+        result.routed.native.as_ref().map(|native| Self {
+            complete: native.complete,
+            unconnected: native.selected_net_unconnected_items,
+            errors: native.drc_design_violations,
+        })
+    }
+
+    fn rank(&self) -> (bool, usize, usize) {
+        (!self.complete, self.unconnected, self.errors)
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "{}{} unconnected item(s), {} error(s) by KiCad",
+            if self.complete { "complete, " } else { "" },
+            self.unconnected,
+            self.errors
+        )
+    }
+}
+
+/// The two boards of a request laid out both ways (`None`: KiCad did not
+/// check that board, or its layout failed).
+#[derive(Clone, Debug, Serialize)]
+pub struct KiCadReuseComparison {
+    pub continued: Option<KiCadLayoutStanding>,
+    pub from_nothing: Option<KiCadLayoutStanding>,
+}
+
+/// Whether the continued board is returned rather than the one laid out
+/// from nothing, and why in a sentence: the better by `KiCadLayoutStanding`'s
+/// order (complete first, then fewer unconnected items, then fewer
+/// errors), the continued board where they stand alike (it is the one the
+/// request asked for), and the checked one where KiCad checked only one.
+pub(super) fn decide_between(
+    continued: Option<KiCadLayoutStanding>,
+    from_nothing: Option<KiCadLayoutStanding>,
+) -> (bool, String) {
+    match (continued, from_nothing) {
+        (Some(continued), Some(from_nothing)) => {
+            let taken = continued.rank() <= from_nothing.rank();
+            let by = if continued.rank() == from_nothing.rank() {
+                "they stand alike, and the continued board keeps the previous one's parts and copper"
+            } else if continued.complete != from_nothing.complete {
+                "only it is complete"
+            } else if continued.unconnected != from_nothing.unconnected {
+                "it has fewer unconnected items"
+            } else {
+                "it has fewer errors"
+            };
+            (
+                taken,
+                format!(
+                    "the {} is returned: {by} (continued: {}; from nothing: {})",
+                    if taken {
+                        "continued board"
+                    } else {
+                        "board laid out from nothing"
+                    },
+                    continued.text(),
+                    from_nothing.text()
+                ),
+            )
+        }
+        (Some(continued), None) => (
+            true,
+            format!(
+                "the continued board is returned: the layout from nothing gave no board KiCad checked (continued: {})",
+                continued.text()
+            ),
+        ),
+        (None, _) => (
+            false,
+            "the board laid out from nothing is returned: KiCad did not check the continued board"
+                .into(),
+        ),
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -85,7 +185,7 @@ fn same_pose(a: placer::Pose, b: placer::Pose) -> bool {
 /// (`pcb_placer`'s `relaxation_levels`): no halos, the least spacing, the
 /// fine grid, tight bodies inset to the rules' edge clearance, courtyards
 /// that may touch. A pose illegal here is illegal at every level.
-fn last_level(problem: &placer::Problem) -> placer::Relaxation {
+pub(super) fn last_level(problem: &placer::Problem) -> placer::Relaxation {
     placer::Relaxation {
         spacing: problem.min_spacing,
         grid: problem.grid.min(0.1),
@@ -486,6 +586,8 @@ pub(super) fn plan(
         held_by_request: decision.map_or(0, |decision| decision.held_by_request),
         replaced: Vec::new(),
         work_seconds: 0.0,
+        decision: None,
+        compared: None,
     };
     let previous = read_route_reuse(prior)
         .map_err(crate::exit::input_error)?
@@ -655,6 +757,8 @@ pub(super) fn plan(
         held_by_request: decision.held_by_request,
         replaced: decision.replaced,
         work_seconds: 0.0,
+        decision: None,
+        compared: None,
     });
     Ok(Ok(Plan { input, config }))
 }
@@ -903,10 +1007,46 @@ mod tests {
                 why: "its previous pose misses `near` to U3 (4.100 mm)".into(),
             }],
             work_seconds: 0.0,
+            decision: None,
+            compared: None,
         };
         assert_eq!(
             decision_line(&report),
             "layout: reuse: 75 part(s) keep their previous poses (0 of them moved back to them), 21 held by the request, 1 placed anew: Y1 (its previous pose misses `near` to U3 (4.100 mm))"
+        );
+    }
+
+    #[test]
+    fn the_better_board_is_returned_and_the_continued_one_on_a_tie() {
+        let standing = |complete, unconnected, errors| {
+            Some(KiCadLayoutStanding {
+                complete,
+                unconnected,
+                errors,
+            })
+        };
+        let taken = |continued, from_nothing| decide_between(continued, from_nothing).0;
+        // A complete board beats any incomplete one.
+        assert!(!taken(standing(false, 0, 2), standing(true, 0, 0)));
+        assert!(taken(standing(true, 0, 0), standing(false, 0, 1)));
+        // Then KiCad's unconnected items, before the errors: the trial of
+        // 2026-11-29 (2 against 9) and a continued board with errors.
+        assert!(taken(standing(false, 2, 0), standing(false, 9, 0)));
+        assert!(taken(standing(false, 0, 2), standing(false, 3, 0)));
+        assert!(!taken(standing(false, 4, 0), standing(false, 3, 5)));
+        // Then the errors.
+        assert!(!taken(standing(false, 3, 2), standing(false, 3, 0)));
+        assert!(taken(standing(false, 3, 1), standing(false, 3, 2)));
+        // Alike: the continued board.
+        assert!(taken(standing(false, 3, 2), standing(false, 3, 2)));
+        // A board KiCad did not check is not returned over a checked one.
+        assert!(taken(standing(false, 7, 0), None));
+        assert!(!taken(None, standing(false, 7, 0)));
+        assert!(!taken(None, None));
+        let (_, why) = decide_between(standing(false, 0, 2), standing(false, 3, 0));
+        assert_eq!(
+            why,
+            "the continued board is returned: it has fewer unconnected items (continued: 0 unconnected item(s), 2 error(s) by KiCad; from nothing: 3 unconnected item(s), 0 error(s) by KiCad)"
         );
     }
 }

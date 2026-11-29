@@ -32,6 +32,10 @@ pub(super) struct Warmed {
 
 pub(super) struct Trial {
     pub accepted: Option<Warmed>,
+    /// A continuing layout's board that is kept although KiCad finds new
+    /// errors on it (which ones): the layout from nothing is laid out as
+    /// well and the better of the two returned (`Standing`).
+    pub contested: Option<String>,
     pub evidence: KiCadRouteReuse,
     pub placement: KiCadRouteReusePlacement,
 }
@@ -51,6 +55,65 @@ pub(super) fn write_evidence(
     routed.route_reuse = Some(evidence);
     let report = serde_json::to_vec_pretty(routed).map_err(|error| error.to_string())?;
     write_atomically(&directory.join("board-router.json"), &report)
+}
+
+/// Before a layout continues the board at `prior`: KiCad's schematic
+/// parity of the input, one check of a copy of the project. Findings that
+/// say the board's footprints, pads or nets differ from the schematic
+/// block the continuation (`parity_blocks_route_reuse`): said here,
+/// before anything is placed, with the fix, and the board is laid out
+/// from nothing without a trial. Returns the check's work and, where the
+/// input is blocked, why and the trial's report for the layout's. No work
+/// and no block where the check cannot run (the trial then says why
+/// itself).
+pub(super) fn parity_block(
+    source_directory: &Path,
+    board_id: &str,
+    output_directory: &Path,
+    prior: &Path,
+    router_config: &KiCadBoardRouterConfig,
+) -> (f64, Option<(String, KiCadRouteReuse)>) {
+    if router_config.skip_native_verification {
+        return (0.0, None);
+    }
+    let Ok(previous) = read_route_reuse(prior) else {
+        return (0.0, None);
+    };
+    // KiCad checks a copy: the source project is the agent's.
+    let copy = {
+        let mut name = output_directory.as_os_str().to_owned();
+        name.push(".reuse-parity");
+        PathBuf::from(name)
+    };
+    let _ = fs::remove_dir_all(&copy);
+    let parity = copy_directory_tree(source_directory, &copy).and_then(|()| {
+        crate::board_router::route_reuse_parity_block(
+            &copy,
+            board_id,
+            &copy.join("reuse-parity-drc.json"),
+        )
+    });
+    let _ = fs::remove_dir_all(&copy);
+    let Ok(parity) = parity else {
+        return (0.0, None);
+    };
+    let work =
+        super::setup::kicad_check_seconds(source_directory, board_id, router_config).unwrap_or(0.0);
+    let Some(blocking) = crate::verdict::parity_reuse_blocking(&parity) else {
+        return (work, None);
+    };
+    let reason = format!("KiCad found schematic parity issues in the current input ({blocking})");
+    eprintln!(
+        "layout: reuse: blocked before the run: {reason}. A board that does not match its schematic is not continued: the previous board's parts and copper are not kept and the board is laid out from nothing. Fix: {}; then run again to continue the previous board",
+        crate::verdict::parity_reuse_fix(&parity)
+    );
+    (
+        work,
+        Some((
+            reason.clone(),
+            KiCadRouteReuse::blocked_by_parity(&previous, parity, reason),
+        )),
+    )
 }
 
 /// Try previous coordinates for unheld footprints with the same footprint
@@ -183,9 +246,20 @@ fn offered_placement(
     }
     let illegal = illegal_parts(original, &lowered.problem.poses);
     if !illegal.is_empty() {
+        // The poses are judged with the halos and spacing the new
+        // placement was made with. A previous board placed at a later
+        // relaxation level (smaller halos) fails that wholesale without
+        // any part being in another's way: in the trial of 2026-11-29 the
+        // previous board had halos of 0.5, the new placement 1.0, and 77
+        // parts "conflicted" where 6 did at the placer's tightest level.
+        let mut tightest = original.problem.clone();
+        super::incremental::last_level(&original.problem).apply(&mut tightest);
+        let at_tightest =
+            placer::legal::illegal_components(&tightest, &lowered.problem.poses).len();
         return Err(format!(
-            "previous poses conflict with the current board geometry ({})",
-            illegal.join(", ")
+            "at their previous poses {} part(s) are closer to another part, the edge or a keep-out than the spacing and halos the new placement was made with allow ({}); {at_tightest} of them also at the placer's tightest spacing (bodies that overlap, a part off the board)",
+            illegal.len(),
+            shown(&illegal, 8)
         ));
     }
     relaxation.apply(&mut lowered.problem);
@@ -278,7 +352,7 @@ pub(super) fn try_reuse(
                 // Every previous pose at once did not fit: the trial goes
                 // on with the placement just made, and says so.
                 eprintln!(
-                    "layout: reuse: the previous poses are not taken ({reason}); the trial keeps the copper of the nets whose pads the new placement left in place"
+                    "layout: reuse: the previous poses are not taken together ({reason}): the parts stay where the new placement put them, and the trial keeps the copper of the nets whose pads lie as before"
                 );
                 placement.reason = Some(reason);
                 None
@@ -319,6 +393,7 @@ pub(super) fn try_reuse(
     };
     let mut trial = Trial {
         accepted: None,
+        contested: None,
         evidence,
         placement,
     };
@@ -524,10 +599,14 @@ pub(super) fn try_reuse(
         }
     };
     ledger.checks.add(routed.kicad_checks_charged);
+    if incremental.is_some() {
+        route_on(ctx, ledger, &router, &scratch, &routed_dir, &mut routed)?;
+    }
     let router_open = crate::board_router::router_open(&routed);
-    // A side trial is kept only complete. A continuing layout's board may
-    // leave open what the previous board left open: KiCad's count on it
-    // must not exceed KiCad's count on the previous board.
+    // A side trial is kept only complete. A continuing layout's board is
+    // kept with what it leaves open, named: the layout from nothing has
+    // the same room to route in, and where both were laid out for the
+    // same request it ended with more open (`docs/agents/reuse.md`).
     let review = if ctx.wall_passed() || (incremental.is_none() && router_open != 0) {
         Err("the reuse trial did not route every connection within the layout budget".into())
     } else {
@@ -577,14 +656,16 @@ pub(super) fn try_reuse(
         eprintln!(
             "layout: reuse: the routed trial has {open} unconnected item(s) by KiCad, the previous board {previous_open}"
         );
-        if previous_open == 0 {
-            return Err(format!(
-                "the previous board was complete and the trial leaves {open} unconnected item(s)"
-            ));
-        }
-        trial
+        let kept_worse = trial
             .evidence
-            .check_kept_nets(&before_report, &trial_report)?;
+            .note_added_unconnected(&before_report, &trial_report)?;
+        if !kept_worse.is_empty() {
+            eprintln!(
+                "layout: reuse: {} net(s) that kept their copper have more unconnected items than on the previous board ({}): a pad of theirs moved or lost its contact",
+                kept_worse.len(),
+                shown(&kept_worse, 8)
+            );
+        }
         trial.evidence.compare_drc_allowing(
             &baseline_report,
             &trial_report,
@@ -598,22 +679,11 @@ pub(super) fn try_reuse(
     let reason = match review {
         Err(reason) => Some(reason),
         // A side trial is kept only without any new finding. A continuing
-        // layout's board is refused for new errors, as a layout's verdict
-        // counts them: an unfinished route's warnings (a dangling stub at
-        // an open connection, a fill island) come with any route of the
+        // layout's board with new errors, as a layout's verdict counts
+        // them, is kept for the comparison with the layout from nothing
+        // (`contested`); an unfinished route's warnings (a dangling stub
+        // at an open connection, a fill island) come with any route of the
         // board and are reported (`new_findings`).
-        Ok(()) if incremental.is_some() && !trial.evidence.new_error_findings.is_empty() => {
-            Some(format!(
-                "the reuse trial adds KiCad errors ({})",
-                trial
-                    .evidence
-                    .new_error_findings
-                    .iter()
-                    .map(|(kind, count)| format!("{kind} {count}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        }
         Ok(()) if incremental.is_none() && !trial.evidence.new_findings.is_empty() => {
             Some("the reuse trial adds native findings".into())
         }
@@ -626,6 +696,19 @@ pub(super) fn try_reuse(
         ledger.work += routed.work_seconds;
         reject(&mut trial, reason);
         return Ok(trial);
+    }
+    if incremental.is_some() && !trial.evidence.new_error_findings.is_empty() {
+        let errors = trial
+            .evidence
+            .new_error_findings
+            .iter()
+            .map(|(kind, count)| format!("{kind} {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!(
+            "layout: reuse: the continued board adds KiCad errors ({errors}): the board is also laid out from nothing and the better of the two returned"
+        );
+        trial.contested = Some(format!("the continued board adds KiCad errors ({errors})"));
     }
     trial.evidence.status = "accepted".into();
     trial.evidence.reason = None;
@@ -646,7 +729,7 @@ pub(super) fn try_reuse(
             .evidence
             .previous_unconnected
             .map_or(String::new(), |before| format!(
-                " ({before} on the previous board; no net that kept its copper has more)"
+                " ({before} on the previous board)"
             )),
         if rerouted_open == 0 {
             String::new()
@@ -719,6 +802,91 @@ pub(super) fn try_reuse(
         prepublished_fill,
     });
     Ok(trial)
+}
+
+/// A continuing layout's route goes on while KiCad finds connections
+/// open on its board (`routed`, in `directory`): route mode's ladder on
+/// that board with every track on it kept, each pass with the continuing
+/// route's share of the work left, kept where KiCad finds fewer open than
+/// before. It ends at a complete board, at the first pass that gains
+/// nothing, or where the work left pays for no pass beside the report's
+/// repairs (`additive_repair::reserve`). What a layout's final ladder is
+/// to its own board (`ladder::final_steps`), on kept copper. The passes'
+/// work joins `routed.work_seconds`.
+fn route_on(
+    ctx: &LayoutContext,
+    ledger: &mut WorkLedger,
+    router: &KiCadBoardRouterConfig,
+    scratch: &Path,
+    directory: &Path,
+    routed: &mut KiCadBoardRouterResult,
+) -> Result<(), String> {
+    let reserve = super::additive_repair::reserve(ctx, true) + 2.0 * ctx.check_seconds;
+    let next = scratch.join("trial-next");
+    loop {
+        let current = ladder::quality(routed, directory);
+        let open = routed
+            .native
+            .as_ref()
+            .map(|native| native.selected_net_unconnected_items);
+        if open.is_none_or(|open| open == 0) || !routed.cut.is_empty() || ctx.wall_passed() {
+            return Ok(());
+        }
+        let left = ledger.left(ctx.work_deadline) - routed.work_seconds - reserve;
+        let budget = INCREMENTAL_ROUTE_SHARE * left;
+        if budget < route_on_floor(ctx.check_seconds) {
+            eprintln!(
+                "layout: reuse: {} unconnected item(s) by KiCad and {left:.0} s of work left beside the report's repairs: no further route pass",
+                open.unwrap_or(0)
+            );
+            return Ok(());
+        }
+        eprintln!(
+            "layout: reuse: {} unconnected item(s) by KiCad: the route goes on on the routed board, its tracks kept ({budget:.0} s of work at most)",
+            open.unwrap_or(0)
+        );
+        let mut config = router.clone();
+        config.ladder_budget_seconds = Some(budget / 1.05);
+        config.kicad_check_top = Some(KICAD_CHECK_TOP);
+        config.solid_starved_thermals = Some(false);
+        config.kicad_kept = Some(ladder::kept_standing(routed, current));
+        config.route_reuse_capture_refill = false;
+        let _ = fs::remove_dir_all(&next);
+        let pass = route_kicad_board(directory, ctx.board_id, &next, &config)?;
+        ledger.checks.add(pass.kicad_checks_charged);
+        let work = routed.work_seconds + pass.work_seconds;
+        let quality = ladder::quality(&pass, &next);
+        let gained = (pass.native.is_some() || ctx.router_config.skip_native_verification)
+            && quality < current;
+        eprintln!(
+            "layout: reuse: the pass left {} open ({} before), work {:.0} s: {}",
+            quality.0,
+            current.0,
+            pass.work_seconds,
+            if gained {
+                "its board is kept"
+            } else {
+                "the board before it stays"
+            }
+        );
+        if gained {
+            fs::remove_dir_all(directory).map_err(|error| error.to_string())?;
+            fs::rename(&next, directory).map_err(|error| error.to_string())?;
+            *routed = pass;
+        } else {
+            let _ = fs::remove_dir_all(&next);
+        }
+        routed.work_seconds = work;
+        if !gained {
+            return Ok(());
+        }
+    }
+}
+
+/// The least work a further route pass is started with: a probe, an
+/// attempt and KiCad's checks of two boards.
+fn route_on_floor(check_seconds: f64) -> f64 {
+    20.0 + 2.0 * check_seconds
 }
 
 /// Why prior nets were not offered, `reason count` each.
@@ -820,7 +988,11 @@ mod tests {
             [13.005814, 10.0]
         );
         let off_board = parse(&encode(&old("-2")).replace("(at 7 10)", "(at -8 10)")).unwrap();
-        assert!(matches!(proposed(&off_board), Err(reason) if reason.contains("board geometry")));
+        let reason = proposed(&off_board).err().unwrap();
+        assert_eq!(
+            reason,
+            "at their previous poses 2 part(s) are closer to another part, the edge or a keep-out than the spacing and halos the new placement was made with allow (C1, U1); 2 of them also at the placer's tightest spacing (bodies that overlap, a part off the board)"
+        );
         let proposal = proposed(&old("13")).unwrap().unwrap();
         let accepted = proposal.problem;
         assert_eq!(proposal.moved, 1);

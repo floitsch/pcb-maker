@@ -41,7 +41,7 @@ The environment variables are indexed in the hand-over
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
 | [Placer settings](#placer-settings) | 39 | 29 | 10 | 39 | 23 |
 | [Placer settings: tuning](#placer-settings-tuning) | 24 | 24 | 0 | 24 | 22 |
-| [Layout settings](#layout-settings) | 18 | 13 | 5 | 18 | 8 |
+| [Layout settings](#layout-settings) | 19 | 13 | 6 | 19 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
 | [Layout settings: swappable entries](#layout-settings-swappable-entries) | 3 | 3 | 0 | 3 | 1 |
 | [Layout settings: free_dimension](#layout-settings-free_dimension) | 11 | 11 | 0 | 11 | 3 |
@@ -476,6 +476,7 @@ The layout config file of `layout-kicad-board`: the settings an agent sets. Unkn
 |---|---|---|---|---|
 | `reuse_routes` (internal) | `Option<PathBuf>` | unset (internal) | - | A previous board named by the command for a guarded reuse trial. |
 | `incremental_reuse` (internal) | `Option<KiCadIncrementalReuse>` | unset (internal) | - | What a layout continuing the previous board (`reuse_routes`) decided about its parts (`incremental::plan`): `planned` while that layout runs, `fallback` or `skipped` in the layout from nothing that follows, for its report. |
+| `refused_reuse` (internal) | `Option<Box<crate::board_router::KiCadRouteReuse>>` | unset (internal) | - | In the layout from nothing after a continuing layout whose board was not kept: that trial's report, for this layout's. No second trial runs on the new placement. |
 | `body_near_inferred_spacing` (internal) | `bool` | `false` (internal) | - | Inferred body spacing can use the usual courtyard model for a trial. |
 | `plane_escape_budget` (internal) | `Option<f64>` | unset (internal) | - | Work explicitly reserved by the CLI from the declared total. `total_seconds` is the remaining budget for the ordinary layout. |
 | `terminal_launch_budget` (internal) | `Option<f64>` | unset (internal) | - | Work reserved from the declared total for one diagnosed pad-launch retry. |

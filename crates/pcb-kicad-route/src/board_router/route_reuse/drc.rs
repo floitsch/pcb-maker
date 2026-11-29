@@ -57,7 +57,7 @@ fn findings<'a>(report: &'a Value, field: &str) -> Result<&'a [Value], String> {
 /// fields with its symbol's (KiCad's `footprint_symbol_field_mismatch`: a
 /// description or a value spelled differently) says nothing about a pad's
 /// net and does not. Every other type blocks, also one unknown here.
-fn parity_blocks_reuse(kind: &str) -> bool {
+pub(crate) fn parity_blocks_reuse(kind: &str) -> bool {
     kind != "footprint_symbol_field_mismatch"
 }
 
@@ -96,7 +96,7 @@ fn unconnected_by_net(report: &Value) -> Result<BTreeMap<String, usize>, String>
 
 /// A net's name without the sheet's slash, as the pads' and KiCad's
 /// reports' names are compared here.
-fn bare(net: &str) -> &str {
+pub(super) fn bare(net: &str) -> &str {
     net.strip_prefix('/').unwrap_or(net)
 }
 

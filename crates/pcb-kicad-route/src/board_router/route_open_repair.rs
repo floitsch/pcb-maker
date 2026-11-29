@@ -303,7 +303,14 @@ pub(super) fn after_ladder(
             .map(|native| KiCadRouteOpenRepair::skipped(native, "wall_guard_expired"))
     } else {
         let left = (ladder.ladder_budget - ladder.work).max(0.0);
-        repair_route_opens(result, directory, board_id, config, left)?
+        repair_route_opens(
+            result,
+            directory,
+            board_id,
+            config,
+            left,
+            ladder.check_charge,
+        )?
     };
     let Some(repair) = repair else {
         return Ok(false);
@@ -327,6 +334,7 @@ pub(super) fn repair_route_opens(
     board_id: &str,
     config: &KiCadBoardRouterConfig,
     work_left: f64,
+    check_seconds: f64,
 ) -> Result<Option<KiCadRouteOpenRepair>, String> {
     let Some(before) = result
         .native
@@ -357,8 +365,12 @@ pub(super) fn repair_route_opens(
     let mut budget = LayoutRepairBudget {
         router: config,
         available_seconds: work_left.max(SEARCH_FLOOR_SECONDS),
-        // Route mode counts KiCad's checks as no work (`checks_charged`).
-        check_seconds: 0.0,
+        // Route mode counts KiCad's checks as no work; a route inside a
+        // layout (a reuse trial) counts each at the ladder's charge, so
+        // the repair's checks stay within what the ladder left. Counted as
+        // nothing there until 2026-11-29, a trial of 19 s of work ended at
+        // 96 s, 71 s of them the repair's fourteen checks.
+        check_seconds,
         native_checks: 0,
         search_work_seconds: 0.0,
         branch_fill_reserve_checks: Some(0),
@@ -702,7 +714,7 @@ mod tests {
         // its reason: no search, no KiCad check, the board untouched.
         let mut off = config.clone();
         off.tuning.post_route_repairs = Some(false);
-        let skipped = repair_route_opens(&mut result, &directory, "board", &off, 0.0)
+        let skipped = repair_route_opens(&mut result, &directory, "board", &off, 0.0, 0.0)
             .unwrap()
             .unwrap();
         assert_eq!(skipped.status, "skipped");
@@ -720,7 +732,7 @@ mod tests {
         );
         assert!(!directory.join("open-repair.json").exists());
         // No work left: the floor still searches.
-        let repair = repair_route_opens(&mut result, &directory, "board", &config, 0.0)
+        let repair = repair_route_opens(&mut result, &directory, "board", &config, 0.0, 0.0)
             .unwrap()
             .unwrap();
         assert_eq!(repair.status, "accepted", "{repair:?}");
@@ -747,7 +759,7 @@ mod tests {
         assert!(disk.starts_with(pcb.strip_suffix(')').unwrap()));
         // A board KiCad finds connected has nothing to repair.
         assert!(
-            repair_route_opens(&mut result, &directory, "board", &config, 0.0)
+            repair_route_opens(&mut result, &directory, "board", &config, 0.0, 0.0)
                 .unwrap()
                 .is_none()
         );

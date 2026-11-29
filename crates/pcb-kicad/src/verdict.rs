@@ -40,6 +40,10 @@ mod invalid_padstack;
 mod mask_opening;
 mod outlines;
 mod parity;
+pub(crate) use parity::{
+    REUSE_BLOCK as PARITY_REUSE_BLOCK, reuse_blocking as parity_reuse_blocking,
+    reuse_fix as parity_reuse_fix,
+};
 mod retry;
 mod via_cost;
 mod via_in_pad;
@@ -3755,6 +3759,12 @@ fn next_actions(
         .as_ref()
         .filter(|native| native.schematic_parity > 0)
     {
+        actions.extend(parity::reuse_block(
+            native,
+            facts.route_reuse.as_ref().is_some_and(|reuse| {
+                reuse.status == "fallback" && !reuse.baseline_schematic_parity_by_type.is_empty()
+            }),
+        ));
         actions.extend(parity::actions(
             native,
             facts.outputs.get("drc").map_or("drc.json", String::as_str),
@@ -3764,6 +3774,19 @@ fn next_actions(
         .native
         .as_ref()
         .map_or(facts.unconnected_terminals, |native| native.unconnected);
+    // A layout that continued a previous board and left connections open
+    // says which board it returned and why, and what lays the board out
+    // from nothing (`KiCadIncrementalReuse::decision`).
+    if open > 0
+        && let Some(decision) = facts
+            .route_reuse
+            .as_ref()
+            .and_then(|reuse| reuse.incremental.as_ref())
+            .filter(|plan| plan.status == "accepted")
+            .and_then(|plan| plan.decision.as_ref())
+    {
+        actions.push(format!("--reuse-routes: {decision}"));
+    }
     // A search at under half the reference's rate whose first route took
     // the whole budget (no move, no final ladder ran): the rate decided
     // the open connections, and its action comes before them (trial 5's
@@ -10722,12 +10745,18 @@ mod tests {
         complete.input_warnings = facts.input_warnings[..2].to_vec();
         let verdict = judge(&complete);
         assert_eq!(verdict.status, KiCadRunStatus::Complete);
-        assert_eq!(verdict.next_actions.len(), 4, "{:#?}", verdict.next_actions);
+        assert_eq!(verdict.next_actions.len(), 5, "{:#?}", verdict.next_actions);
+        // A parity finding about a pad's net keeps a later run from
+        // continuing this board: said first, with the fix.
+        assert_eq!(
+            verdict.next_actions[0],
+            "schematic parity findings block --reuse-routes (net_conflict 1): a run that continues this board with --reuse-routes lays it out from nothing while they stand. Fix: for the other types, correct the schematic or update the board from it (KiCad's Update PCB from Schematic, or the import again); `pcb-maker drc-kicad-board` lists them under schematic_parity and shows when none is left"
+        );
         assert!(
-            verdict.next_actions[0]
+            verdict.next_actions[1]
                 .starts_with("review the footprint and schematic pin mapping for U1:31")
         );
-        assert!(verdict.next_actions[1..].iter().all(
+        assert!(verdict.next_actions[2..].iter().all(
             |action| action.starts_with(INPUT_TAG) || action.starts_with(INPUT_HELD_REVIEW_TAG)
         ));
     }

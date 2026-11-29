@@ -1728,10 +1728,19 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     facts.board_mark_overlaps = result.labels.overlaps.clone();
     // Nothing ran after the first route: no move, no final ladder, nothing
     // stopped or cut it (trial 5's SmartSpin2k: the verdict said neither).
+    // (A layout that continued a previous board has no moves and no final
+    // ladder by design: its route went on on the kept copper, and a larger
+    // budget is not what it lacked.)
+    let continued = result
+        .route_reuse_placement
+        .as_ref()
+        .and_then(|placement| placement.incremental.as_ref())
+        .is_some_and(|plan| plan.status == "accepted");
     facts.first_route_only = result.moves.is_empty()
         && result.final_ladder_budget_seconds.is_none()
         && !result.stopped_after_first_route
-        && result.cut.is_empty();
+        && result.cut.is_empty()
+        && !continued;
     if result.first_unconnected_terminals > 0 && facts.first_route_only {
         facts.first_route_spent = Some([result.first_route_work_seconds, result.total_seconds]);
     }
