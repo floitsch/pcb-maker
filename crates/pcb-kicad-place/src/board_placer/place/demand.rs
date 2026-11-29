@@ -27,7 +27,7 @@ pub(super) fn add_routing_demand(
         && fixed_share >= guard
     {
         eprintln!(
-            "placer: escape demand not applied: {fixed} of {} footprints fixed ({:.2}, the guard {guard})",
+            "placer: escape demand not applied: {fixed} of the placer's {} bodies are fixed (share {:.2}, the guard {guard}); its bodies are the board's parts and the board marks and rule areas it keeps clear of, which count as fixed",
             lowered.problem.components.len(),
             fixed_share
         );

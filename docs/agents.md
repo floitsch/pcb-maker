@@ -830,7 +830,8 @@ placed after it. What you can influence, by the code since 2026-11-04:
   the cell's depth and at least a quarter of its width remains within the
   cell along the edge. The board outline, cutouts and clearance still
   apply to every proposed pose.
-- `describe-kicad-board` lists each footprint's `uuid` and position, and
+- `describe-kicad-board` lists each footprint's `uuid` and its place
+  (`at`: `[x, y, angle]`, mm and degrees), and
   `panel_copies.copies[]` each copy's region and its references in the
   first copy's order: the r-th reference of every copy is the same part.
   A panel's frames, tabs and V-cuts take no parts ([placer.md](placer.md),
@@ -1490,6 +1491,24 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     threads and the placer's seed pool (default: every core), for a
     machine shared with other work; the result does not depend on it (the
     budgets count work), only the wall clock does.
+  - **Progress.** While a layout runs, `<out-dir>/status.json` says where
+    it is; a route's output directory appears only at the end, so its file
+    is `<out-dir>.status.json` beside the output and moves to
+    `<out-dir>/status.json` when the route is done. It holds `state`
+    (`running`, `done`, `failed`), `phase` and `phase_started`, `step`
+    (the ladder's: `3 rungs side by side`), `waiting` (what the run waits
+    for outside its work: the machine's memory ledger while other runs
+    hold the memory; `null` otherwise), `work_seconds` of
+    `work_budget_seconds` (work units, as the budgets; between two phases
+    a lower bound), `attempts_judged`, `first_route_router_open_terminals`,
+    `best_attempt` (the ladder's best so far: `kicad_unconnected_items`
+    where KiCad checked it, `router_unconnected_terminals`,
+    `ranking_count`, `counted_by`), `started`, `updated` and `pid`. The
+    file is rewritten whole at each phase change, each ladder step and
+    each attempt judged, and every 30 s otherwise (then only `updated`
+    moves: a file that stopped moving is a run that stopped). The log has
+    a `layout:` or `route:` line at the same points; `grep '^layout:'`
+    follows a layout. A `free_dimension` search writes no status file.
 
 ### Pre-routed nets: keep what is routed
 
@@ -1810,7 +1829,28 @@ cache. Choose a new `PCB_MAKER_CACHE_DIR` to start a fresh cache.
 
 Every run of `route-kicad-board`, `layout-kicad-board`,
 `place-kicad-board` and `fab-kicad-board` ends with an exit code and a
-verdict that say the same. `pcb-maker --help` and `pcb-maker <command> --help` list them too.
+verdict that say the same. `pcb-maker --help` describes the exit codes; a
+command's own help names them in one line.
+
+**The printed list.** Stdout ends with the `verdict:` line and `next:`
+lines made from `next_actions`: ranked (what must be settled before
+anything else, then what decides the verdict and its levers, then
+quality, then reviews), each cut near 160 characters, the lines of one
+kind merged into one with their count (`4 pours are in many pieces: ...`),
+and everything the input brought along on parts and marks the run does
+not move folded into one last `next: nothing to do: N findings are the
+input's own: ...`. A line that was cut or merged ends with the entries
+that have the full text: `(next_actions[3])`, `(next_actions[7-10])`,
+`(next_actions[0,13,14])` index `next_actions` in `verdict.json`.
+`drc-kicad-board` prints its lines the same way and stores the full
+ones as `next_actions` in its report.
+
+**Where to start in `verdict.json`.** `status`, `exit_code` and `reason`;
+then `kicad_unconnected_items` (KiCad's unconnected items, the verdict's
+count; `unconnected_terminals` and `open_connections` are the router's
+own counts), `new_findings`, `constraints_missed`, `unplaced` and `cut`;
+then `next_actions`. The other keys are the evidence the next actions
+name.
 
 | Exit | `verdict.status` | Meaning | What to do |
 | --- | --- | --- | --- |
@@ -1823,8 +1863,8 @@ verdict that say the same. `pcb-maker --help` and `pcb-maker <command> --help` l
 
 A process killed by a signal (a harness's timeout, out of memory) has no
 verdict; its exit status is the signal's (128 + n in a shell). Its output
-directory holds no report either: route mode routes into
-`<output>.partial` and renames it to the output when it is done, the
+directory holds no report either: route mode routes into a hidden
+staging directory beside the output and renames it to the output when it is done, the
 report written last, and the verdict and the report are each written
 whole (a temporary file renamed into place), so a killed run's best
 attempt so far cannot pass for a result. Errors and incomplete results
@@ -2195,7 +2235,7 @@ A finished run also carries it as `verdict` in its report:
 | `pour_work_seconds`, `lattice_work_seconds` | `route-kicad-board`: the parts of `work_seconds` that are the pour analyses and fill probes (every phase's: the negotiation's pour refresh, the clean-up's and the via reduction's pour checks, the manual spokes) and the routers' lattice builds with the board's lowerings, each modelled from what it counted, the same on every machine; the rest is search. Since 2026-10-21 route mode's budget counts all of them (a 30 s budget used to buy 30 s of search and leave the pour work, up to 47 s on a panel, on top). |
 | `skipped` | Steps of the router's attempt ladder that did not run while the board was incomplete, with why (`the narrow-signal step (signals at 0.15 mm) did not run: the ladder's budget was used (ladder_budget_seconds)`). |
 | `outputs` | Absolute paths: `project`, `board`, `drc`, `report`, `verdict`, `placement`. |
-| `next_actions` | What to do next, factual, in this order (since 2026-11-04; before, the input's own observations led the list on all three boards of trial 4): (1) on a panel whose parts' boards nothing tells (`sub_boards.unassigned`), the call for `--reference` (since 2026-10-27); (2) the input check's and the placement's warnings about what you gave (a keepout over a held part, a `keep_whole` region, a value below the project's minimum, a missing kicad-cli where the run went on without it, copper on a layer the stack lacks); (3) what this run left to act on: parts without a place and the outline to try, the wall clock's cut, a search at under half the reference's rate whose first route took the whole budget (below), open connections (where nets fought, which pads no track enters, the nets KiCad finds unconnected, what the evidence for density is, below) followed by the hot spot with the parts nearest it, a search at a loaded machine's rate, pads no via fits, starved thermals, the new DRC errors by type (the largest four each with KiCad's rule, the nets or items, and the setting or step for that type), constraints missed, the project's rules the router does not keep, parts on the board's texts, silkscreen fields without a clean spot, pours in many pieces, decoupling, the reference's capped or failed check, a skipped KiCad check, the steps that did not run; (4) last, the input's own observations, each starting with `nothing to do (the input's): ` (its tag: nothing this run did or can change; a complete run can still carry schematic parity review actions): fixed parts on the board's own texts and silkscreen graphics, fixed parts on top of each other, the findings within one footprint (`footprint_findings`) and the input's own (`input_findings`), and with `--reference` the reference's findings between two nets that the release still refuses. Observations of one kind that repeat per part fold into one line at the first one's place (since 2026-11-04; the Quanta75's four lines of fixed parts on its texts, Batch_1's three of overlapping fixed parts): `nothing to do (the input's): 4 fixed parts lie on 12 of the board's texts and silkscreen graphics (6.25u stabilizer on 8, J3 on 2, SW42 on 1, M2.5 on 1): all stay where the input put them (input_observations has each part's marks)`, `3 pairs of fixed parts overlap (C8 and U2 (courtyards), C16 and U2 (courtyards), M1 and U2): ...`, the first five named and the rest counted (`and 7 more`); a name that repeats (a panel's copies share their references) is named once with its count (`C2 and U1 (courtyards) 9 times`; since 2026-11-04, trial 5's SmartSpin2k named "C2 and U1 (courtyards)" five times). Only pads on each other cost a connection: an overlap of courtyards or bodies alone (parts under a socket or module on purpose: jetson-nano-baseboard's 36 parts under its SO-DIMM socket) says its pads are apart and that it costs none (since 2026-11-04, trial 5; it said their pads "cannot both be connected"). **Open connections in a layout**: the placement is the layout's, so `inspect-routing-run --reference`'s `reference.connected` (the designer's route on the designer's placement) is no evidence for it; the action says so, with KiCad's unconnected items on the designer's board where the reference was checked, and the layout's own routes of its placement (the footprint moves tried and kept, `moves`); in route mode (the input's placement) the designer's route is the evidence, as before. **The rate first** (since 2026-11-04): where a layout searched at under half the reference's rate and nothing ran after its first route (no move, no final ladder, nothing cut), the rate's action leads the open connections and says so: `this run searched at 0.39 of the reference's rate ...; the placement and the first route used 1502 of the 1500 s of work the layout's budget counts (total_seconds), so no move and no final ladder ran` (trial 5's SmartSpin2k: 475 unconnected so, 51 at the reference's rates; the action came third, after the hot spot). At a rate that is no reason the open connections' action says it instead (`connections are open (the placement and the first route used ...: a larger total_seconds in the layout config gives them their time)`). **The hot spot** (since 2026-11-04): the worst of `diagnostics.hot_spots` on an open net (else the worst), its layer, point and open nets, the tile's pads on them (else on the nets in conflict; up to four, `REF:NUMBER (x, y)` in mm, the rest in `diagnostics.hot_spots[i].pads`) and the other nets still in conflict there (since 2026-11-05; the remapper trial's hot spots had no object links), and the five parts nearest its point on its layer, each with its side and the distance from the point to what of it is on that layer (`over it` inside): its pads on the layer (a through-hole pad on every layer) and, on an outer layer, its body (courtyard, else the pads' box) when it lies on that side, so that a key switch on the front over a back-side MCU's hot spot counts by its pins only: `hot spot 2 (diagnostics.hot_spots[2]: B.Cu at 202.75, 149.46, on the open nets +1V1; their pads in its tile U1:23 (202.70, 149.50); in conflict there with +3V3): the parts nearest it on B.Cu are C16 (back, 0.7 mm), U1 (back, 0.8 mm), ...`, then what moves them (in a layout `place`, `apart` or a `keepout`; in route mode the input). Where KiCad names an unconnected item on one of the hot spot's open nets, that open link leads the action (the one of those nets' items nearest the hot spot), whose far end may lie elsewhere, with a `near` to paste (since 2026-11-04; trial 5's jetson: R8, 10.4 mm from J1:11, was not among J1's neighbours): `KiCad's open link on Display/TMDS_D0_C_N runs from J1:11 to R8:2, 10.6 mm apart (its unconnected item). To bring R8:2 closer to J1:11, add {"minimize":true,"pad":"2","part":"R8","pin_of":"J1:11"} to constraints.json's near list`: the free part of the two (of two free ones the one with fewer pads) to the other's pin; with both fixed it says so; in route mode the input to change. The hot spot follows with its distance to the link's nearer end (`; hot spot 0 (...) lies 0.4 mm from J1:11: the parts nearest it ...`); farther than 5 mm it is said to be where nets fought, not where this connection is missing, and its parts are not offered (the eval study of 2026-11-24: USB_Keypad's hot spots lay 16 mm from its open item and read as its cause). Without an open link (no hot spot on an open net, or KiCad's item is no pad pair) the hot spot gets its distance to the nearest end of KiCad's unconnected items (zones' items left out) the same way (SUMEC_MK_IV's worst hot spot, 20 mm from the nearest open item, led its open connections). Where the board file holds several separate outlines, a line before the open connections' says how many of KiCad's unconnected items join copper on two of them (`board_outlines`). **Starved thermals** name the pads (`U1.57 on F.Cu`) and say what `solid_starved_thermals` did for them on the board written: connected solid and undone by KiCad's check (its unconnected items and findings solid and with spokes; `solid_starved` in board-router.json), kept, or not tried on this board; then the first pad's advice (without the solid connection where it was undone). A layout with at least three measured capacitors and fewer than 60 % within 3 mm of a same-rail supply pin reports the median and the farthest measured pins. `decoupling_near_suggestions` lists capacitors beyond the near limits used by a fresh schematic template when the schematic assignment agrees with the placed board’s template on which IC they serve. Each entry gives the capacitor, the exact supply pin, the suggested `max_mm` and the measured body-to-pin distance. The example in `next_actions` uses the same pair. Fixed capacitors and capacitors with an existing `near` entry keep their established placement intent. The same-rail measurements remain available when there is no schematic pairing. |
+| `next_actions` | What to do next, factual, every action in full (the printed `next:` lines are their ranked short form, "The printed list" above), in this order (since 2026-11-04; before, the input's own observations led the list on all three boards of trial 4): (1) on a panel whose parts' boards nothing tells (`sub_boards.unassigned`), the call for `--reference` (since 2026-10-27); (2) the input check's and the placement's warnings about what you gave (a keepout over a held part, a `keep_whole` region, a value below the project's minimum, a missing kicad-cli where the run went on without it, copper on a layer the stack lacks); (3) what this run left to act on: parts without a place and the outline to try, the wall clock's cut, a search at under half the reference's rate whose first route took the whole budget (below), open connections (where nets fought, which pads no track enters, the nets KiCad finds unconnected, what the evidence for density is, below) followed by the hot spot with the parts nearest it, a search at a loaded machine's rate, pads no via fits, starved thermals, the new DRC errors by type (the largest four each with KiCad's rule, the nets or items, and the setting or step for that type), constraints missed, the project's rules the router does not keep, parts on the board's texts, silkscreen fields without a clean spot, pours in many pieces, decoupling, the reference's capped or failed check, a skipped KiCad check, the steps that did not run; (4) last, the input's own observations, each starting with `nothing to do (the input's): ` (its tag: nothing this run did or can change; a complete run can still carry schematic parity review actions): fixed parts on the board's own texts and silkscreen graphics, fixed parts on top of each other, the findings within one footprint (`footprint_findings`) and the input's own (`input_findings`), and with `--reference` the reference's findings between two nets that the release still refuses. Observations of one kind that repeat per part fold into one line at the first one's place (since 2026-11-04; the Quanta75's four lines of fixed parts on its texts, Batch_1's three of overlapping fixed parts): `nothing to do (the input's): 4 fixed parts lie on 12 of the board's texts and silkscreen graphics (6.25u stabilizer on 8, J3 on 2, SW42 on 1, M2.5 on 1): all stay where the input put them (input_observations has each part's marks)`, `3 pairs of fixed parts overlap (C8 and U2 (courtyards), C16 and U2 (courtyards), M1 and U2): ...`, the first five named and the rest counted (`and 7 more`); a name that repeats (a panel's copies share their references) is named once with its count (`C2 and U1 (courtyards) 9 times`; since 2026-11-04, trial 5's SmartSpin2k named "C2 and U1 (courtyards)" five times). Only pads on each other cost a connection: an overlap of courtyards or bodies alone (parts under a socket or module on purpose: jetson-nano-baseboard's 36 parts under its SO-DIMM socket) says its pads are apart and that it costs none (since 2026-11-04, trial 5; it said their pads "cannot both be connected"). **Open connections in a layout**: the placement is the layout's, so `inspect-routing-run --reference`'s `reference.connected` (the designer's route on the designer's placement) is no evidence for it; the action says so, with KiCad's unconnected items on the designer's board where the reference was checked, and the layout's own routes of its placement (the footprint moves tried and kept, `moves`); in route mode (the input's placement) the designer's route is the evidence, as before. **The rate first** (since 2026-11-04): where a layout searched at under half the reference's rate and nothing ran after its first route (no move, no final ladder, nothing cut), the rate's action leads the open connections and says so: `this run searched at 0.39 of the reference's rate ...; the placement and the first route used 1502 of the 1500 s of work the layout's budget counts (total_seconds), so no move and no final ladder ran` (trial 5's SmartSpin2k: 475 unconnected so, 51 at the reference's rates; the action came third, after the hot spot). At a rate that is no reason the open connections' action says it instead (`connections are open (the placement and the first route used ...: a larger total_seconds in the layout config gives them their time)`). **The hot spot** (since 2026-11-04): the worst of `diagnostics.hot_spots` on an open net (else the worst), its layer, point and open nets, the tile's pads on them (else on the nets in conflict; up to four, `REF:NUMBER (x, y)` in mm, the rest in `diagnostics.hot_spots[i].pads`) and the other nets still in conflict there (since 2026-11-05; the remapper trial's hot spots had no object links), and the five parts nearest its point on its layer, each with its side and the distance from the point to what of it is on that layer (`over it` inside): its pads on the layer (a through-hole pad on every layer) and, on an outer layer, its body (courtyard, else the pads' box) when it lies on that side, so that a key switch on the front over a back-side MCU's hot spot counts by its pins only: `hot spot 2 (diagnostics.hot_spots[2]: B.Cu at 202.75, 149.46, on the open nets +1V1; their pads in its tile U1:23 (202.70, 149.50); in conflict there with +3V3): the parts nearest it on B.Cu are C16 (back, 0.7 mm), U1 (back, 0.8 mm), ...`, then what moves them (in a layout `place`, `apart` or a `keepout`; in route mode the input). Where KiCad names an unconnected item on one of the hot spot's open nets, that open link leads the action (the one of those nets' items nearest the hot spot), whose far end may lie elsewhere, with a `near` to paste (since 2026-11-04; trial 5's jetson: R8, 10.4 mm from J1:11, was not among J1's neighbours): `KiCad's open link on Display/TMDS_D0_C_N runs from J1:11 to R8:2, 10.6 mm apart (its unconnected item). To bring R8:2 closer to J1:11, add {"minimize":true,"pad":"2","part":"R8","pin_of":"J1:11"} to constraints.json's near list`: the free part of the two (of two free ones the one with fewer pads) to the other's pin; with both fixed it says so; in route mode the input to change. The hot spot follows with its distance to the link's nearer end (`; hot spot 0 (...) lies 0.4 mm from J1:11: the parts nearest it ...`); farther than 5 mm it is said to be where nets fought, not where this connection is missing, and its parts are not offered (the eval study of 2026-11-24: USB_Keypad's hot spots lay 16 mm from its open item and read as its cause). Without an open link (no hot spot on an open net, or KiCad's item is no pad pair) the hot spot gets its distance to the nearest end of KiCad's unconnected items (zones' items left out) the same way (SUMEC_MK_IV's worst hot spot, 20 mm from the nearest open item, led its open connections). Where the board file holds several separate outlines, a line before the open connections' says how many of KiCad's unconnected items join copper on two of them (`board_outlines`). **Starved thermals** name the pads (`U1.57 on F.Cu`) and say what `solid_starved_thermals` did for them on the board written: connected solid and undone by KiCad's check (its unconnected items and findings solid and with spokes; `solid_starved` in board-router.json), kept, or not tried on this board; then the first pad's advice (without the solid connection where it was undone). A layout with at least three measured capacitors and fewer than 60 % within 3 mm of a same-rail supply pin reports the median and the farthest measured pins. `decoupling_near_suggestions` lists capacitors beyond the near limits used by a fresh schematic template when the schematic assignment agrees with the placed board’s template on which IC they serve. Each entry gives the capacitor, the exact supply pin, the suggested `max_mm` and the measured body-to-pin distance. The example in `next_actions` uses the same pair. Fixed capacitors and capacitors with an existing `near` entry keep their established placement intent. The same-rail measurements remain available when there is no schematic pairing. |
 | `input_observations` | The input's own observations of `next_actions` (4) each in full and untagged, before the folding (since 2026-11-04; absent when there are none): every fixed part on the board's texts with its marks, every overlapping pair, the footprints' and the input's own findings' notes, the reference's findings the release refuses. |
 | `drc_cache` | `{calls, hits}`: KiCad DRC runs the process asked for (its attempts, the reference) and how many the DRC cache answered (see below). |
 | `skeleton_race` | Placement and layout with the placer's race over skeletons on (the default; absent on a panel of copies or sub-boards): what it did in one line, board-placer.json's `skeleton_race.summary` (`not run: each seed's placement had 200 s of work, under min_work_seconds (500 s), ...` or `ran: the kept seed placed its skeleton of 68 parts first (level 3) ...`; since 2026-11-06). |
@@ -2593,12 +2633,14 @@ mask bridges and courtyards with no track or via in them: section 4, "The
 input's own findings"; `--input <project-dir>`: the input is that
 project's board, and only the parts still where it has them, and its zones
 and graphics, are the input's) and no item is unconnected, 1 otherwise, 2 for a missing project or
-board, 4 when KiCad fails. After the count, `next:` lines in a verdict's
-order (since 2026-11-04): the project's rules the router does not keep
-where the check fails, then, last, the footprints' own findings with the
-custom rule that accepts them and the board's own with theirs, each
-`next: nothing to do (the input's): ...`, or `next: review the input footprint: ...` for a plated hole with zero annular width (until then a `footprint:` and
-an `input:` line ahead of the rest). The benchmark runners (`run.py`'s designer
+board, 4 when KiCad fails. After the count, `next:` lines (the short
+form of the report's `next_actions`, section 4, "The printed list") in a verdict's
+order: the project's rules the router does not keep
+where the check fails, then, last and in one line, the input's own: the
+footprints' findings with the custom rule that accepts them, the board's
+own with theirs, and a plated hole with zero annular width to review
+(in the report's `next_actions` each is an entry of its own, starting
+`nothing to do (the input's): ` or `review the input footprint: `). The benchmark runners (`run.py`'s designer
 check, `freerouting.py`) use it when the binary has it.
 
 Two findings give specific guidance when reviewing an imported layout.
@@ -3478,8 +3520,28 @@ and `retry_argv` with the exact placed project.
 ## Which nets stayed open: `inspect-routing-run`
 
 ```sh
-pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--output <file.json>]
+pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--summary] [--output <file.json>]
 ```
+
+The report starts with `summary`, and `--summary` prints that object
+alone (about 3 KB; the whole report of a board with 30 open nets is
+200 KB; with `--output` the file gets the whole report and stdout the
+summary). In reading order: `verdict` (status and reason), `counts`,
+each under a name that says its unit (`kicad_unconnected_items`: the
+pairs of items KiCad's DRC lists as unconnected, the verdict's count;
+`router_unconnected_terminals`: terminals the router's search left
+unjoined; `router_connections_routed` of `router_connections`;
+`open_nets`), the first `open_nets` by name,
+`parts_with_most_pads_cut_off` (per part the pads outside their net's
+largest group of copper, and their nets), `attempts` (how many the
+ladder judged, the selected one, what did not run) and `read_next`.
+An attempt's `open` in `attempts.ledger` is the ladder's ranking count:
+the router's unconnected terminals and internal violations plus, where
+KiCad checked the attempt, KiCad's unconnected items
+(`router_unconnected_terminals`, `router_internal_violations`,
+`kicad_unconnected_items` beside it). It is a sum of different units
+that ranks attempts, so it exceeds the verdict's count
+(`attempts.ledger_open` says so in place).
 
 reads what a route or layout run saved (board-router.json, the board it
 wrote, drc.json; a layout's `result/`) and answers, per net the router

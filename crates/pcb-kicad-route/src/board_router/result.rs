@@ -484,6 +484,17 @@ pub struct KiCadAttemptRecord {
     /// `kicad`; `router` when the check was skipped because the attempt
     /// could not win); and the starved thermals.
     pub open: usize,
+    /// What `open` adds up: the terminals the router's search left
+    /// unjoined, its internal violations and, when KiCad checked the
+    /// attempt, KiCad's unconnected items on its board. The three count
+    /// different things (a terminal, a violation, a pair of items), so
+    /// `open` ranks attempts and is no count of connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router_unconnected_terminals: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router_internal_violations: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kicad_unconnected_items: Option<usize>,
     pub starved: usize,
     pub counted_by: String,
     /// The native severity-error count when the rung was fully checked.

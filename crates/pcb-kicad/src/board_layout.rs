@@ -1805,6 +1805,8 @@ fn layout_once(
     }
     let best = score(&result, &kept.board);
     let first_route = report::FirstRoute::measure(&result, best.0, first_started, &ledger);
+    crate::run_status::first_route(best.0, ledger.work);
+    crate::run_status::phase("moves and polish", Some(ledger.work));
     let mut routing = moves::Routing {
         router,
         result,
@@ -1882,8 +1884,10 @@ fn layout_once(
         ctx.elapsed(),
         ledger.work
     );
+    crate::run_status::ladder_starts(ledger.work);
     let (mut routed, final_ladder_budget_seconds) =
         ladder::final_steps(&ctx, &mut ledger, routed, current, &judgement, &copper)?;
+    crate::run_status::announce_phase("checks and report", None);
     if let Some(reuse) = reuse {
         reuse::write_evidence(&ctx.output_directory.join("result"), &mut routed, reuse)?;
     }

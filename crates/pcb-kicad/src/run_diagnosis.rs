@@ -25,6 +25,7 @@ mod open_pad_findings;
 mod panel_opens;
 mod placement_escape;
 mod strategy;
+mod summary;
 mod teardrops;
 mod translated_connections;
 pub use artwork_bridges::{
@@ -433,6 +434,10 @@ fn reference_placement(
 pub struct KiCadRunDiagnosis {
     pub schema_version: u32,
     pub units: String,
+    /// What to read first (`summary::summarize`): the verdict, each open
+    /// count with its unit, the parts whose pads are cut off, the ladder's
+    /// attempts, and where the detail is.
+    pub summary: summary::KiCadRunSummary,
     pub run: serde_json::Value,
     pub checks: serde_json::Value,
     /// Native paths through unassigned copper between pads of different nets.
@@ -1781,6 +1786,7 @@ fn run_attempts(report: &serde_json::Value) -> serde_json::Value {
     if let Some(ledger) = report["attempts"].as_array() {
         let mut result = serde_json::json!({
             "ledger": report["attempts"],
+            "ledger_open": summary::LEDGER_OPEN,
             "selected": ledger.iter().find(|attempt| attempt["selected"] == true),
             "work_seconds": report["work_seconds"],
             "work_bound_seconds": report["work_bound_seconds"],
@@ -2105,9 +2111,11 @@ pub fn inspect_routing_run(inspection: &KiCadRunInspection) -> Result<KiCadRunDi
                     .any(|name| name == result.names.normalize(&escape.net))
             })
         });
+    let attempts = run_attempts(&run.report);
     Ok(KiCadRunDiagnosis {
         schema_version: 1,
         units: "mm".into(),
+        summary: summary::summarize(&run_info, &checks, &attempts, &nets),
         run: run_info,
         checks,
         footprint_copper_bridges,
@@ -2118,7 +2126,7 @@ pub fn inspect_routing_run(inspection: &KiCadRunInspection) -> Result<KiCadRunDi
         prepared_row_escape_advice,
         placement_escape,
         near_paths,
-        attempts: run_attempts(&run.report),
+        attempts,
         hot_spots,
         reference: reference_placement,
         nets,
