@@ -10,7 +10,8 @@ the result. It needs `kicad-cli` (KiCad 10) on the PATH, or
 `PCB_KICAD_CLI` naming it: route, layout, DRC, release and a schematic's
 import check it first and exit 2 without it. Every command
 prints its usage with `pcb-maker <command> --help`; the full guide is
-docs/agents.md in the pcb-maker repository.
+docs/agents.md in the pcb-maker repository (an entry with a cookbook, and
+topic files under docs/agents/).
 
 ## Workflow
 
@@ -70,7 +71,7 @@ the remaining opens and the original findings.
 `compare-kicad-pour-policies <project-dir> <id> <out> <policies.json> auto <project-dir>/layout.json`
 runs each explicit `add_pours` policy with the full layout budget. Use the
 selected project in `pour-policies.json`. Exit 1 means no policy qualified
-under native checks. See `docs/agents.md` for the policy file and ranking.
+under native checks. See `docs/agents/routing.md` for the policy file and ranking.
 
 `repair-kicad-dangling <routed-dir> <id> <out>` checks whether one short
 router-generated pad stub can be removed with no new KiCad finding. The
@@ -185,7 +186,7 @@ frame: parts turned a quarter from the row's line are the other axis with the fi
 `rotation` a quarter turned (docs/constraints.md).
 On a panel of copies (`verdict.panel_copies`) a `near`, `relative` or `apart` between two
 parts of one copy holds in every copy (write it once); an `edge`, `region`, `place` or
-`rotation` entry holds in the copy whose footprint it names (docs/agents.md, "Panels of copies").
+`rotation` entry holds in the copy whose footprint it names (docs/agents/panels.md).
 
 ## layout.json
 

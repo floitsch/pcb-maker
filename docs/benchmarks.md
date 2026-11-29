@@ -382,7 +382,7 @@ DRC errors, opens, or schematic parity findings. The example in the
 [runner guide](../benchmarks/from-schematic/README.md) reproduces its
 inputs, including the outline and two-layer stack.
 
-The [one-command schematic layout](agents.md#0-from-a-schematic) also
+The [one-command schematic layout](agents/schematic.md) also
 completed Spell Tome with the supplied enclosure keepout and exact SW2
 pose, plus an explicit J2 hold matching the mechanical donor. Separate
 ordinary import and layout commands produced byte-identical imported and
@@ -444,7 +444,7 @@ On MioLink, the selected USB net stayed open and the repair declined a
 single-net trial under its coupling guard. See
 `build/same-footprint-holdouts-20261120/`.
 
-The [schematic workflow](agents.md#0-from-a-schematic) used unspent work
+The [schematic workflow](agents/schematic.md) used unspent work
 to try one alternate placement on the fixed-USB-cutout MioLink brief.
 The first layout used 65.220 of 300 modeled seconds with three opens.
 Seed 101 got a 234-second allowance and used another 42.835 seconds
@@ -621,7 +621,7 @@ returned the original PCB. See
 
 ### Two-face ground pours
 
-The November 18 [pour policy comparison](agents.md#compare-explicit-copper-pour-policies)
+The November 18 [pour policy comparison](agents/routing.md#compare-explicit-copper-pour-policies)
 ran each policy with the same mechanical brief and work rates. Both Spell
 Tome policies held its switch pose and routed all 18 connections with no
 KiCad error or parity finding. At 500 work seconds per policy, adding GND
@@ -637,7 +637,7 @@ hole-clearance findings within J2 were inherited in both layouts. These
 are selected results for two tested briefs, with the inherited-finding
 policy applied, and do not change the schematic tier's default result.
 
-The optional [dangling-pad repair](agents.md#remove-a-generated-dangling-track)
+The optional [dangling-pad repair](agents/repairs.md#remove-a-generated-dangling-track)
 verified removal of that same error in a matched two-face Keypad replay.
 It removed one 0.25 mm GND track in two native checks. The 80 vias, five
 inherited hole-clearance errors, and zero opens and parity findings were
@@ -645,7 +645,7 @@ preserved. The ordinary Keypad control copied through byte-for-byte.
 
 The schematic tier uses a separate USB Keypad brief with a hatched GND
 zone. Its fully routed board had six new minimum-connection-width errors
-at 0.127 mm. The opt-in [hatched-zone repair](agents.md#retain-copper-at-clipped-hatch-holes)
+at 0.127 mm. The opt-in [hatched-zone repair](agents/repairs.md#retain-copper-at-clipped-hatch-holes)
 cleared all six after raising the minimum hole area fraction from 0.30
 to 0.60, widening four generated repair tracks and adding one 0.11 mm
 bridge. KiCad still reported zero opens and zero parity findings and
@@ -943,7 +943,7 @@ climbs cheaper stages first and stops where it fails:
 
 Benchmarks and agents share the machine through the memory ledger
 (`$XDG_RUNTIME_DIR/pcb-maker-ledger.json`, `PCB_MAKER_LEDGER`; how a run
-reserves and waits: [agents.md](agents.md)). Every route, layout and KiCad
+reserves and waits: [agents/machine.md](agents/machine.md)). Every route, layout and KiCad
 check of a binary reserves its expected memory before it allocates, and
 run.py admits each board by the same ledger. `pcb-maker ledger` lists
 who holds and who waits; `--lock` still takes the exclusive tier lock

@@ -5,7 +5,7 @@ from a harvested board's schematic.
     import-kicad-netlist <schematic> <project> <board-id> --layers N
       (missing footprints: the libraries harvest_schematics.py found
       elsewhere in the repository go into the project's fp-lib-table, and
-      the import runs again, as docs/agents.md section 0 says)
+      the import runs again, as docs/agents/schematic.md says)
     constraints.json from the designer's board: the task list's own
       constraints (from_pcbench.py) moved onto the new footprints, the
       designer's outline drawn on Edge.Cuts
@@ -170,7 +170,7 @@ def import_schematic(binary, record, work, board_id, layers, footprints_from=Non
     # Parts, not lines: a line folds the parts of one footprint (2026-11-04).
     steps["missing_first"] = report.get("missing_parts", len(report["missing"]))
     if report["missing"] and record.get("library_fixes"):
-        # What an agent does with `missing` (docs/agents.md, section 0): the
+        # What an agent does with `missing` (docs/agents/schematic.md): the
         # library goes into the project's fp-lib-table, then import again
         # into the same directory.
         libraries = {nickname: source / folder for nickname, folder in record["library_fixes"].items()}

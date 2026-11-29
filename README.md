@@ -149,7 +149,7 @@ or a Rust toolchain.
 
 The snapshot release holds `pcb-maker-linux-x86_64.tar.gz` and
 `pcb-maker-macos-aarch64.tar.gz` (the binary, this README, `LICENSE`,
-[docs/agents.md](docs/agents.md) and the
+[docs/agents.md](docs/agents.md) with its topic files `docs/agents/` and the
 [agent skill](skills/pcb-maker/SKILL.md)), a `VERSION` file and
 `SHA256SUMS`. It is rebuilt on every push to `main` that passes
 `scripts/check.sh --fast` and replaces the previous one, so to pin a
@@ -254,7 +254,7 @@ per-net results. The exit code says how it went: 0 complete (KiCad finds
 nothing unconnected and no error beyond the input board's own), 1
 incomplete, 2 a usage or input error, 3 incomplete because the wall clock
 cut the run short, 4 an internal error; `verdict.json` says the same with
-the details ([docs/agents.md](docs/agents.md#4-read-the-verdict-exit-code-and-out-dirverdictjson)).
+the details ([docs/agents/verdict.md](docs/agents/verdict.md)).
 
 ### Place and route
 
@@ -319,9 +319,11 @@ and where nets fought for room. See [docs/agents.md](docs/agents.md) and
 
 ### For agents
 
-[docs/agents.md](docs/agents.md) is the guide for coding agents: the
-commands, the verdict every run writes, exit codes and a cookbook from
-what people say to constraints. Its short form is a skill file for agent
+[docs/agents.md](docs/agents.md) is the entry point for coding agents, short enough to read whole: the
+commands, the verdict every run writes, exit codes, a cookbook from an
+intent to the exact command, and a map to the topic files under
+[docs/agents/](docs/agents/) (constraints, layout, routing, change
+requests, the verdict, fab output, troubleshooting). Its short form is a skill file for agent
 CLIs that read them (Claude Code and others with the same `SKILL.md`
 format): copy `skills/pcb-maker` into your skills directory,
 

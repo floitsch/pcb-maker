@@ -712,7 +712,7 @@ fn stdout_has_no_overlap_warnings(output: &Output) -> bool {
 }
 
 /// The import recognises urchin's key matrices from the netlist and
-/// writes `constraints.starter.json` (docs/agents.md, section 0): two
+/// writes `constraints.starter.json` (docs/agents/schematic.md): two
 /// halves of 4 rows x 5 columns, every key's diode, a grid per half, the
 /// thumb keys below it. With an outline added, the layout from it alone
 /// passes (the walkthrough's 100 hand-written constraints did as well).

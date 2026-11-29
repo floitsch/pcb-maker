@@ -1191,7 +1191,7 @@ def verdict_extras(row, verdict):
 
 def killed(code):
     """Whether a binary's exit code is none of its verdict's (0 to 4,
-    docs/agents.md, "Read the verdict"): a signal (negative: the OOM killer's -9,
+    docs/agents/verdict.md): a signal (negative: the OOM killer's -9,
     a crash's -11), a shell's 128 + n, a panic past the verdict. Such a
     run wrote whatever it had at that moment (route mode's best attempt
     before x1500): its files are not a result."""
@@ -2286,7 +2286,7 @@ def layout_result(row, task, work, code, output, allowed, designer_seconds, drc_
     findings come from `drc_directory`/drc.json (default: the result's).
     `total_seconds` is the layout's budget (for the final ladder's share)."""
     report = work / "layout/board-layout.json"
-    # The binary's own verdict (docs/agents.md, "Read the verdict"): its status
+    # The binary's own verdict (docs/agents/verdict.md): its status
     # and exit code go into the row; the pass rule below stays the
     # runner's (it knows the task's expected misses and the designer's
     # findings).
@@ -2919,7 +2919,7 @@ def endgame_admitted(task, arguments, token):
     if not (row.get("native") or {}).get("unconnected"):
         return row
     # The local open repair on the resumed board: added copper only, the
-    # placement and every existing track kept (docs/agents.md, "Verify an
+    # placement and every existing track kept (docs/agents/repairs.md, "Verify an
     # additive repair for open connections").
     local = work / "local"
     command = [str(arguments.binary), "repair-kicad-opens", str(work / "route"), board_id, "--local", str(local)]

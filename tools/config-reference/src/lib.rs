@@ -1228,7 +1228,7 @@ fn tables(root: &Path) -> Result<Vec<Table>, String> {
         Table {
             title: "Layout settings: silkscreen",
             prefix: "silkscreen.",
-            intro: "The `silkscreen` object of the layout settings: the footprints' Reference and Value fields, placed after routing where KiCad's silkscreen checks find nothing (docs/agents.md, \"Read the verdict\").",
+            intro: "The `silkscreen` object of the layout settings: the footprints' Reference and Value fields, placed after routing where KiCad's silkscreen checks find nothing (docs/agents/verdict-fields.md, `silkscreen`).",
             file: layout_file,
             name: "KiCadSilkscreenConfig",
             fields: parse(layout_file, "KiCadSilkscreenConfig")?,

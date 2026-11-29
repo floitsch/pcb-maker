@@ -125,7 +125,7 @@ machine (`wall_stretch`) instead of cutting rows (docs/router.md).
   board for its vias in pads, and for `--quality`); past it the score is
   missing and the row's `score_missing` says which side and why.
 - **The strict rule** (`pass_strict`, `new_findings_strict`; run.py's
-  `strict_findings`, docs/agents.md): a KiCad finding of ours counts
+  `strict_findings`, docs/agents/verdict.md): a KiCad finding of ours counts
   unless the designer's board with its tracks, vias and small zones
   stripped (`baseline-drc.json`) has it at the same place: the same type
   and items the same distances apart, or items at the same positions
@@ -248,7 +248,7 @@ flips are: compare short-tier runs with short-tier runs.
 
 The other tiers start from the designer's board with its parts stacked. An
 agent starts from the KiCad project. This tier runs the documented flow
-(docs/agents.md) on 12 harvested boards from their schematics
+(docs/agents/schematic.md) on 12 harvested boards from their schematics
 ([../github/README.md](../github/README.md), "Schematics"), so that the
 import, the libraries and the constraints are measured with the layout:
 
@@ -256,7 +256,7 @@ import, the libraries and the constraints are measured with the layout:
    with `import-kicad-netlist <root sheet> <project> <board-id> --layers N
    --footprints-from <designer's board>`. Libraries `harvest_schematics.py`
    found elsewhere in the repository go into the project's `fp-lib-table`
-   and the import runs again, as agents.md tells an agent to do.
+   and the import runs again, as docs/agents/schematic.md tells an agent to do.
 2. **Constraints.** `schematic.py` moves the task's constraints onto the
    new footprints (by symbol `path`, else by a unique reference) and copies
    the designer's outline, zones and board-only footprints (those with nets
@@ -569,7 +569,7 @@ pad; a dead pad by `access` (`no_legal_access`, `off_lattice`,
 of a net the router split (board-router.json `nets[].copy` and `pads`); an
 end pad the router lists open (`nets[].open[].pads`), under the router's
 reason (`open:no_path_hard:board`, `open:repair_skipped:budget`,
-`open:lost:clean_up`, ...; docs/agents.md, `routed.nets[]`); then by the
+`open:lost:clean_up`, ...; docs/agents/troubleshooting.md, `routed.nets[]`); then by the
 router's net of the item's name (of a split name, the copy holding the
 item's pads): routed (the router counts it routed; where the router keeps
 several nets of the name, each routed, and the item's copy is not known,
