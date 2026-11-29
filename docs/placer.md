@@ -1107,6 +1107,16 @@ Objective terms:
   local reroute said fewer terminals stay open): the dense boards 973 to
   988 KiCad unconnected; removed 2026-11-10.
 
+- Room between dense parts as a term (2026-11-29, evidence only, nothing
+  built): over the sweep our dense parts are not closer to each other
+  than the designers' (138 of 325 pairs closer, 166 farther, gaps against
+  an escape width from the rules), the pairs where they are do not carry
+  the open pads, the free area around a dense part reads the board's
+  crowding (the designer's ring predicts our open pads nearly as well as
+  ours), and on pico-ice the escape demand already sets the two QFNs 9 mm
+  apart without the gain
+  ([dense-spacing.md](experiments/dense-spacing.md)).
+
 Race and measurement:
 
 - A trouble-maker probe (October), routing only an earlier run's trouble
