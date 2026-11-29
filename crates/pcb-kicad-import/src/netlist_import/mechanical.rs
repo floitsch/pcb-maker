@@ -44,6 +44,25 @@ pub struct KiCadImportedMechanics {
     pub unmatched_locks: Vec<KiCadUnmatchedMechanicalLock>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conflicting_locks: Vec<String>,
+    /// Donor parts that could be held and are not, each with the reason
+    /// and its donor pose: a part locked on a routed donor that is no
+    /// mechanical part by shape (`--mechanical-hold <reference>` holds it),
+    /// a mechanical part the kept constraints give no pose, one that is
+    /// not in the schematic.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_held: Vec<KiCadMechanicalNotHeld>,
+    /// The brief in words: one line per held part with its pose and why,
+    /// and how to release one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub brief: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct KiCadMechanicalNotHeld {
+    pub reference: String,
+    pub at: [f64; 3],
+    pub layer: String,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -52,6 +71,10 @@ pub struct KiCadImportedMechanicalLock {
     pub at: [f64; 3],
     pub layer: String,
     pub applied: bool,
+    /// Why the part is held: it carries the outline, it is named with
+    /// `--mechanical-hold`, what makes it a mechanical part, or the
+    /// donor's lock.
+    pub reason: String,
     /// Footprint-local shapes kept with a required perimeter pose.
     #[serde(skip_serializing_if = "is_zero")]
     pub perimeter_edge_cuts: usize,
@@ -82,6 +105,10 @@ pub(super) struct Mechanical {
     objects: Vec<Expr>,
     retained_placer: Option<KiCadBoardPlacerConfig>,
     selected_footprints: BTreeMap<String, Option<String>>,
+    /// References named with `--mechanical-hold`.
+    held_references: BTreeSet<String>,
+    /// Each schematic reference's symbol library.
+    symbol_libraries: BTreeMap<String, String>,
     pub copper_layers: usize,
     pub report: KiCadImportedMechanics,
 }
@@ -245,6 +272,8 @@ impl Mechanical {
             excluded_board_objects: Vec::new(),
             unmatched_locks: Vec::new(),
             conflicting_locks: Vec::new(),
+            not_held: Vec::new(),
+            brief: Vec::new(),
         };
         Ok(Self {
             donor,
@@ -252,6 +281,8 @@ impl Mechanical {
             objects,
             retained_placer: retained_placer(directory)?,
             selected_footprints: BTreeMap::new(),
+            held_references: BTreeSet::new(),
+            symbol_libraries: BTreeMap::new(),
             copper_layers,
             report,
         })
@@ -300,6 +331,36 @@ impl Mechanical {
         }
         self.selected_footprints = selected;
         Ok(())
+    }
+
+    /// `--mechanical-hold <reference>`: parts to hold at the donor's pose
+    /// whatever they are. Each must be one footprint of the donor.
+    pub fn hold_references(&mut self, requested: &[String]) -> Result<(), String> {
+        for reference in requested {
+            let matches = board_parts(&self.donor)
+                .filter(|part| footprint_reference(part).as_deref() == Some(reference.as_str()))
+                .count();
+            if matches != 1 {
+                return Err(mechanical_error(format!(
+                    "--mechanical-hold {reference} matched {matches} donor footprints"
+                )));
+            }
+            self.held_references.insert(reference.clone());
+        }
+        Ok(())
+    }
+
+    /// The symbols' libraries, by reference (`mechanical_brief::reason`).
+    pub(super) fn note_symbols(&mut self, components: &[Expr]) {
+        self.symbol_libraries = components
+            .iter()
+            .filter_map(|component| {
+                Some((
+                    form_atom(component, "ref", 1)?.to_owned(),
+                    form_atom(component.child("libsource")?, "lib", 1)?.to_owned(),
+                ))
+            })
+            .collect();
     }
 
     pub(super) fn validate_schematic_nets(&self, netlist: &Expr) -> Result<(), String> {
@@ -473,8 +534,59 @@ impl Mechanical {
                 local: self.previous.as_ref(),
             })
         };
+        // A lock on a part with tracks on its pads keeps it from moving
+        // under them; on a part without, it states where the part is.
+        let track_ends: Vec<[f64; 2]> = self
+            .donor
+            .children()
+            .iter()
+            .flat_map(|item| match item.head() {
+                Some("segment" | "arc") => vec![form_xy(item, "start"), form_xy(item, "end")],
+                Some("via") => vec![form_xy(item, "at")],
+                _ => Vec::new(),
+            })
+            .flatten()
+            .collect();
+        let routed = |part: &Expr| {
+            footprint_bodies::pad_boxes(part).is_ok_and(|pads| {
+                pads.iter().any(|(pad, ..)| {
+                    track_ends.iter().any(|end| {
+                        (pad[0]..=pad[2]).contains(&end[0]) && (pad[1]..=pad[3]).contains(&end[1])
+                    })
+                })
+            })
+        };
+        let donor_loops = outline::board_loops(&self.donor).ok();
+        let donor_contour = donor_loops.as_ref().map(|loops| loops.outline.as_slice());
+        let named = |part: &Expr| {
+            footprint_reference(part)
+                .is_some_and(|reference| self.held_references.contains(&reference))
+        };
+        let shape = |part: &Expr| {
+            let library = footprint_reference(part)
+                .and_then(|reference| self.symbol_libraries.get(&reference));
+            super::mechanical_brief::reason(part, donor_contour, library.map(String::as_str))
+        };
+        // An existing brief decides the poses; a part it gives none stays
+        // free.
+        let brief_kept = self.retained_placer.as_ref().is_some_and(|config| {
+            !matches!(config.constraints, Some(KiCadConstraintsSource::File(_)))
+        });
+        let added: Vec<(String, [f64; 3])> = items
+            .iter()
+            .filter(|item| matches!(item.head(), Some("footprint" | "module")))
+            .skip(schematic_parts)
+            .filter_map(|item| Some((footprint_reference(item)?, form_at(item).ok()?)))
+            .collect();
+        let mut not_held = Vec::new();
+        let pose_of = |part: &Expr| {
+            (
+                form_at(part).unwrap_or([f64::NAN; 3]),
+                form_atom(part, "layer", 1).unwrap_or_default().to_string(),
+            )
+        };
         let locked = donor.iter().copied().filter(|part| {
-            (footprint_locked(part) || selected(part))
+            (footprint_locked(part) || selected(part) || named(part) || shape(part).is_some())
                 && footprint_reference(part)
                     .is_none_or(|reference| !outline_references.contains(&reference))
                 && footprint_uuid(part).is_none_or(|uuid| !outline_uuids.contains(&uuid))
@@ -486,6 +598,29 @@ impl Mechanical {
         {
             let source = footprint_reference(part).unwrap_or_default();
             let explicit = selected(part);
+            let shape = shape(part);
+            let reason = if outline_owner {
+                "it carries the board outline".to_string()
+            } else if named(part) {
+                "named with --mechanical-hold".to_string()
+            } else if let Some(shape) = &shape {
+                shape.clone()
+            } else {
+                "locked in the donor".to_string()
+            };
+            // Held for what it is alone: where it cannot be held it is
+            // listed, and the import stays complete.
+            let by_shape = !outline_owner && !explicit && !named(part) && !footprint_locked(part);
+            let lock_only = !outline_owner && !explicit && !named(part) && shape.is_none();
+            let mut leave = |reason: String| {
+                let (at, layer) = pose_of(part);
+                not_held.push(KiCadMechanicalNotHeld {
+                    reference: source.clone(),
+                    at,
+                    layer,
+                    reason,
+                });
+            };
             if !explicit
                 && !outline_owner
                 && !schematic_references.contains(source.as_str())
@@ -533,7 +668,7 @@ impl Mechanical {
                                 .into(),
                         });
                 } else {
-                    physical.push((part, true));
+                    physical.push((part, true, false));
                 }
                 continue;
             }
@@ -548,11 +683,31 @@ impl Mechanical {
                 )
             };
             let Some(target_count) = result_counts.get(&source) else {
+                if by_shape {
+                    let at = form_at(part).unwrap_or([f64::NAN; 3]);
+                    if added.iter().any(|(reference, other)| {
+                        *reference == source
+                            && (other[0] - at[0]).abs() < 1e-3
+                            && (other[1] - at[1]).abs() < 1e-3
+                    }) {
+                        // constraints.json's `add` already put it there.
+                    } else if !schematic_references.contains(source.as_str())
+                        && has_physical_geometry(part)
+                        && shape.as_ref().is_some_and(|why| why.contains("mounting"))
+                    {
+                        physical.push((part, false, true));
+                    } else {
+                        leave(format!(
+                            "{reason}, but the schematic has no such part: add it with constraints.json's add (from_board)"
+                        ));
+                    }
+                    continue;
+                }
                 if !schematic_references.contains(source.as_str())
                     && footprint_locked(part)
                     && has_physical_geometry(part)
                 {
-                    physical.push((part, false));
+                    physical.push((part, false, false));
                     continue;
                 }
                 if outline_owner {
@@ -568,10 +723,24 @@ impl Mechanical {
                     });
                 continue;
             };
+            if lock_only && routed(part) {
+                leave(format!(
+                    "locked in the donor with tracks on its pads (a lock that protects routing), and no mechanical part by its shape, place or library: --mechanical-hold {source} holds it"
+                ));
+                continue;
+            }
             let native_counts = if outline_owner {
                 &geometry_counts
             } else {
                 &donor_counts
+            };
+            let mut conflict = |why: &'static str| {
+                if by_shape {
+                    leave(format!("{reason}, but {why}"));
+                    Ok(())
+                } else {
+                    conflict(why)
+                }
             };
             if source.is_empty() || native_counts.get(&source) != Some(&1) {
                 conflict("mechanical reference is ambiguous")?;
@@ -622,6 +791,19 @@ impl Mechanical {
                 ));
             }
             let applied = retained.is_some();
+            if by_shape
+                && !applied
+                && brief_kept
+                && !self
+                    .retained_placer
+                    .as_ref()
+                    .is_some_and(|config| config.free.contains(&source))
+            {
+                leave(format!(
+                    "{reason}, but the kept constraints give it no absolute place entry with a side"
+                ));
+                continue;
+            }
             let (at, layer) = retained.unwrap_or((at, layer));
             if applied {
                 let back = layer == "B.Cu";
@@ -655,6 +837,7 @@ impl Mechanical {
                 at,
                 layer: layer.to_string(),
                 applied,
+                reason,
                 perimeter_edge_cuts: if outline_owner {
                     part.children()
                         .iter()
@@ -723,7 +906,7 @@ impl Mechanical {
                 }
             }
         }
-        for (part, explicit) in physical {
+        for (part, explicit, by_shape) in physical {
             let binding = binding_for(part);
             let prior =
                 footprint_uuid(part).and_then(|uuid| previous.get(&uuid.to_ascii_lowercase()));
@@ -733,6 +916,16 @@ impl Mechanical {
                         "the output PCB repeats mechanical UUID {}",
                         footprint_uuid(part).unwrap_or_default()
                     )));
+                }
+                if by_shape {
+                    let (at, layer) = pose_of(part);
+                    not_held.push(KiCadMechanicalNotHeld {
+                        reference: footprint_reference(part).unwrap_or_default(),
+                        at,
+                        layer,
+                        reason: "the output PCB repeats this mechanical UUID".into(),
+                    });
+                    continue;
                 }
                 self.report
                     .excluded_board_objects
@@ -750,7 +943,10 @@ impl Mechanical {
                 explicit,
                 binding,
             ) {
-                Ok((part, receipt)) => {
+                Ok((mut part, receipt)) => {
+                    if by_shape {
+                        set_native_lock(&mut part, true)?;
+                    }
                     items.push(part);
                     self.report.retained_board_objects.push(receipt);
                 }
@@ -760,8 +956,39 @@ impl Mechanical {
                         excluded.reference, excluded.reason
                     )));
                 }
+                Err(excluded) if by_shape => {
+                    let (at, layer) = pose_of(part);
+                    not_held.push(KiCadMechanicalNotHeld {
+                        reference: excluded.reference,
+                        at,
+                        layer,
+                        reason: format!(
+                            "a board-only mounting part that was not carried over: {}",
+                            excluded.reason
+                        ),
+                    });
+                }
                 Err(excluded) => self.report.excluded_board_objects.push(excluded),
             }
+        }
+        self.report.not_held = not_held;
+        self.report.brief = self
+            .report
+            .locks
+            .iter()
+            .filter(|lock| lock.applied)
+            .map(|lock| {
+                format!(
+                    "{} held at {} {} {} on {}: {}",
+                    lock.reference, lock.at[0], lock.at[1], lock.at[2], lock.layer, lock.reason
+                )
+            })
+            .collect();
+        if !self.report.brief.is_empty() {
+            self.report.brief.push(
+                "to release a part, list its reference in placer.free in layout.json (or delete its place entry and import again)"
+                    .into(),
+            );
         }
         if let Some(uuid) = bound_targets.keys().find(|uuid| {
             !self
@@ -1521,6 +1748,179 @@ mod tests {
             ["J1: mechanical reference is ambiguous"]
         );
         assert!(mechanical.locks.is_empty());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_routed_donor_gives_the_brief_a_designer_means() {
+        let directory = temporary_next_to(&std::env::temp_dir().join("pcb-maker-mechanical-brief"));
+        let library = directory.join("local.pretty");
+        fs::create_dir_all(&library).unwrap();
+        fs::write(
+            library.join("Test.kicad_mod"),
+            r#"(footprint "Test" (layer "F.Cu")
+              (fp_rect (start -1 -1) (end 1 1) (layer "F.CrtYd")
+                (stroke (width 0.05) (type solid)) (fill none))
+              (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu" "F.Paste" "F.Mask")))"#,
+        )
+        .unwrap();
+        let netlist = directory.join("input.net");
+        let comp = |reference: &str| {
+            format!(
+                r#"(comp (ref "{reference}") (value "v") (footprint "local:Test")
+                     (libsource (lib "Device") (part "X")) (tstamps "{reference}"))"#
+            )
+        };
+        fs::write(
+            &netlist,
+            format!(
+                r#"(export (version "E") (components {} {} {} {} {} {})
+                  (nets (net (code "1") (name "G") {})))"#,
+                comp("K1"),
+                comp("SP1"),
+                comp("U1"),
+                comp("U2"),
+                comp("U3"),
+                comp("R1"),
+                ["K1", "SP1", "U1", "U2", "U3", "R1"]
+                    .map(|reference| format!(r#"(node (ref "{reference}") (pin "1"))"#))
+                    .join(" ")
+            ),
+        )
+        .unwrap();
+        let part = |reference: &str, at: &str, locked: &str, pads: &str| {
+            format!(
+                r#"(footprint "local:Test" {locked} (layer "F.Cu") (at {at})
+                  (property "Reference" "{reference}")
+                  (fp_rect (start -1 -1) (end 1 1) (layer "F.CrtYd")
+                    (stroke (width 0.05) (type solid)) (fill none))
+                  {pads})"#
+            )
+        };
+        let pad = r#"(pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net 1 "G"))"#;
+        let hole = r#"(pad "1" thru_hole circle (at 0 0) (size 5 5) (drill 3.2) (layers "*.Cu") (net 1 "G"))"#;
+        let donor = directory.join("designer.kicad_pcb");
+        fs::write(
+            &donor,
+            format!(
+                r#"(kicad_pcb
+                  (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+                  (gr_rect (start 0 0) (end 40 30) (layer "Edge.Cuts")
+                    (stroke (width 0.05) (type solid)) (fill none))
+                  {} {} {} {} {} {}
+                  (footprint "local:Hole" (layer "F.Cu") (at 36 26) (uuid "00000000-0000-0000-0000-00000000aaaa")
+                    (property "Reference" "H1")
+                    (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")))
+                  (segment (start 20 15) (end 22 15) (layer "F.Cu") (width 0.2) (net 1)))"#,
+                // Unlocked, over the edge: held. Unlocked spacer: held.
+                part("K1", "10 0.5", "", pad),
+                part("SP1", "4 4", "", hole),
+                // Locked under a track: reported. Locked without: held.
+                part("U1", "20 15", "locked", pad),
+                part("U2", "30 15", "locked", pad),
+                // Named: held. An ordinary part: neither.
+                part("U3", "20 22", "", pad),
+                part("R1", "30 22", "", pad),
+            ),
+        )
+        .unwrap();
+        let holds = ["U3".to_string()];
+        let options = KiCadNetlistImportOptions {
+            mechanical_from: Some(&donor),
+            mechanical_holds: &holds,
+            ..Default::default()
+        };
+        let output = directory.join("output");
+        let report =
+            import_kicad_netlist_with_options(&netlist, &output, "board", options).unwrap();
+        let mechanical = report.mechanical_from.unwrap();
+        assert!(mechanical.conflicting_locks.is_empty() && mechanical.unmatched_locks.is_empty());
+        assert!(mechanical.excluded_board_objects.is_empty());
+        let held: BTreeMap<_, _> = mechanical
+            .locks
+            .iter()
+            .map(|lock| {
+                (
+                    lock.reference.as_str(),
+                    (lock.applied, lock.reason.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            held.keys().copied().collect::<Vec<_>>(),
+            ["K1", "SP1", "U2", "U3"]
+        );
+        assert!(held.values().all(|(applied, _)| *applied));
+        assert!(
+            held["K1"].1.contains("0.50 mm over the board edge"),
+            "{held:?}"
+        );
+        assert!(
+            held["SP1"].1.contains("mounting hole or spacer"),
+            "{held:?}"
+        );
+        assert_eq!(held["U2"].1, "locked in the donor");
+        assert_eq!(held["U3"].1, "named with --mechanical-hold");
+        assert_eq!(mechanical.not_held.len(), 1);
+        assert_eq!(mechanical.not_held[0].reference, "U1");
+        assert_eq!(mechanical.not_held[0].at, [20.0, 15.0, 0.0]);
+        assert!(
+            mechanical.not_held[0]
+                .reason
+                .contains("--mechanical-hold U1")
+        );
+        assert_eq!(mechanical.brief.len(), 5);
+        assert!(mechanical.brief[0].starts_with("K1 held at 10 0.5 0 on F.Cu: "));
+        assert!(mechanical.brief[4].contains("placer.free"));
+        // The board-only mounting hole comes along though it is not locked.
+        assert_eq!(mechanical.retained_board_objects.len(), 1);
+        assert_eq!(mechanical.retained_board_objects[0].reference, "H1");
+        let constraints: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(output.join("constraints.json")).unwrap())
+                .unwrap();
+        let placed: Vec<_> = constraints["place"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["part"].as_str().unwrap(),
+                    entry["x"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            placed,
+            [("K1", 10.0), ("SP1", 4.0), ("U2", 30.0), ("U3", 20.0)]
+        );
+        let pcb = parse(&fs::read_to_string(&report.board).unwrap()).unwrap();
+        let locked: Vec<_> = board_parts(&pcb)
+            .filter(|part| footprint_locked(part))
+            .filter_map(footprint_reference)
+            .collect();
+        assert_eq!(locked, ["K1", "SP1", "U2", "U3", "H1"]);
+
+        // The kept brief decides: a mechanical part it gives no pose is
+        // listed, not held, and the import stays complete.
+        let mut edited = constraints.clone();
+        edited["place"].as_array_mut().unwrap().remove(0);
+        fs::write(
+            output.join("constraints.json"),
+            serde_json::to_string(&edited).unwrap(),
+        )
+        .unwrap();
+        let again = import_kicad_netlist_with_options(&netlist, &output, "board", options).unwrap();
+        let mechanical = again.mechanical_from.unwrap();
+        assert!(mechanical.locks.iter().all(|lock| lock.applied));
+        assert!(mechanical.locks.iter().all(|lock| lock.reference != "K1"));
+        let left: Vec<_> = mechanical
+            .not_held
+            .iter()
+            .map(|part| part.reference.as_str())
+            .collect();
+        assert_eq!(left, ["K1", "U1"]);
+        assert!(mechanical.not_held[0].reason.contains("kept constraints"));
+        assert!(mechanical.conflicting_locks.is_empty());
         fs::remove_dir_all(directory).unwrap();
     }
 }

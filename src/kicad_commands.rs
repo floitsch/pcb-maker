@@ -196,7 +196,7 @@ pub(crate) fn cmd_strip_kicad_copper(mut arguments: Arguments) -> Result<(), Str
 
 /// `import-kicad-netlist`: builds a board project from a schematic or netlist.
 pub(crate) fn cmd_import_kicad_netlist(mut arguments: Arguments) -> Result<(), String> {
-    let usage = "usage: pcb-maker import-kicad-netlist <schematic.kicad_sch|netlist.net> <out-dir> <board-id> [--layers N] [--mechanical-from <board.kicad_pcb>] [--mechanical-footprint UUID[=NET]] [--footprints-from <board.kicad_pcb>] [--stackup-from <board.kicad_pcb>] [--near-decoupling] [--keep-footprint-clearances]";
+    let usage = "usage: pcb-maker import-kicad-netlist <schematic.kicad_sch|netlist.net> <out-dir> <board-id> [--layers N] [--mechanical-from <board.kicad_pcb>] [--mechanical-footprint UUID[=NET]] [--mechanical-hold REF[,REF...]] [--footprints-from <board.kicad_pcb>] [--stackup-from <board.kicad_pcb>] [--near-decoupling] [--keep-footprint-clearances]";
     let input = arguments.next().ok_or_else(|| usage.to_string())?;
     let output = arguments.next().ok_or_else(|| usage.to_string())?;
     let board_id = arguments.next().ok_or_else(|| usage.to_string())?;
@@ -206,6 +206,7 @@ pub(crate) fn cmd_import_kicad_netlist(mut arguments: Arguments) -> Result<(), S
     let mut stackup_from = None;
     let mut mechanical_from = None;
     let mut mechanical_footprints = Vec::new();
+    let mut mechanical_holds = Vec::new();
     let mut near_decoupling = false;
     let mut keep_footprint_clearances = false;
     while let Some(argument) = arguments.next() {
@@ -239,6 +240,15 @@ pub(crate) fn cmd_import_kicad_netlist(mut arguments: Arguments) -> Result<(), S
             "--mechanical-footprint" => {
                 mechanical_footprints.push(arguments.next().ok_or_else(|| usage.to_string())?);
             }
+            "--mechanical-hold" => {
+                let references = arguments.next().ok_or_else(|| usage.to_string())?;
+                mechanical_holds.extend(
+                    references
+                        .split(',')
+                        .filter(|reference| !reference.is_empty())
+                        .map(str::to_owned),
+                );
+            }
             _ => return Err(usage.into()),
         }
     }
@@ -252,6 +262,7 @@ pub(crate) fn cmd_import_kicad_netlist(mut arguments: Arguments) -> Result<(), S
             stackup_from: stackup_from.as_deref(),
             mechanical_from: mechanical_from.as_deref(),
             mechanical_footprints: &mechanical_footprints,
+            mechanical_holds: &mechanical_holds,
             near_decoupling,
             keep_footprint_clearances,
         },

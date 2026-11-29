@@ -18,6 +18,7 @@ mod instance_fields;
 mod legacy_libraries;
 mod libraries;
 mod mechanical;
+mod mechanical_brief;
 mod mechanical_parts;
 mod mechanical_perimeter;
 mod netlist;
@@ -40,7 +41,7 @@ pub use donor_connectivity::DonorConnectivity;
 pub use donor_pin_numbers::{KiCadDonorPadInstance, KiCadDonorPadNumber, KiCadDonorPinNumbering};
 pub use mechanical::{
     KiCadImportedMechanicalAddition, KiCadImportedMechanicalLock, KiCadImportedMechanics,
-    KiCadUnmatchedMechanicalLock,
+    KiCadMechanicalNotHeld, KiCadUnmatchedMechanicalLock,
 };
 pub use mechanical_parts::{
     KiCadExcludedMechanicalObject, KiCadImportedMechanicalObject, KiCadMechanicalFiducial,
@@ -66,6 +67,11 @@ pub struct KiCadNetlistImport {
     /// The parts `missing` leaves out of the board (its lines fold parts
     /// of one footprint).
     pub missing_parts: usize,
+    /// With parts missing and no `--footprints-from`: the board beside the
+    /// schematic (under its name, else the folder's only board), which has
+    /// the designer's footprints: `--footprints-from <this>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footprints_from_candidate: Option<PathBuf>,
     /// Footprints not in the library the schematic names, taken from
     /// another library, under KiCad 9's name, under KiCad 10's (a vendor
     /// prefix: `Texas_DSG0008A_WSON-8-...`) or from an add-on library under
@@ -347,6 +353,8 @@ pub struct KiCadNetlistImportOptions<'a> {
     pub stackup_from: Option<&'a Path>,
     pub mechanical_from: Option<&'a Path>,
     pub mechanical_footprints: &'a [String],
+    /// `--mechanical-hold`: references to hold at the donor's pose.
+    pub mechanical_holds: &'a [String],
     pub near_decoupling: bool,
     pub keep_footprint_clearances: bool,
 }
@@ -365,9 +373,14 @@ pub fn import_kicad_netlist_with_options(
         .transpose()?;
     if let Some(mechanical) = &mut mechanical {
         mechanical.select_footprints(options.mechanical_footprints)?;
+        mechanical.hold_references(options.mechanical_holds)?;
     } else if !options.mechanical_footprints.is_empty() {
         return Err(exit::input_error(
             "--mechanical-footprint requires --mechanical-from",
+        ));
+    } else if !options.mechanical_holds.is_empty() {
+        return Err(exit::input_error(
+            "--mechanical-hold requires --mechanical-from",
         ));
     }
     let stackup = options
@@ -488,6 +501,7 @@ pub fn import_kicad_netlist_with_options(
             .iter()
             .filter_map(|component| form_atom(component, "ref", 1))
             .collect();
+        mechanical.note_symbols(components);
         mechanical.apply(
             &mut board,
             findings.footprints,
@@ -558,11 +572,23 @@ pub fn import_kicad_netlist_with_options(
         "layout.json",
         serde_json::json!({"placer": {"constraints": "constraints.json"}}),
     )?;
+    let footprints_from_candidate = (!findings.missing.is_empty() && designer.is_none())
+        .then(|| board_beside(input, project, &board_path))
+        .flatten();
+    if let Some(candidate) = &footprints_from_candidate {
+        eprintln!(
+            "import: {} parts have no footprint in the libraries; {} is beside the schematic: import again with --footprints-from {} to take them from it",
+            findings.missing.len(),
+            candidate.display(),
+            candidate.display()
+        );
+    }
     Ok(KiCadNetlistImport {
         board: board_path,
         footprints: findings.footprints,
         nets,
         missing_parts: findings.missing.len(),
+        footprints_from_candidate,
         missing: fold_missing(&findings.missing),
         substituted: findings.substituted,
         footprint_id_changes: findings.footprint_id_changes,
@@ -598,6 +624,32 @@ pub fn import_kicad_netlist_with_options(
         kept: files.kept,
         near_entries,
     })
+}
+
+/// The board of the schematic's project: `<schematic>.kicad_pcb`, else the
+/// only board in its folder; never the board this import writes.
+fn board_beside(input: &Path, project: &Path, written: &Path) -> Option<PathBuf> {
+    let written = fs::canonicalize(written).ok();
+    let other = |path: &PathBuf| path.is_file() && fs::canonicalize(path).ok() != written;
+    let named = input.with_extension("kicad_pcb");
+    if input
+        .extension()
+        .is_some_and(|extension| extension == "kicad_sch")
+        && other(&named)
+    {
+        return Some(named);
+    }
+    let mut boards = fs::read_dir(project)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "kicad_pcb")
+        })
+        .filter(other);
+    let board = boards.next()?;
+    boards.next().is_none().then_some(board)
 }
 
 /// The copper layer count and where it came from: `--layers`, else the
