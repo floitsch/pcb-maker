@@ -393,7 +393,8 @@ pub(super) fn actions(native: &DrcTally, drc: &str) -> Vec<String> {
             .sum::<usize>();
     if native.schematic_parity > described {
         actions.push(format!(
-            "review the schematic parity findings ({}) in {drc} against the current schematic and PCB",
+            "{}{}) in {drc} against the current schematic and PCB",
+            super::INPUT_PARITY_REVIEW,
             counts(&native.schematic_parity_types),
         ));
     }

@@ -473,6 +473,16 @@ pub(crate) fn leader_gate_admits(count: Option<usize>, leader: Option<usize>) ->
     }
 }
 
+/// How the run's status names a step of `count` attempts of a `kind`
+/// (`3 rungs side by side`, `1 probe`).
+fn side_by_side_step(count: usize, kind: &str) -> String {
+    if count == 1 {
+        format!("1 {kind}")
+    } else {
+        format!("{count} {kind}s side by side")
+    }
+}
+
 /// How an attempt's line names an open count KiCad did not check.
 fn by_router(judged: &Option<Opens>) -> &'static str {
     if judged.is_none() {
@@ -497,6 +507,12 @@ fn attempt_record(
         grid_pitch_mm: result.grid_pitch_mm,
         pours: result.pours.clone(),
         open: opens.0,
+        router_unconnected_terminals: Some(result.unconnected_terminals),
+        router_internal_violations: Some(result.internal_violations.len()),
+        kicad_unconnected_items: judged
+            .as_ref()
+            .and(result.native.as_ref())
+            .map(|native| native.selected_net_unconnected_items),
         starved: opens.1,
         counted_by: if judged.is_some() { "kicad" } else { "router" }.into(),
         native_candidate_errors: result.native_candidate_errors,
@@ -880,6 +896,8 @@ impl<'a> Ladder<'a> {
             );
         }
         if let Some(bound) = work_bound {
+            // Route mode: the ladder's bound is the run's budget.
+            pcb_kicad_file::run_status::ladder_budget(bound);
             let cap = if config.ladder_work_ceiling.is_some() {
                 format!("capped at {bound:.0} s of work")
             } else {
@@ -1231,6 +1249,19 @@ impl<'a> Ladder<'a> {
     fn note_attempt(&mut self, mut record: KiCadAttemptRecord) -> usize {
         record.id = self.ledger.len();
         record.pin_lines = self.pin_lines_on || self.config.pin_lines == Some(true);
+        // The run's status file and its log line: what is passed is what
+        // the ledger records, nothing is read back.
+        pcb_kicad_file::run_status::attempt(
+            pcb_kicad_file::run_status::Attempt {
+                name: record.name.clone(),
+                ranking_count: record.open,
+                counted_by: record.counted_by.clone(),
+                router_unconnected_terminals: record.router_unconnected_terminals.unwrap_or(0)
+                    + record.router_internal_violations.unwrap_or(0),
+                kicad_unconnected_items: record.kicad_unconnected_items,
+            },
+            self.work,
+        );
         self.ledger.push(record);
         self.ledger.len() - 1
     }
@@ -1969,6 +2000,10 @@ impl<'a> Ladder<'a> {
             eprintln!(
                 "ladder: {side_by_side} of {} probes side by side ({why})",
                 rungs.len() - next
+            );
+            pcb_kicad_file::run_status::ladder_step(
+                &side_by_side_step(side_by_side, "probe"),
+                self.work,
             );
             let wave = &rungs[next..next + side_by_side];
             if route_probe_budget.is_some() {
@@ -2974,6 +3009,10 @@ impl<'a> Ladder<'a> {
                         * (previous / pitch.as_ref().map_or(previous, |pitch| pitch[0])).powi(2);
                     let (count, why) = Self::side_by_side_for(runner, each, wanted);
                     eprintln!("ladder: {count} of {wanted} rungs side by side ({why})");
+                    pcb_kicad_file::run_status::ladder_step(
+                        &side_by_side_step(count, "rung"),
+                        self.work,
+                    );
                     count
                 }
                 // No maps known (an engine without a memory report): one
@@ -3269,6 +3308,10 @@ impl<'a> Ladder<'a> {
                 }
                 count
             });
+            pcb_kicad_file::run_status::ladder_step(
+                &format!("the best rung again with {retry} seeds"),
+                self.work,
+            );
             let mut seeded = attempt;
             seeded.seeds = Some(retry);
             seeded.seeds_side_by_side = Some(side_by_side);

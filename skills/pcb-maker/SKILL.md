@@ -125,6 +125,9 @@ verdict from `pour-policies.json`.
 | 3 | `cut` | The wall clock cut the run: rerun with a larger budget or on an idle machine. |
 | 4 | `internal_error` | Report the error with the input. |
 
+The printed `next:` lines are the short form of `next_actions`: ranked, cut near 160
+characters, those of one kind merged, the input's own in one last line; `(next_actions[3])` at a
+line's end names the entries with the full text.
 Fields to read: `reason` (one line), `next_actions` (what to do, in
 order: this run's actions first; the input's own observations last, each
 starting with `nothing to do (the input's): `, those of one kind folded

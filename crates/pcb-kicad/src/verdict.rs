@@ -4236,8 +4236,12 @@ fn next_actions(
 /// correction has its own review tag.
 pub const INPUT_TAG: &str = "nothing to do (the input's): ";
 
-const INPUT_FOOTPRINT_REVIEW_TAG: &str = "review the input footprint: ";
-const INPUT_HELD_REVIEW_TAG: &str = "review held placement: ";
+pub(crate) const INPUT_FOOTPRINT_REVIEW_TAG: &str = "review the input footprint: ";
+pub(crate) const INPUT_HELD_REVIEW_TAG: &str = "review held placement: ";
+/// How the action about the schematic parity findings starts
+/// (`parity::actions`): a run moves parts and draws copper, it changes
+/// neither the schematic nor a footprint's fields, so they are the input's.
+pub(crate) const INPUT_PARITY_REVIEW: &str = "review the schematic parity findings (";
 
 /// A next action that is the input's own observation, tagged
 /// (`INPUT_TAG`).
@@ -4271,6 +4275,20 @@ pub fn with_input_observations(mut actions: Vec<String>, observations: &[String]
             .map(input_tagged),
     );
     actions
+}
+
+/// The lines to print for the input check's `warnings` before a run: a
+/// warning about what the agent gave as it is, the input's own
+/// observations (`input_observation`) after them, those of one kind folded
+/// into one line (`fold_observations`) and tagged as the verdict tags
+/// them. The warnings themselves stay whole in the verdict's
+/// `input_observations`.
+pub fn input_warning_lines(warnings: &[String]) -> Vec<String> {
+    let (observations, given): (Vec<String>, Vec<String>) = warnings
+        .iter()
+        .cloned()
+        .partition(|warning| input_observation(warning));
+    with_input_observations(given, &observations)
 }
 
 /// Whether a warning of the input check or the placement is the input's

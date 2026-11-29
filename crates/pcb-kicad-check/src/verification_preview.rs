@@ -167,11 +167,15 @@ fn annotations(board: &Path) -> Result<([f64; 4], serde_json::Value, String), St
             .and_then(|n| n.children().last())
             .and_then(|n| n.atom())
             .unwrap_or("");
-        overlay.push_str(&format!(
-            "<text x=\"{x}\" y=\"{y}\"><title>{}</title>{}</text>",
-            escape(&format!("{kind} {label}; {net}; {}, {} mm", at[0], at[1])),
-            escape(&label)
-        ));
+        // The picture names the parts. A via's label stays in the sidecar
+        // alone: a board has hundreds, and their labels hid the board.
+        if kind == "component" {
+            overlay.push_str(&format!(
+                "<text x=\"{x}\" y=\"{y}\"><title>{}</title>{}</text>",
+                escape(&format!("{kind} {label}; {net}; {}, {} mm", at[0], at[1])),
+                escape(&label)
+            ));
+        }
         labels.push(json!({"label": label, "kind": kind, "at_mm": at, "uuid": form_atom(item,"uuid",1), "net": net}));
     }
     overlay.push_str("</g>");
@@ -180,4 +184,33 @@ fn annotations(board: &Path) -> Result<([f64; 4], serde_json::Value, String), St
         json!({"scope":"Reference labels only; component bodies remain hidden. Via labels use stable UUID prefixes.","labels":labels}),
         overlay,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_labels_parts_and_the_sidecar_keeps_the_vias() {
+        let directory =
+            std::env::temp_dir().join(format!("pcb-maker-preview-labels-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let board = directory.join("board.kicad_pcb");
+        fs::write(
+            &board,
+            r#"(kicad_pcb
+  (gr_rect (start 0 0) (end 20 10) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))
+  (footprint "R_0402" (layer "F.Cu") (at 5 5)
+    (property "Reference" "R1" (at 0 0) (layer "F.SilkS")))
+  (via (at 10 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1 "GND") (uuid "abcdef12-0000-0000-0000-000000000000"))
+)"#,
+        )
+        .unwrap();
+        let (_, labels, overlay) = annotations(&board).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+        assert!(overlay.contains(">R1</text>"), "{overlay}");
+        assert!(!overlay.contains("V-abcdef"), "{overlay}");
+        let text = labels.to_string();
+        assert!(text.contains("V-abcdef") && text.contains("R1"), "{text}");
+    }
 }

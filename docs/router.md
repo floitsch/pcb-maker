@@ -51,7 +51,7 @@ every negotiation iteration (`docs/images/animate.py routing` makes a GIF).
 3. **Finishing the kept board** (`route.rs`). Pads KiCad finds starved are
    set solid in rounds, connection-width findings get neck tracks, the
    pours are measured and `board-router.json` is written. The board lives
-   in `<out>.partial` until then; one rename makes it the output, so a
+   in a hidden staging directory beside `<out>` until then; one rename makes it the output, so a
    killed run leaves no result.
 
 ## Lowering a KiCad board

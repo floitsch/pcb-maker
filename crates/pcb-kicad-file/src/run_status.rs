@@ -1,0 +1,622 @@
+// Copyright (C) 2026 Florian Loitsch.
+
+//! A running layout's or route's `status.json` in its output directory:
+//! what an agent reads while the run works (the log between two phases is
+//! the router's iterations).
+//!
+//! A layout writes it into its output directory. A route stages its
+//! output beside the directory it publishes at the end (an exclusive
+//! `mkdir` and a rename, which a file in it would break), so while it runs
+//! its status is `<out-dir>.status.json` beside the output, and moves to
+//! `<out-dir>/status.json` when the run ends with the directory there.
+//!
+//! The file is written whole and atomically at each phase change, at each
+//! attempt of the router's ladder, and otherwise every `HEARTBEAT` while
+//! the process lives (only `updated` moves then). It records what the run
+//! passes in: nothing here reads a clock the run decides by, counts work
+//! or draws a random number, so a run routes the same board with or
+//! without it. Without `begin` every call does nothing.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+/// The file's name in the output directory.
+pub const STATUS_FILE: &str = "status.json";
+
+/// How often the file is rewritten while nothing else changes it.
+pub const HEARTBEAT: Duration = Duration::from_secs(30);
+
+/// What `work_seconds` and `work_budget_seconds` are in.
+const WORK_UNIT: &str = "seconds of an idle reference machine (work units, as the budgets are: total_seconds, ladder_budget_seconds), not wall time; attempts that run side by side each count";
+
+/// What an attempt's `ranking_count` is.
+const RANKING_UNIT: &str = "the ladder's ranking count of an attempt: the router's unconnected terminals and internal violations plus, when KiCad checked the attempt (counted_by kicad), KiCad's unconnected items; lower is better, and it is not the verdict's count";
+
+/// One attempt of the router's ladder as it was judged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attempt {
+    pub name: String,
+    /// The ladder's ranking count (`RANKING_UNIT`).
+    pub ranking_count: usize,
+    /// `kicad` or `router`: who counted.
+    pub counted_by: String,
+    /// The router's own count: terminals its search left unjoined and its
+    /// internal violations.
+    pub router_unconnected_terminals: usize,
+    /// KiCad's unconnected items on the attempt's board, when KiCad
+    /// checked it.
+    pub kicad_unconnected_items: Option<usize>,
+}
+
+impl Attempt {
+    fn json(&self, id: usize) -> Value {
+        json!({
+            "attempt": id,
+            "name": self.name,
+            "ranking_count": self.ranking_count,
+            "counted_by": self.counted_by,
+            "router_unconnected_terminals": self.router_unconnected_terminals,
+            "kicad_unconnected_items": self.kicad_unconnected_items,
+        })
+    }
+}
+
+/// Where a run's status file lies while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `<out-dir>/status.json`, once the run has created the directory.
+    InDirectory,
+    /// `<out-dir>.status.json` beside an output directory that appears
+    /// only at the end; `<out-dir>/status.json` once the run has ended.
+    Beside,
+}
+
+/// `<out-dir>.status.json`: a route's status file while it runs.
+pub fn beside(output_directory: &Path) -> PathBuf {
+    let mut name = output_directory
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    name.push(".");
+    name.push(STATUS_FILE);
+    output_directory.with_file_name(name)
+}
+
+struct Status {
+    directory: PathBuf,
+    place: Place,
+    command: String,
+    started: SystemTime,
+    updated: SystemTime,
+    state: String,
+    phase: String,
+    phase_started: SystemTime,
+    /// The work spent before the ladder started (a layout's own clock).
+    work_before_ladder: f64,
+    work: f64,
+    budget: Option<f64>,
+    attempts: usize,
+    /// What the ladder is doing (`3 rungs side by side`).
+    step: Option<String>,
+    /// What the run waits for outside its work (the machine's memory
+    /// ledger), and how many of its threads wait.
+    waiting: Option<String>,
+    waits: usize,
+    best: Option<(usize, Attempt)>,
+    first_route_open: Option<usize>,
+    /// Whether the file was written once (its directory existed).
+    written: bool,
+    last_write: Instant,
+    /// Tells this run's heartbeat from an earlier run's in the process.
+    generation: u64,
+}
+
+impl Status {
+    fn new(
+        directory: PathBuf,
+        place: Place,
+        command: &str,
+        budget: Option<f64>,
+        generation: u64,
+    ) -> Self {
+        let now = SystemTime::now();
+        Status {
+            directory,
+            place,
+            command: command.to_string(),
+            started: now,
+            updated: now,
+            state: "running".into(),
+            phase: "starting".into(),
+            phase_started: now,
+            work_before_ladder: 0.0,
+            work: 0.0,
+            budget,
+            attempts: 0,
+            step: None,
+            waiting: None,
+            waits: 0,
+            best: None,
+            first_route_open: None,
+            written: false,
+            last_write: Instant::now(),
+            generation,
+        }
+    }
+
+    fn set_phase(&mut self, phase: &str, work: Option<f64>) {
+        if self.phase != phase {
+            self.phase = phase.to_string();
+            self.phase_started = SystemTime::now();
+            self.step = None;
+        }
+        if let Some(work) = work {
+            self.advance(work);
+        }
+    }
+
+    /// The work never runs back: a layout's later ladders (the attempt
+    /// after the narrow-signal step) count their own work from nothing,
+    /// so between two phases `work_seconds` is a lower bound.
+    fn advance(&mut self, work: f64) {
+        self.work = self.work.max(work);
+    }
+
+    /// Notes an attempt; whether it is the best so far (the lowest
+    /// ranking count, the first of equals).
+    fn note_attempt(&mut self, attempt: Attempt, ladder_work: f64) -> bool {
+        let id = self.attempts;
+        self.attempts += 1;
+        self.advance(self.work_before_ladder + ladder_work);
+        let better = self
+            .best
+            .as_ref()
+            .is_none_or(|(_, best)| attempt.ranking_count < best.ranking_count);
+        if better {
+            self.best = Some((id, attempt));
+        }
+        better
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "schema_version": 1,
+            "command": self.command,
+            "pid": std::process::id(),
+            "state": self.state,
+            "phase": self.phase,
+            "phase_started": timestamp(self.phase_started),
+            "step": self.step,
+            "waiting": self.waiting,
+            "started": timestamp(self.started),
+            "updated": timestamp(self.updated),
+            "started_unix": unix(self.started),
+            "updated_unix": unix(self.updated),
+            "work_seconds": round(self.work),
+            "work_budget_seconds": self.budget.map(round),
+            "work_unit": WORK_UNIT,
+            "attempts_judged": self.attempts,
+            "first_route_router_open_terminals": self.first_route_open,
+            "best_attempt": self.best.as_ref().map(|(id, attempt)| attempt.json(*id)),
+            "ranking_count_unit": RANKING_UNIT,
+            "updates": format!(
+                "at each phase change and each attempt judged; otherwise every {} s while the process lives (only updated moves)",
+                HEARTBEAT.as_secs()
+            ),
+        })
+    }
+
+    /// Writes the file when its directory exists; an error is the next
+    /// write's to repair.
+    fn write(&mut self) {
+        self.updated = SystemTime::now();
+        let inside = self.directory.join(STATUS_FILE);
+        let sibling = beside(&self.directory);
+        // A running route never writes into its output directory: the
+        // route publishes it with a rename onto an empty directory.
+        let path = match self.place {
+            Place::Beside if self.state == "running" || !self.directory.is_dir() => &sibling,
+            _ if self.directory.is_dir() => &inside,
+            _ => return,
+        };
+        let Ok(mut text) = serde_json::to_vec_pretty(&self.json()) else {
+            return;
+        };
+        text.push(b'\n');
+        if crate::fs_util::write_atomically(path, &text).is_ok() {
+            self.written = true;
+            self.last_write = Instant::now();
+            if self.place == Place::Beside && path == &inside {
+                let _ = std::fs::remove_file(&sibling);
+            }
+        }
+    }
+
+    /// How the log names the work: `work 512 of 1500 s`.
+    fn work_text(&self) -> String {
+        match self.budget {
+            Some(budget) => format!("work {:.0} of {budget:.0} s", self.work),
+            None => format!("work {:.0} s", self.work),
+        }
+    }
+}
+
+fn round(seconds: f64) -> f64 {
+    (seconds * 10.0).round() / 10.0
+}
+
+fn unix(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// `time` as `2026-11-28T23:05:09Z`.
+fn timestamp(time: SystemTime) -> String {
+    let seconds = unix(time);
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
+}
+
+static STATUS: Mutex<Option<Status>> = Mutex::new(None);
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn with<T>(act: impl FnOnce(&mut Status) -> T) -> Option<T> {
+    STATUS.lock().ok()?.as_mut().map(act)
+}
+
+/// Starts the status of a run of `command` (`layout`, `route`) whose
+/// output is `output_directory`, with its work budget when it has one and
+/// where the file lies meanwhile (`Place`).
+pub fn begin(
+    output_directory: &Path,
+    place: Place,
+    command: &str,
+    work_budget_seconds: Option<f64>,
+) {
+    let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let Ok(mut status) = STATUS.lock() else {
+        return;
+    };
+    let mut new = Status::new(
+        output_directory.to_path_buf(),
+        place,
+        command,
+        work_budget_seconds,
+        generation,
+    );
+    new.write();
+    *status = Some(new);
+    drop(status);
+    // The heartbeat: `updated` moves while the process lives, so a file
+    // that stopped moving is a run that stopped.
+    let _ = std::thread::Builder::new()
+        .name("run-status".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(HEARTBEAT / 2);
+                let alive = with(|status| {
+                    if status.generation != generation || status.state != "running" {
+                        return false;
+                    }
+                    if status.last_write.elapsed() >= HEARTBEAT {
+                        status.write();
+                    }
+                    true
+                });
+                if alive != Some(true) {
+                    return;
+                }
+            }
+        });
+}
+
+/// The run entered `phase`, with its work so far when the caller has it.
+pub fn phase(phase: &str, work_seconds: Option<f64>) {
+    with(|status| {
+        status.set_phase(phase, work_seconds);
+        status.write();
+    });
+}
+
+/// What the first route left open, by the router's count (terminals).
+pub fn first_route(router_open_terminals: usize, work_seconds: f64) {
+    with(|status| {
+        status.first_route_open = Some(router_open_terminals);
+        status.advance(work_seconds);
+        status.write();
+    });
+}
+
+/// The router's ladder starts, `work_seconds` of the run's work spent
+/// before it: its attempts' work counts on top.
+pub fn ladder_starts(work_seconds: f64) {
+    with(|status| {
+        status.work_before_ladder = work_seconds;
+        status.set_phase("ladder", Some(work_seconds));
+        status.write();
+    });
+}
+
+/// The run waits for something outside its work (`what`: the machine's
+/// memory ledger and what the memory is for); no work is counted
+/// meanwhile. Each call is paired with a `wait_ends`.
+pub fn wait_begins(what: &str) {
+    with(|status| {
+        status.waits += 1;
+        status.waiting = Some(what.to_string());
+        status.write();
+    });
+}
+
+/// A wait ended; the status stops saying so when no thread waits.
+pub fn wait_ends() {
+    with(|status| {
+        status.waits = status.waits.saturating_sub(1);
+        if status.waits == 0 {
+            status.waiting = None;
+        }
+        status.write();
+    });
+}
+
+/// Route mode: the ladder's work bound is the run's budget (a layout's
+/// budget is its own, given at `begin`).
+pub fn ladder_budget(work_bound_seconds: f64) {
+    with(|status| {
+        if status.budget.is_none() {
+            status.budget = Some(work_bound_seconds);
+        }
+    });
+}
+
+/// The ladder starts a step (`3 rungs side by side`), `ladder_work_seconds`
+/// of its work spent: the file is written, and the log gets the run's line
+/// (`layout: ladder: 3 rungs side by side, work 512 of 1500 s`).
+pub fn ladder_step(step: &str, ladder_work_seconds: f64) {
+    let line = with(|status| {
+        status.advance(status.work_before_ladder + ladder_work_seconds);
+        status.step = Some(step.to_string());
+        status.write();
+        format!("{}: ladder: {step}, {}", status.command, status.work_text())
+    });
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
+}
+
+/// An attempt of the ladder was judged, `ladder_work_seconds` of the
+/// ladder's work spent: the file is written, and the log gets the run's
+/// line (`layout: attempt 3 judged ...`).
+pub fn attempt(attempt: Attempt, ladder_work_seconds: f64) {
+    let line = with(|status| {
+        let name = attempt.name.clone();
+        status.note_attempt(attempt, ladder_work_seconds);
+        status.write();
+        let best = status.best.as_ref().map_or_else(String::new, |(id, best)| {
+            format!(
+                "; best so far attempt {id}: {}",
+                match best.kicad_unconnected_items {
+                    Some(items) => format!(
+                        "{items} unconnected items by KiCad, {} terminals open by the router",
+                        best.router_unconnected_terminals
+                    ),
+                    None => format!(
+                        "{} terminals open by the router, not checked by KiCad",
+                        best.router_unconnected_terminals
+                    ),
+                }
+            )
+        });
+        format!(
+            "{}: attempt {} judged ({name}), {}{best}",
+            status.command,
+            status.attempts - 1,
+            status.work_text()
+        )
+    });
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
+}
+
+/// The run ended (`done`, `failed`), with its work when the caller has it.
+/// A layout whose directory never existed leaves no file; a route's file
+/// moves into its directory, or stays beside where none was published.
+pub fn finish(state: &str, work_seconds: Option<f64>) {
+    with(|status| {
+        if status.state != "running" {
+            return;
+        }
+        status.state = state.to_string();
+        status.set_phase(state, work_seconds);
+        status.write();
+    });
+}
+
+/// The run entered `phase`: the file is written, and the log gets the
+/// run's line (`layout: checks and report, work 1071 of 1500 s`).
+pub fn announce_phase(phase_name: &str, work_seconds: Option<f64>) {
+    let line = with(|status| {
+        status.set_phase(phase_name, work_seconds);
+        status.write();
+        format!("{}: {phase_name}, {}", status.command, status.work_text())
+    });
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attempt(name: &str, ranking: usize, kicad: Option<usize>) -> Attempt {
+        Attempt {
+            name: name.into(),
+            ranking_count: ranking,
+            counted_by: if kicad.is_some() { "kicad" } else { "router" }.into(),
+            router_unconnected_terminals: ranking - kicad.unwrap_or(0),
+            kicad_unconnected_items: kicad,
+        }
+    }
+
+    #[test]
+    fn a_timestamp_is_the_civil_date_in_utc() {
+        let at = |seconds| timestamp(UNIX_EPOCH + Duration::from_secs(seconds));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(at(1_795_907_109), "2026-11-28T23:05:09Z");
+    }
+
+    #[test]
+    fn the_best_attempt_is_the_lowest_ranking_count_and_the_work_adds_to_the_layouts() {
+        let mut status = Status::new(
+            PathBuf::from("/nowhere/out"),
+            Place::InDirectory,
+            "layout",
+            None,
+            0,
+        );
+        status.work_before_ladder = 273.0;
+        assert!(status.note_attempt(attempt("probe", 85, Some(42)), 100.0));
+        assert!(!status.note_attempt(attempt("rung", 85, None), 150.0));
+        assert!(status.note_attempt(attempt("seeds", 60, Some(29)), 400.5));
+        let value = status.json();
+        assert_eq!(value["attempts_judged"], 3);
+        assert_eq!(status.json()["step"], Value::Null);
+        assert_eq!(status.json()["waiting"], Value::Null);
+        assert_eq!(value["work_seconds"], 673.5);
+        // A later ladder counts from nothing: the work does not run back.
+        status.note_attempt(attempt("after", 70, None), 20.0);
+        assert_eq!(status.json()["work_seconds"], 673.5);
+        assert_eq!(status.json()["best_attempt"]["attempt"], 2);
+        assert_eq!(value["work_budget_seconds"], Value::Null);
+        assert_eq!(value["best_attempt"]["attempt"], 2);
+        assert_eq!(value["best_attempt"]["kicad_unconnected_items"], 29);
+        assert_eq!(value["best_attempt"]["router_unconnected_terminals"], 31);
+        assert_eq!(value["best_attempt"]["counted_by"], "kicad");
+    }
+
+    #[test]
+    fn the_file_follows_the_phases_and_is_absent_without_its_directory() {
+        let directory = std::env::temp_dir().join(format!(
+            "pcb-maker-run-status-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        let path = directory.join(STATUS_FILE);
+        let mut status = Status::new(
+            directory.clone(),
+            Place::InDirectory,
+            "layout",
+            Some(1500.0),
+            0,
+        );
+        status.write();
+        assert!(!path.exists() && !status.written);
+        std::fs::create_dir_all(&directory).unwrap();
+        let read =
+            || -> Value { serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap() };
+        status.set_phase("placing", Some(4.0));
+        status.write();
+        assert!(status.written);
+        assert_eq!(read()["phase"], "placing");
+        assert_eq!(read()["state"], "running");
+        assert_eq!(read()["work_budget_seconds"], 1500.0);
+        let placing_started = read()["phase_started"].clone();
+        status.set_phase("placing", Some(80.0));
+        status.write();
+        assert_eq!(read()["phase_started"], placing_started);
+        assert_eq!(read()["work_seconds"], 80.0);
+        assert_eq!(status.work_text(), "work 80 of 1500 s");
+        // Written whole: no temporary file is left beside it.
+        let names: Vec<_> = std::fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from(STATUS_FILE)]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_wait_outside_the_work_is_said_until_the_last_one_ends() {
+        // The only test on the process's own status (the others hold
+        // theirs).
+        let directory =
+            std::env::temp_dir().join(format!("pcb-maker-run-status-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let read = || -> Value {
+            let text = std::fs::read_to_string(directory.join(STATUS_FILE)).unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        begin(&directory, Place::InDirectory, "layout", Some(100.0));
+        assert_eq!(read()["waiting"], Value::Null);
+        wait_begins("the machine's memory ledger");
+        wait_begins("the machine's memory ledger");
+        assert_eq!(read()["waiting"], "the machine's memory ledger");
+        wait_ends();
+        assert_eq!(read()["waiting"], "the machine's memory ledger");
+        wait_ends();
+        assert_eq!(read()["waiting"], Value::Null);
+        assert_eq!(read()["state"], "running");
+        finish("done", Some(42.0));
+        assert_eq!(read()["state"], "done");
+        assert_eq!(read()["work_seconds"], 42.0);
+        // A run that ended stays ended.
+        finish("failed", None);
+        assert_eq!(read()["state"], "done");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_routes_file_lies_beside_its_output_until_the_run_ends() {
+        let root = std::env::temp_dir().join(format!(
+            "pcb-maker-run-status-beside-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let output = root.join("routed");
+        let sibling = root.join("routed.status.json");
+        assert_eq!(beside(&output), sibling);
+        let mut status = Status::new(output.clone(), Place::Beside, "route", None, 0);
+        status.write();
+        assert!(sibling.is_file() && !output.exists());
+        // The route publishes its directory: a running route's status
+        // stays out of it (the publication renames onto an empty one).
+        std::fs::create_dir(&output).unwrap();
+        status.write();
+        assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+        status.state = "done".into();
+        status.write();
+        assert!(output.join(STATUS_FILE).is_file() && !sibling.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -78,6 +78,15 @@ fn clear_target() {
 /// internal error creates it. The run's own report (board-router.json,
 /// ...) is left as it is, or absent.
 pub fn report_failure(status: KiCadRunStatus, message: &str) {
+    // After this function: the error's verdict may create the directory
+    // the status file moves into.
+    struct Failed;
+    impl Drop for Failed {
+        fn drop(&mut self) {
+            pcb_kicad::run_status::finish("failed", None);
+        }
+    }
+    let _failed = Failed;
     let Some(target) = TARGET.lock().ok().and_then(|mut target| target.take()) else {
         return;
     };
@@ -162,6 +171,16 @@ fn write_verdict(
     )
 }
 
+/// Prints a report's next actions, one `next:` line each: ranked, short,
+/// those of one kind merged, the input's own folded into the last
+/// (`pcb_kicad::next_lines`). The report's `next_actions` has every line
+/// in full, and a printed line that was cut or merged names its entries.
+pub(crate) fn print_next(actions: &[String]) {
+    for line in pcb_kicad::next_lines(actions, pcb_kicad::NEXT_ACTIONS_KEY) {
+        println!("next: {line}");
+    }
+}
+
 /// Prints the verdict: its line and next actions on stdout, and for a
 /// result that is not complete one line on stderr.
 fn announce(verdict: &KiCadVerdict, report: &Path) {
@@ -190,12 +209,11 @@ fn announce(verdict: &KiCadVerdict, report: &Path) {
         verdict.exit_code,
         verdict.reason
     );
-    for action in &verdict.next_actions {
-        println!("next: {action}");
-    }
+    print_next(&verdict.next_actions);
     if verdict.status != KiCadRunStatus::Complete {
         eprintln!("{}; see {}", verdict.reason, report.display());
     }
+    pcb_kicad::run_status::finish("done", None);
 }
 
 /// A path as the report gives it: absolute, so that an agent in another
@@ -285,7 +303,13 @@ fn check_fresh_output(directory: &str) -> Result<(), Failure> {
                 .map(|entry| entry.file_name())
                 .collect::<Vec<_>>()
         })
-        .is_ok_and(|names| names == [std::ffi::OsString::from("verdict.json")])
+        .is_ok_and(|names| {
+            // The run's status file may lie beside the verdict.
+            names.iter().any(|name| name == "verdict.json")
+                && names.iter().all(|name| {
+                    name == "verdict.json" || name == pcb_kicad::run_status::STATUS_FILE
+                })
+        })
         && fs::read_to_string(path.join("verdict.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -723,6 +747,8 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             .ok()
         })
         .and_then(|duration| started.checked_add(duration));
+    pcb_kicad::run_status::begin(output, pcb_kicad::run_status::Place::Beside, "route", None);
+    pcb_kicad::run_status::phase("routing", None);
     let result = match reuse {
         Some(previous) => pcb_kicad::route_kicad_board_reusing(
             Path::new(source),
@@ -1134,7 +1160,7 @@ fn check_constraints(
     };
     let warnings = pcb_kicad::placement_input_warnings(Path::new(source), board_id, placer)
         .map_err(Failure::Usage)?;
-    for warning in &warnings {
+    for warning in pcb_kicad::input_warning_lines(&warnings) {
         eprintln!("warning: {warning}");
     }
     Ok(warnings)
@@ -1613,6 +1639,12 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let report = output.join("board-layout.json");
     set_target(command, report.clone(), outputs.clone());
     let started = Instant::now();
+    pcb_kicad::run_status::begin(
+        output,
+        pcb_kicad::run_status::Place::InDirectory,
+        "layout",
+        Some(config.total_seconds),
+    );
     let result = match pcb_kicad::layout_kicad_board(
         Path::new(source),
         board_id,
@@ -2549,9 +2581,19 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             project.unmodelled.join("; ")
         ));
     }
-    for line in pcb_kicad::with_input_observations(actions, &observations) {
-        println!("next: {line}");
+    // The report keeps the lines in full; the printed ones name them.
+    let actions = pcb_kicad::with_input_observations(actions, &observations);
+    if !actions.is_empty()
+        && let Ok(mut content) = read_json::<serde_json::Value>(&path_text(&report))
+        && content.is_object()
+    {
+        content[pcb_kicad::NEXT_ACTIONS_KEY] = serde_json::json!(actions);
+        if let Ok(mut json) = serde_json::to_vec_pretty(&content) {
+            json.push(b'\n');
+            pcb_kicad::write_atomically(&report, &json).map_err(Failure::Internal)?;
+        }
     }
+    print_next(&actions);
     Ok(if !failed {
         KiCadRunStatus::Complete
     } else {
@@ -2559,7 +2601,7 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     })
 }
 
-const INSPECT_USAGE: &str = "usage: pcb-maker inspect-routing-run <run-dir|saved.kicad_pcb> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--escape-placement <placed-project-dir>] [--native-check] [--near-paths] [--near-constraints <file.json>] [--output <file.json>]";
+const INSPECT_USAGE: &str = "usage: pcb-maker inspect-routing-run <run-dir|saved.kicad_pcb> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--escape-placement <placed-project-dir>] [--native-check] [--near-paths] [--summary] [--near-constraints <file.json>] [--output <file.json>]";
 
 /// Why a run left nets open, from its saved outputs
 /// (`pcb_kicad::inspect_routing_run`): complete when the report was
@@ -2570,9 +2612,12 @@ fn inspect_run(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         .iter()
         .any(|argument| argument == "--native-check");
     let near_paths = arguments.iter().any(|argument| argument == "--near-paths");
+    let summary_only = arguments.iter().any(|argument| argument == "--summary");
     let arguments = arguments
         .into_iter()
-        .filter(|argument| argument != "--native-check" && argument != "--near-paths")
+        .filter(|argument| {
+            argument != "--native-check" && argument != "--near-paths" && argument != "--summary"
+        })
         .collect();
     let (positional, values) = split_flags(
         arguments,
@@ -2670,10 +2715,21 @@ fn inspect_run(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let diagnosis = pcb_kicad::inspect_routing_run(&inspection).map_err(classify)?;
     let text = serde_json::to_string_pretty(&diagnosis)
         .map_err(|error| Failure::Internal(error.to_string()))?;
+    // The summary alone, its keys in the order they are read.
+    #[derive(serde::Serialize)]
+    struct SummaryOnly<'a, T: serde::Serialize> {
+        summary: &'a T,
+    }
+    let summary = serde_json::to_string_pretty(&SummaryOnly {
+        summary: &diagnosis.summary,
+    })
+    .map_err(|error| Failure::Internal(error.to_string()))?;
     match values.get("--output") {
         Some(path) => {
             pcb_kicad::write_atomically(Path::new(path), format!("{text}\n").as_bytes())
                 .map_err(|error| Failure::Usage(format!("failed to write {path}: {error}")))?;
+            // The file has everything; stdout what to read first.
+            println!("{summary}");
             println!(
                 "inspected {} net{} of {}: {}",
                 diagnosis.nets.len(),
@@ -2682,6 +2738,7 @@ fn inspect_run(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
                 path_text(Path::new(path))
             );
         }
+        None if summary_only => println!("{summary}"),
         None => println!("{text}"),
     }
     Ok(KiCadRunStatus::Complete)
@@ -3559,6 +3616,43 @@ same as verdict.status and verdict.exit_code):
   A process killed by a signal (the harness's timeout, out of memory) has no verdict; its exit
   status is the signal's (128 + n in a shell).";
 
+/// What a command's own help says of the exit codes: `pcb-maker --help`
+/// has each in full (`EXIT_CODES`).
+pub const EXIT_CODES_SHORT: &str = "\
+Exit codes (unless said otherwise above): 0 complete, 1 incomplete, 2 usage or input error,
+3 incomplete and cut short by the wall clock, 4 internal error. `pcb-maker --help` describes each;
+the JSON report carries the same as verdict.status and verdict.exit_code.";
+
+/// What a layout's and a route's help say of the status file
+/// (`pcb_kicad::run_status`).
+const STATUS_HELP: &str = "\
+While it runs, a status file says where the run is: <out-dir>/status.json for a layout;
+<out-dir>.status.json beside the output for a route, whose output directory appears only at the end
+(the file moves to <out-dir>/status.json then). It holds state (running, done, failed), phase,
+step, waiting (the machine's memory ledger, when other runs hold the memory), work_seconds of work_budget_seconds (work units, as the budgets are), attempts_judged,
+best_attempt (the ladder's best so far: kicad_unconnected_items where KiCad checked it,
+router_unconnected_terminals, ranking_count), started and updated. It is rewritten whole at each
+phase change, each step of the router's ladder and each attempt judged, and every 30 s otherwise
+(then only updated moves: a file that stopped moving is a run that stopped). The log has a
+`layout:` or `route:` line at the same points. A free_dimension search writes none.";
+
+/// How to read a run's result: the printed lines and verdict.json.
+const VERDICT_HELP: &str = "\
+Reading the result: stdout ends with one `verdict:` line and the `next:` lines, ranked: what decides
+the verdict first, then quality, and in one last line what the input brought along on parts and
+marks the run does not move. A line is cut near 160 characters and lines of one kind are merged
+into one with their count; `(next_actions[3])` at a line's end names the entries of verdict.json's
+next_actions that have the full text. In verdict.json read status, exit_code and reason first, then
+kicad_unconnected_items (KiCad's unconnected items: the verdict's count; unconnected_terminals and
+open_connections are the router's own counts), new_findings, constraints_missed, unplaced and cut.
+The other keys are the evidence the next actions name.";
+
+/// How the thread count is chosen.
+const THREADS_HELP: &str = "\
+Threads: the router's and the placer's searches use every logical core; RAYON_NUM_THREADS=N in the
+environment sets another count. The budgets count work, not wall time: with fewer threads the same
+budget takes longer on the clock.";
+
 const ROUTE_HELP: &str = "\
 Routes a placed KiCad board: every net, with the project's rules, then KiCad's ERC and DRC.
 
@@ -3612,7 +3706,7 @@ Reads a route or layout run's saved outputs and says, per net left open, what is
 under which rules: no routing, no new search (one lowering of the result board, a second of the
 reference's; seconds).
 
-usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--near-paths] [--output <file.json>]
+usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--near-paths] [--summary] [--output <file.json>]
        pcb-maker inspect-routing-run <saved.kicad_pcb> --near-paths [--near-constraints <file.json>] [--net <net>] [--output <file.json>]
 
   <run-dir>            route-kicad-board's <out-dir> or layout-kicad-board's (its result/): the
@@ -3630,8 +3724,16 @@ usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PA
   --escape-placement DIR
                        with --terminal, screen a short through-layer escape on the original
                        copper-free placed project. A suggested move stays on its current face.
-  --output <file>      write the JSON there; default: stdout.
+  --summary            print the report's summary object alone. Default: the whole report.
+  --output <file>      write the whole JSON there and print the summary; default: all on stdout.
 
+The report starts with summary: the verdict, each open count under a name that says its unit
+(kicad_unconnected_items: KiCad's pairs of unconnected items, the verdict's count;
+router_unconnected_terminals: terminals the router left unjoined; router_connections), the open
+nets, the parts with the most pads cut off, the ladder's attempts and what did not run, and where
+the detail is. An attempt's open in attempts.ledger is the ladder's ranking count (the router's
+unconnected terminals and internal violations plus KiCad's unconnected items when it checked the
+attempt), which is why it exceeds the verdict's count; attempts.ledger_open says so in place.
 Per net: open_at (where KiCad finds it open: each unconnected item's two ends), components
 (groups of pads the result board's copper joins, pours not counted: ref,
 number, uuid, at in mm, copper layers; the largest marked), counts (the router's terminals and
@@ -3654,6 +3756,9 @@ usage or input errors (no board-router.json, an unknown net or pad), 4 on intern
 const LAYOUT_HELP: &str = "\
 Places and routes a KiCad board: parts not locked, not netless and not fixed are placed anew, the
 board is routed, parts are moved where nets fight for room, and KiCad checks the result.
+The input board's tracks, arcs and vias are always removed first, because the parts move; its copper
+zones stay. To keep copper, route a placed board with route-kicad-board, or continue a previous
+layout with --reuse-routes.
 
 usage: pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> [router-config.json|auto] [layout-config.json] [--reference <project-dir>|none] [--reuse-routes <previous.kicad_pcb>] [--placement-seed N] [--check-sub-boards]
 
@@ -3885,7 +3990,7 @@ a verified stored-fill handoff.\nExit 0 means KiCad reported fewer opens with no
     (
         "drc-kicad-board",
         "runs KiCad's DRC on a board (cached) and writes its JSON report",
-        "usage: pcb-maker drc-kicad-board <project-dir> <board-id> <report.json> [--no-refill] [--input <project-dir>] [--stitch-zone-island <out-dir> | --save-filled <out-dir> | --localize-zone-widths]\n\n  <project-dir>  the KiCad project directory holding <board-id>.kicad_pcb.\n  <board-id>     the board's file stem.\n  <report.json>  where KiCad's DRC report (JSON, every severity) goes; its directory is created.\n  --no-refill    check the zones as stored; default: refilled first, as KiCad's fab outputs do.\n  --input <dir>  the project the board was laid out or routed from: only the parts still where\n                 its board has them, and its zones and board graphics, are the input's;\n                 default: every part, zone and board graphic is the board's own.\n  --stitch-zone-island <out-dir>  try one through via for a single open between islands of one zone.\n                 A verified improvement goes in a new project directory beside a repair report.\n  --save-filled <out-dir>  save KiCad's refilled board in a fresh copy of the project.\n                 Use separate report and output paths outside the source project. KiCad\n                 checks the saved file without refill and includes parity when a schematic\n                 exists. Exit 0 means no native errors, opens or parity findings. Exit 1\n                 delivers a verified copy with remaining findings. Exit 4 means the save\n                 or verification failed. Use this option on its own.\n  --localize-zone-widths  Locate a zone-only width error using saved copper and a private\n                 native witness check. Requires KiCad Python bindings. Confirmed positions\n                 appear in zone_width_localization. Use on its own with the report outside\n                 the source project.\n\nWithout --save-filled the board and its rules (.kicad_pro, .kicad_dru) are checked without the schematic, as the\nreference board is. The DRC cache answers a board it has seen (docs/agents.md). Exits 0 when\nKiCad finds no error that counts (warnings, excluded and cosmetic findings do not, nor errors\nthat lie within one footprint each, nor the input's own edge clearances, solder mask bridges\nand courtyards with no track or via in them, docs/agents.md section 4) and no unconnected\nitem, 1 when it does; one line on stdout counts them. Then \"next: ...\" lines, in a verdict's\norder: when it fails and the project has rules the router does not keep (creepage, lengths,\nrules on areas), a line names them; last the input's own findings, each line starting\n\"next: nothing to do (the input's): \" (the footprints' own with the custom rule that accepts\nthem, then the board's own; until 2026-11-04 the lines \"footprint: ...\" and \"input: ...\").",
+        "usage: pcb-maker drc-kicad-board <project-dir> <board-id> <report.json> [--no-refill] [--input <project-dir>] [--stitch-zone-island <out-dir> | --save-filled <out-dir> | --localize-zone-widths]\n\n  <project-dir>  the KiCad project directory holding <board-id>.kicad_pcb.\n  <board-id>     the board's file stem.\n  <report.json>  where KiCad's DRC report (JSON, every severity) goes; its directory is created.\n  --no-refill    check the zones as stored; default: refilled first, as KiCad's fab outputs do.\n  --input <dir>  the project the board was laid out or routed from: only the parts still where\n                 its board has them, and its zones and board graphics, are the input's;\n                 default: every part, zone and board graphic is the board's own.\n  --stitch-zone-island <out-dir>  try one through via for a single open between islands of one zone.\n                 A verified improvement goes in a new project directory beside a repair report.\n  --save-filled <out-dir>  save KiCad's refilled board in a fresh copy of the project.\n                 Use separate report and output paths outside the source project. KiCad\n                 checks the saved file without refill and includes parity when a schematic\n                 exists. Exit 0 means no native errors, opens or parity findings. Exit 1\n                 delivers a verified copy with remaining findings. Exit 4 means the save\n                 or verification failed. Use this option on its own.\n  --localize-zone-widths  Locate a zone-only width error using saved copper and a private\n                 native witness check. Requires KiCad Python bindings. Confirmed positions\n                 appear in zone_width_localization. Use on its own with the report outside\n                 the source project.\n\nWithout --save-filled the board and its rules (.kicad_pro, .kicad_dru) are checked without the schematic, as the\nreference board is. The DRC cache answers a board it has seen (docs/agents.md). Exits 0 when\nKiCad finds no error that counts (warnings, excluded and cosmetic findings do not, nor errors\nthat lie within one footprint each, nor the input's own edge clearances, solder mask bridges\nand courtyards with no track or via in them, docs/agents.md section 4) and no unconnected\nitem, 1 when it does; one line on stdout counts them. Then \"next: ...\" lines, a verdict's short\nform (pcb-maker layout-kicad-board --help, \"Reading the result\"), with every line in full as\nnext_actions in the report: when it fails and the project has rules the router does not keep\n(creepage, lengths, rules on areas), a line names them; last, in one line, the input's own\nfindings (the footprints' own with the custom rule that accepts them, then the board's own).",
     ),
     (
         "inspect-routing-run",
@@ -3919,10 +4024,18 @@ pub fn help(command: &str) -> Option<String> {
         .iter()
         .find(|(name, ..)| *name == command)
         .map(|(_, _, help)| {
+            let run = matches!(command, "layout-kicad-board" | "route-kicad-board");
             if command == "repair-kicad-opens" {
                 help.to_string()
+            } else if run || command == "place-kicad-board" {
+                let status = if run {
+                    format!("\n\n{STATUS_HELP}")
+                } else {
+                    String::new()
+                };
+                format!("{help}{status}\n\n{VERDICT_HELP}\n\n{THREADS_HELP}\n\n{EXIT_CODES_SHORT}")
             } else {
-                format!("{help}\n\n{EXIT_CODES}")
+                format!("{help}\n\n{EXIT_CODES_SHORT}")
             }
         })
 }

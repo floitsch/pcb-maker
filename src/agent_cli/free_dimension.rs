@@ -632,9 +632,13 @@ pub(super) fn layout(run: FreeDimensionLayout) -> Result<KiCadRunStatus, Failure
         verdict["status"].as_str().unwrap_or(""),
         verdict["reason"].as_str().unwrap_or("")
     );
-    for action in verdict["next_actions"].as_array().into_iter().flatten() {
-        println!("next: {}", action.as_str().unwrap_or(""));
-    }
+    let actions: Vec<String> = verdict["next_actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action.as_str().map(str::to_string))
+        .collect();
+    super::print_next(&actions);
     if status != KiCadRunStatus::Complete {
         eprintln!(
             "{}; see {}",

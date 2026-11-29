@@ -47,6 +47,7 @@ pub mod outline_pieces;
 pub mod part_motion;
 pub mod roundrect_pad;
 pub mod route_graph;
+pub mod run_status;
 
 use board_stats::*;
 use copper_emit::*;
