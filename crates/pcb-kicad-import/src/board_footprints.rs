@@ -466,11 +466,42 @@ pub(crate) fn same_library_model_with_fab_text(first: &Expr, second: &Expr) -> b
     compare_library_models(first, second, InstancePresentation::FabText)
 }
 
+/// Whether two library-form footprints are one model for placement,
+/// routing and assembly: the same pads, courtyard, body and other artwork,
+/// zones, attributes and 3D model. Where a text sits, how it is turned,
+/// justified or hidden, and the fields (a board file copies the symbol's
+/// onto each footprint) belong to the instance: the board's footprints keep
+/// their own, and one library model stands for all of them. A visible text
+/// with fixed contents (a polarity mark) is artwork and still compared.
+pub(crate) fn same_physical_model(first: &Expr, second: &Expr) -> bool {
+    compare_library_models(first, second, InstancePresentation::Physical)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InstancePresentation {
     Exact,
     FabText,
     Documentation,
+    Physical,
+}
+
+/// `same_physical_model`'s view of a text: `None` for a hidden one or one
+/// that shows the reference or value, which the instance owns.
+fn physical_text(item: &Expr) -> Option<Expr> {
+    let text = item.children().get(2).and_then(Expr::atom);
+    let hidden = form_atom(item, "hide", 1) == Some("yes")
+        || item
+            .children()
+            .iter()
+            .any(|field| field.atom() == Some("hide"))
+        || item
+            .child("effects")
+            .is_some_and(|effects| effects.children().iter().any(|f| f.atom() == Some("hide")));
+    let instance_text = matches!(
+        text,
+        Some("${REFERENCE}" | "%R" | "${VALUE}" | "%V" | "REF**")
+    );
+    (!hidden && !instance_text).then(|| item.clone())
 }
 
 fn strip_instance_fab_text_presentation(item: &mut Expr) {
@@ -533,20 +564,30 @@ fn compare_library_models(first: &Expr, second: &Expr, presentation: InstancePre
     let model_item = |item: &Expr| {
         let instance_only = match item.head() {
             Some("version" | "generator" | "generator_version") => true,
-            Some("fp_text") => matches!(
-                item.children().get(1).and_then(Expr::atom),
-                Some("reference" | "value")
-            ),
+            Some("property") if presentation == InstancePresentation::Physical => true,
+            Some("fp_text")
+                if matches!(
+                    item.children().get(1).and_then(Expr::atom),
+                    Some("reference" | "value")
+                ) =>
+            {
+                true
+            }
+            Some("fp_text") if presentation == InstancePresentation::Physical => {
+                physical_text(item).is_none()
+            }
             Some("property") => matches!(
                 item.children().get(1).and_then(Expr::atom),
                 Some("Reference" | "Value" | "Sheetfile" | "Sheetname")
             ),
             Some("fp_arc" | "fp_circle" | "fp_curve" | "fp_line" | "fp_poly" | "fp_rect") => {
-                presentation == InstancePresentation::Documentation
-                    && matches!(
-                        form_atom(item, "layer", 1),
-                        Some("Dwgs.User" | "User.Drawings")
-                    )
+                matches!(
+                    presentation,
+                    InstancePresentation::Documentation | InstancePresentation::Physical
+                ) && matches!(
+                    form_atom(item, "layer", 1),
+                    Some("Dwgs.User" | "User.Drawings")
+                )
             }
             _ => false,
         };
@@ -554,8 +595,22 @@ fn compare_library_models(first: &Expr, second: &Expr, presentation: InstancePre
             return None;
         }
         let mut item = item.clone();
-        if presentation != InstancePresentation::Exact {
+        if matches!(
+            presentation,
+            InstancePresentation::FabText | InstancePresentation::Documentation
+        ) {
             strip_instance_fab_text_presentation(&mut item);
+        }
+        // The symbol says whether its part is fitted and in the BOM
+        // (`set_fitted_flags`).
+        if presentation == InstancePresentation::Physical
+            && item.head() == Some("attr")
+            && let Expr::List(flags) = &mut item
+        {
+            flags.retain(|flag| !matches!(flag.atom(), Some("dnp" | "exclude_from_bom")));
+            if flags.len() == 1 {
+                return None;
+            }
         }
         if item.head() == Some("property")
             && form_atom(&item, "hide", 1) == Some("yes")
@@ -814,6 +869,70 @@ mod tests {
             let alternative = parse(&original.replace(before, after)).unwrap();
             assert!(!same_library_model(&first, &alternative), "{after}");
         }
+    }
+
+    #[test]
+    fn a_land_pattern_is_one_model_under_moved_texts_and_other_fields() {
+        let model = |texts: &str, rest: &str| {
+            parse(&format!(
+                r#"(footprint "C" (layer "F.Cu") (attr smd)
+                  (property "MPN" "one")
+                  (fp_text reference "C1" (at 1 0.4 180) (layer "F.SilkS"))
+                  {texts}
+                  (fp_rect (start -0.9 -0.5) (end 0.9 0.5) (layer "F.CrtYd"))
+                  (pad "1" smd rect (at -0.5 0) (size 0.5 0.6) (layers "F.Cu" "F.Mask"))
+                  (pad "2" smd rect (at 0.5 0) (size 0.5 0.6) (layers "F.Cu" "F.Mask"))
+                  (model "c.step" (offset (xyz 0 0 0))) {rest})"#
+            ))
+            .unwrap()
+        };
+        let hidden = |at: &str, justify: &str| {
+            format!(
+                r#"(fp_text user "${{REFERENCE}}" (at {at}) (layer "F.Fab") hide
+                     (effects (font (size 0.7 0.7)) (justify {justify})))
+                   (fp_text user "License" (at {at}) (layer "F.Fab") hide)"#
+            )
+        };
+        let first = model(&hidden("-0.9 3 180", "left bottom"), "");
+        let mut moved = model(&hidden("-0.9 3", "right bottom"), "");
+        if let Expr::List(items) = &mut moved {
+            items[4] = parse(r#"(property "MPN" "two")"#).unwrap();
+            items[5] = parse(r#"(fp_text reference "C7" (at -3 5) (layer "F.SilkS"))"#).unwrap();
+            items[3] = parse("(attr smd dnp)").unwrap();
+        }
+        assert!(!same_library_model_with_instance_documentation(
+            &first, &moved
+        ));
+        assert!(same_physical_model(&first, &moved));
+        let base = hidden("-0.9 3 180", "left bottom");
+        for (texts, rest) in [
+            // A pad, the courtyard, the 3D model, an attribute and visible
+            // fixed artwork are the model.
+            (
+                base.clone(),
+                r#"(pad "3" smd rect (at 0 1) (size 0.5 0.6) (layers "F.Cu"))"#,
+            ),
+            (
+                base.clone(),
+                r#"(fp_rect (start -1 -0.5) (end 1 0.5) (layer "B.CrtYd"))"#,
+            ),
+            (base.clone(), r#"(model "d.step")"#),
+            (base.clone(), "(solder_mask_margin 0.15)"),
+            (
+                format!(r#"{base} (fp_text user "+" (at 1 1) (layer "F.SilkS"))"#),
+                "",
+            ),
+        ] {
+            assert!(
+                !same_physical_model(&first, &model(&texts, rest)),
+                "{texts} {rest}"
+            );
+        }
+        let mut through_hole = first.clone();
+        if let Expr::List(items) = &mut through_hole {
+            items[3] = parse("(attr through_hole)").unwrap();
+        }
+        assert!(!same_physical_model(&first, &through_hole));
     }
 
     #[test]

@@ -79,13 +79,22 @@ pub(super) fn update(
             .and_then(|sheet| form_atom(sheet, "tstamps", 1))
             .unwrap_or_default()
             .trim_end_matches('/');
-        let stamps = form_atom(component, "tstamps", 1)
-            .or_else(|| form_atom(component, "tstamp", 1))
-            .unwrap_or_default();
-        if changed && stamps.trim().is_empty() {
+        // One stamp per unit of a multi-unit symbol: KiCad 10 writes each as
+        // its own atom, older netlists as one space-separated atom. Every
+        // unit carries the Footprint property (hdmi-mipi-bridge's U1 and U4
+        // kept the source ID on two of three units).
+        let stamps: BTreeSet<&str> = component
+            .child("tstamps")
+            .or_else(|| component.child("tstamp"))
+            .into_iter()
+            .flat_map(|form| form.children().iter().skip(1))
+            .filter_map(Expr::atom)
+            .flat_map(str::split_whitespace)
+            .collect();
+        if changed && stamps.is_empty() {
             pending.insert((reference.clone(), String::new()));
         }
-        for stamp in stamps.split_whitespace().collect::<BTreeSet<_>>() {
+        for stamp in stamps {
             let path = format!("{sheet}/{stamp}");
             if changed {
                 pending.insert((reference.clone(), path.clone()));
@@ -443,6 +452,47 @@ mod tests {
             Some("board:Second")
         );
         fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
+    fn every_unit_of_a_multi_unit_symbol_follows_the_board() {
+        for stamps in [r#""first" "second" "third""#, r#""first second third""#] {
+            let project = fixture("units");
+            let output = project.join("output");
+            let path = output.join("test.kicad_sch");
+            let source = r#"(kicad_sch
+            (symbol (unit 1) (uuid first) (property "Footprint" "lib:Original"))
+            (symbol (unit 2) (uuid second) (property "Footprint" "lib:Original"))
+            (symbol (unit 3) (uuid third) (property "Footprint" "lib:Original"))
+            (symbol (uuid other) (property "Footprint" "lib:Original")))"#;
+            fs::write(&path, source).unwrap();
+            let components = parse(&format!(
+                r#"(components
+                (comp (ref "SW1") (footprint "lib:Original") (tstamps {stamps})))"#
+            ))
+            .unwrap();
+            let conflicts =
+                update(&project, &output, "test", components.children(), &board()).unwrap();
+            assert!(conflicts.is_empty(), "{conflicts:?}");
+            let document = parse(&fs::read_to_string(path).unwrap()).unwrap();
+            let links: Vec<_> = document
+                .children()
+                .iter()
+                .filter(|item| item.head() == Some("symbol"))
+                .map(|symbol| property(symbol, "Footprint"))
+                .collect();
+            assert_eq!(
+                links,
+                [
+                    Some("board:First"),
+                    Some("board:First"),
+                    Some("board:First"),
+                    Some("lib:Original")
+                ],
+                "{stamps}"
+            );
+            fs::remove_dir_all(project).unwrap();
+        }
     }
 
     #[test]

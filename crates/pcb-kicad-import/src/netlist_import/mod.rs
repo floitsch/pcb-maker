@@ -21,6 +21,7 @@ mod mechanical;
 mod mechanical_parts;
 mod mechanical_perimeter;
 mod netlist;
+mod parity;
 mod parts;
 mod project_copy;
 mod report;
@@ -45,6 +46,7 @@ pub use mechanical_parts::{
     KiCadExcludedMechanicalObject, KiCadImportedMechanicalObject, KiCadMechanicalFiducial,
     KiCadMechanicalMetadataUuid, KiCadMechanicalPlatedDrill,
 };
+pub use parity::KiCadImportParity;
 pub use source_findings::{
     KiCadImportFootprintEvidence, KiCadImportFootprintFinding, KiCadImportFootprintItem,
 };
@@ -74,6 +76,11 @@ pub struct KiCadNetlistImport {
     /// The source assignment and the ID written on each affected PCB instance.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub footprint_id_changes: Vec<KiCadFootprintIdChange>,
+    /// From a schematic: KiCad's schematic parity check on the imported
+    /// project, and which findings the source project's own board (beside
+    /// the schematic) does not have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schematic_parity: Option<KiCadImportParity>,
     /// Board footprint links the copied schematic could not express per symbol.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub schematic_footprint_link_conflicts: Vec<String>,
@@ -501,6 +508,27 @@ pub fn import_kicad_netlist_with_options(
         &board_path,
         options.keep_footprint_clearances,
     )?;
+    let schematic_parity = is_schematic.then(|| parity::check(input, output, board_id));
+    if let Some(parity) = schematic_parity
+        .as_ref()
+        .filter(|parity| !parity.introduced.is_empty())
+    {
+        eprintln!(
+            "import: {} schematic parity findings {} (schematic_parity.introduced): {}{}",
+            parity.introduced.len(),
+            if parity.compared_with.is_some() {
+                "the source project does not have"
+            } else {
+                "on the imported board"
+            },
+            parity.introduced[..parity.introduced.len().min(5)].join("; "),
+            if parity.introduced.len() > 5 {
+                "; ..."
+            } else {
+                ""
+            }
+        );
+    }
     let (edges, edge_connectors) = edge_entries(&board)?;
     let mut files = StarterFiles::new(output);
     let mut starter = serde_json::json!({"version": 1, "move_all": true, "outline": {}});
@@ -538,6 +566,7 @@ pub fn import_kicad_netlist_with_options(
         missing: fold_missing(&findings.missing),
         substituted: findings.substituted,
         footprint_id_changes: findings.footprint_id_changes,
+        schematic_parity,
         schematic_footprint_link_conflicts,
         add_on_libraries: findings.add_on,
         relocated_libraries: library_notes.relocated.clone(),
