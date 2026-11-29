@@ -539,7 +539,7 @@ The `free_dimension` object of the layout settings: one edge of a rectangular ou
 
 ## Layout settings: silkscreen
 
-The `silkscreen` object of the layout settings: the footprints' Reference and Value fields, placed after routing where KiCad's silkscreen checks find nothing (docs/agents.md, "Read the verdict"). Source: `KiCadSilkscreenConfig` in [crates/pcb-kicad/src/board_layout.rs](../crates/pcb-kicad/src/board_layout.rs).
+The `silkscreen` object of the layout settings: the footprints' Reference and Value fields, placed after routing where KiCad's silkscreen checks find nothing (docs/agents/verdict-fields.md, `silkscreen`). Source: `KiCadSilkscreenConfig` in [crates/pcb-kicad/src/board_layout.rs](../crates/pcb-kicad/src/board_layout.rs).
 
 | Key | Type | Default | Docs | Description |
 |---|---|---|---|---|

@@ -39,11 +39,12 @@ The file lists what constraints refer to:
   `parts_assigned` 0 nothing tells which part goes on which board: give
   `--reference <the designer's project>` or a `region` per board (the
   boxes are the regions);
-- every footprint with reference, value, library name, position, side
+- every footprint with `reference`, `value`, library name (`footprint`),
+  its place (`at`: `[x, y, angle]`, mm and degrees), `side`
   (where its pads put it), `layer` (the footprint's own, `F.Cu` or `B.Cu`:
   what `back` and `front` set; a key socket under its switch is a front
-  footprint with its pads on the back), size, whether it is through-hole
-  or locked, its `uuid` (which footprint
+  footprint with its pads on the back), size (`size_mm`), whether it is
+  `through_hole` or `locked`, its `uuid` (which footprint
   an entry for a repeated reference means, [constraints.md](../constraints.md)),
   and its pads with their nets;
 - every net with its pads (`REF:PAD`, the form `pin_of` takes), its
