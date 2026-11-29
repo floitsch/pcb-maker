@@ -573,7 +573,11 @@ refinement corrects the estimate by the global route's overflow per part
 [global-route.md](global-route.md)).
 
 Guard: where at least `fixed_share` (0.6) of the footprints are held,
-escape demand is not applied. On such boards the movable parts are mostly
+escape demand is not applied (the share is taken over the placer's parts,
+which also hold the board's obstacles, silkscreen marks among them, all
+fixed: a board with few held footprints and many marks is guarded too.
+Counting footprints only was measured on 2026-11-28 and lost SmartSpin2k's
+panel: [experiments/dense-qfn.md](experiments/dense-qfn.md)). On such boards the movable parts are mostly
 passives among held parts, and their nets leave towards the parts they
 belong to whatever the estimate says. Measured: the dense boards' KiCad
 unconnected fell 7 %; the guard recovered the fixed-heavy boards it lost
