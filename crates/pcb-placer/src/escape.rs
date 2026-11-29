@@ -115,7 +115,8 @@ pub struct Exit {
 /// QFN's ring 0.2 mm off its thermal pad). Such a pad has one way out on
 /// its layer, straight outward, and what stands there closes it
 /// (docs/experiments/escape-room.md). By the pads' boxes
-/// (`Component::pads`); a pin belongs to the pad box that holds it.
+/// (`Component::pads`; a pad through the board, in `far_side`, is never
+/// walled); a pin belongs to the pad box that holds it.
 pub fn walled_pins(
     component: &crate::problem::Component,
     between: f64,
@@ -145,6 +146,14 @@ pub fn walled_pins(
     // Per pad box: its side out, if walled.
     let side_of = |index: usize| -> Option<usize> {
         let pad = pads[index];
+        // A pad through the board leaves on the other side too.
+        if component
+            .far_side
+            .iter()
+            .any(|far| far[0] < pad[2] && far[2] > pad[0] && far[1] < pad[3] && far[3] > pad[1])
+        {
+            return None;
+        }
         let size = [pad[2] - pad[0], pad[3] - pad[1]];
         // The long axis points out of the row; a square pad has none.
         let axis = if size[0] > size[1] + 1.0e-6 {
@@ -971,6 +980,10 @@ mod tests {
         assert!(walled_pins(&ring(1.0), 0.45, 0.9).is_empty());
         // A track passes between the pads at finer rules: no row.
         assert!(walled_pins(&ring(0.2), 0.2, 0.9).is_empty());
+        // Pads through the board are not walled.
+        let mut through = ring(0.2);
+        through.far_side = through.pads.clone();
+        assert!(walled_pins(&through, 0.45, 0.9).is_empty());
         // A two-pad part has no row.
         let mut passive = part("C1", [1.0, 0.5], Vec::new());
         passive.pads = vec![[-0.5, -0.25, -0.1, 0.25], [0.1, -0.25, 0.5, 0.25]];
