@@ -201,35 +201,39 @@ binary run beside the branch's (short).
 
 `layout-kicad-board` on the trial's project with its defaults
 (`build/scratch/trial-1129/work`, 1500 s of work), placer seeds 1, 101,
-201; 23 supply nets (GND, +3V3, +5V, the regulators' outputs, the HDMI
-5 V lines) at 0.2 mm over a class of 0.1 mm.
+201, main `d8f844b9` against the branch, the work rates pinned
+(`PCB_WORK_RATE=3.15e6,150e6`) so that a run does not depend on the
+machine's load; 23 supply nets (GND, +3V3, +5V, the regulators' outputs,
+the HDMI 5 V lines) at 0.2 mm over a class of 0.1 mm.
 
 | | seed 1 | seed 101 | seed 201 | pooled |
 | --- | ---: | ---: | ---: | ---: |
-| unconnected, main (the pair-coupling package's runs) | 0 | 2 | 3 | 5 |
-| unconnected, widening off (this code, run beside the first on runs) | 0 | 0 | 4 | 4 |
+| unconnected, main | 0 | 0 | 4 | 4 |
 | unconnected, branch | 0 | 0 | 3 | 3 |
-| new DRC errors, off / branch | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| vias, off / branch | 173 / 173 | 189 / 189 | 183 / 184 | |
-| track length mm, off / branch | 2460 / 2460 | 2221 / 2221 | 2544 / 2549 | |
-| pours kept as, off / branch | tracks / tracks | connect / connect | tracks / tracks | |
-| work s, off / branch | 1426 / 1428 | 1377 / 1337 | 1414 / 1376 | |
+| new DRC errors, main / branch | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| vias, main / branch | 173 / 173 | 189 / 189 | 183 / 184 | |
+| track length mm, main / branch | 2460 / 2460 | 2221 / 2221 | 2544 / 2549 | |
+| pours kept as, main / branch | tracks / tracks | connect / connect | tracks / tracks | |
+| work s, main / branch | 1436 / 1436 | 1327 / 1327 | 1360 / 1356 | |
 | supply track mm, branch | 1191 | 610 | 1067 | 2868 |
 | of it at 0.2 mm, branch | 78 % | 73 % | 80 % | 78 % |
-| of it at 0.2 mm, off and main | 0 % | 0 % | 0 % | 0 % |
+| of it at 0.2 mm, main | 0 % | 0 % | 0 % | 0 % |
+| mean supply width mm, main / branch | 0.100 / 0.178 | 0.100 / 0.173 | 0.100 / 0.180 | |
 
-The off and on runs of a seed place and route alike (the same vias and
-length at seeds 1 and 101); seed 201 differs by one via and one
-connection, and seed 101 differs between main's earlier runs and both of
-today's on unchanged routing code: this board's layouts move with the
-machine's load at that size, as the pair-coupling package found. The
-first three on runs were made on the build before the spoke guard, with
-the off runs beside them, and gave 0, 0 and 3 unconnected and the same
-shares; the table's branch row is the candidate's.
+Seeds 1 and 101 place and route alike on both sides, to the via and the
+work second; at seed 201 the ladder keeps another attempt (one via and
+one connection apart). With measured rates, as the trial and the
+pair-coupling package ran the board, the outcome moves with the
+machine's load: main gave 0, 2 and 3 unconnected there, this code with
+the widening switched off 0, 0 and 4 and with it on 0, 0 and 3 on a calm
+machine, and 5, 6 and 7 at a load of 54 from other projects, where the
+rate measured at the start was a third of the usual and the budget
+bought a third of the search. Those last three runs say nothing about
+the change.
 
 The verdict's line on seed 1: `supply nets without a class width were
 widened where their track had room: 23 at 0.2 mm (class 0.1 mm), 78 % of
-their 1191 mm; most left narrower on GND (107.3 of 533.0 mm). A track
+their 1191 mm; most left narrower on GND (107.4 of 533.0 mm). A track
 keeps its class's width beside other copper, at another net's thermal
 spokes and at narrow pads; a net_classes entry sets a net's width
 (supply_widths)`. The command prints it cut to the first clause with its
