@@ -1602,7 +1602,7 @@ mod tests {
         assert_eq!(constraints.edge[0].edge, "bottom");
         assert_eq!(
             plan.config.placer.kept_poses,
-            ["U1", "C1", "C3", "C4", "SW1"]
+            ["C1", "C3", "C4", "SW1", "U1"]
         );
     }
 
