@@ -44,6 +44,13 @@ pub(super) fn resume_first_route(
     // not leave its state behind for the polish: the router is
     // restored with the result.
     crate::mem_profile::phase("resume");
+    crate::run_status::step(
+        &format!(
+            "the first route resumes for at most {share:.0} s of work ({} open)",
+            routing.best.0
+        ),
+        Some(ledger.work),
+    );
     let saved_router = router.saved_copy();
     let expansions_before = router.expansions();
     ctx.arm(router, ledger.clock());
@@ -133,6 +140,10 @@ pub(super) fn polish_routes(
         return;
     }
     crate::mem_profile::phase("polish");
+    crate::run_status::step(
+        "polishing the routes: clean-up, then via reduction",
+        Some(ledger.work),
+    );
     let saved_router = router.saved_copy();
     let expansions_before = router.expansions();
     {

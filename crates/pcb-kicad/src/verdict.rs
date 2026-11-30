@@ -30,7 +30,9 @@ use crate::exit::{
 use crate::placement_constraints::HELD_BOUNDING_BOXES;
 
 mod class_clearance;
+mod courtless;
 pub use class_clearance::KiCadClassClearanceWarnings;
+pub(crate) use courtless::LINE as COURTLESS_LINE;
 mod fixed_mask_bridge;
 mod footprint_clearance;
 mod hatched_neck;
@@ -1750,6 +1752,17 @@ pub struct KiCadRunFacts {
     /// `FINE_ROW_PITCH` apart), with that pitch: a layout's routes take
     /// lines at the pin rows only with `pin_lines` set.
     pub hot_spot_fine_rows: Vec<(String, f64)>,
+    /// A layout's parts inside the pads of a footprint without a
+    /// courtyard, `(part, host)` (`courtless::parts_inside`).
+    pub inside_courtless: Vec<(String, String)>,
+    /// The differential pairs among the routed nets by KiCad's naming
+    /// (`project_rules::diff_pair_of`, both nets routed), positive net
+    /// first: what a run with `diff_pairs` off leaves as ordinary nets.
+    pub pairs_by_name: Vec<String>,
+    /// The parts with pin rows whose straight exit the regular lattice
+    /// misses (`KiCadBoardRouterResult::pin_rows_missed`): only at these
+    /// does `pin_lines` change the lattice.
+    pub pin_rows_missed: Option<Vec<String>>,
     /// The project's routing rules the router does not keep
     /// (`KiCadProjectRulesReport::unmodelled`).
     pub unmodelled_rules: Vec<String>,
@@ -2527,7 +2540,8 @@ fn fine_rows(note: &KiCadHotSpotNote, board: &crate::Expr) -> Vec<(String, f64)>
 /// so here the probes left no pad at a row the regular lattice misses, or
 /// the probe with lines did not lead; the setting forces them on every
 /// route (trial 8: the rp2040 motor controller's hot spot at U15's 0.4 mm
-/// row, before the layout decided them).
+/// row, before the layout decided them). Only for rows where the setting
+/// adds a line (`pin_rows_missed`).
 fn layout_pin_lines_action(facts: &KiCadRunFacts) -> Option<String> {
     if facts.command != "layout-kicad-board" || facts.pin_lines.is_some() {
         return None;
@@ -2536,16 +2550,25 @@ fn layout_pin_lines_action(facts: &KiCadRunFacts) -> Option<String> {
         .native
         .as_ref()
         .map_or(facts.unconnected_terminals, |native| native.unconnected);
-    if open == 0 || facts.hot_spot_fine_rows.is_empty() {
+    if open == 0 {
         return None;
     }
+    // Only where the setting changes the lattice: a row whose exits the
+    // regular lattice has lines for routes the same with it (trial
+    // 2026-11-30: eis's U4 at 0.4 mm pitch, no line to add, and the
+    // advised run returned a byte-identical board after 490 s).
+    let missed = facts.pin_rows_missed.as_ref()?;
     let listed: Vec<String> = facts
         .hot_spot_fine_rows
         .iter()
+        .filter(|(part, _)| missed.contains(part))
         .map(|(part, pitch)| format!("{part} ({pitch} mm pitch)"))
         .collect();
+    if listed.is_empty() {
+        return None;
+    }
     Some(format!(
-        "the hot spot lies at the pin rows of {}, routed on the regular lattice: the layout puts lattice lines through such rows' pads by itself only where its probes leave pads open at rows the regular lattice misses and the probe with the lines leaves a tenth fewer nets unfinished, which did not happen here; \"pin_lines\": true in the router config puts them on every route: lay out again with it and compare (trial 8, before the layout decided them: RP2040_base at the reference's rates, one placement: 38 unconnected without, 4 with; the 4in1-mini's, 88 either way)",
+        "the hot spot lies at the pin rows of {}, routed on the regular lattice, which has no line at some of their pads' straight exits: the layout puts lattice lines through such rows' pads by itself only where its probes leave pads open at those rows and the probe with the lines leaves a tenth fewer nets unfinished, which did not happen here; \"pin_lines\": true in the router config puts them on every route: lay out again with it and compare (trial 8, before the layout decided them: RP2040_base at the reference's rates, one placement: 38 unconnected without, 4 with; the 4in1-mini's, 88 either way)",
         listed.join(", ")
     ))
 }
@@ -2573,10 +2596,13 @@ fn skeleton_budget_action(facts: &KiCadRunFacts) -> Option<String> {
         return None;
     }
     Some(format!(
-        "the placement ran without the race over skeletons (skeleton_race: {:.0} s of placement work a seed, under its min_work_seconds {:.0} s; every seed plain): a layout with total_seconds {:.0} or more (the default 1500) places by skeleton, another placement to try against these open connections",
+        "the placement ran without the race over skeletons (skeleton_race: {:.0} s of placement work a seed{}, under its min_work_seconds {:.0} s; every seed plain): {} places by skeleton, another placement to try against these open connections",
         race.work_seconds.unwrap_or(0.0),
+        race.taken_seconds.map_or(String::new(), |taken| format!(
+            " after the outline's sizing took {taken:.0} s of the placement's share"
+        )),
         race.min_work_seconds,
-        (race.min_work_seconds / crate::board_placer::PLACEMENT_SHARE).ceil()
+        race.budget_lever(),
     ))
 }
 
@@ -2861,6 +2887,9 @@ impl KiCadRunFacts {
             designer_via_spans: Vec::new(),
             pin_lines: None,
             hot_spot_fine_rows: Vec::new(),
+            pin_rows_missed: None,
+            pairs_by_name: Vec::new(),
+            inside_courtless: Vec::new(),
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -4261,6 +4290,8 @@ fn next_actions(
     );
     actions.extend(designer_via_spans_action(&facts.designer_via_spans));
     actions.extend(skeleton_budget_action(facts));
+    actions.extend(pairs_line(facts, &actions));
+    actions.extend(courtless::action(&facts.inside_courtless));
     actions.extend(
         facts
             .decoupling
@@ -5241,6 +5272,53 @@ fn first_route_pairs_action(facts: &KiCadRunFacts) -> Option<String> {
     Some(format!(
         "diff_pairs: only the first route ran and it left {short} of {} pairs not wholly coupled ({} coupled, {} partly): {lever}",
         pairs.found, pairs.coupled, pairs.partly_coupled
+    ))
+}
+
+/// How the one line on the differential pairs starts (`pairs_line`).
+pub(crate) const PAIRS_LINE: &str = "differential pairs: ";
+
+/// One line on the differential pairs of a routed board, whatever the
+/// verdict (trial 2026-11-30: a default layout said nothing of its 12
+/// pairs routed as ordinary nets, and with `diff_pairs` on the counts
+/// were in verdict.json alone). Off: how many there are by name and the
+/// setting. On: coupled, partly, fallen back, and the commonest reason.
+/// Not where another action already says it (`already`).
+fn pairs_line(facts: &KiCadRunFacts, already: &[String]) -> Option<String> {
+    if !facts.routes
+        || already
+            .iter()
+            .any(|action| action.contains("diff_pairs: ") || action.contains("(diff_pairs off"))
+    {
+        return None;
+    }
+    if let Some(pairs) = facts.diff_pairs.as_ref().filter(|pairs| pairs.on) {
+        if pairs.found == 0 {
+            return None;
+        }
+        let why = facts
+            .diff_pair_why
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+            .filter(|_| pairs.coupled < pairs.found)
+            .map_or(String::new(), |(reason, count)| {
+                format!("; most often: {reason} ({count} pairs)")
+            });
+        return Some(format!(
+            "{PAIRS_LINE}{} of {} coupled, {} partly, {} routed as two nets{why} (verdict.json diff_pairs has each pair and its why)",
+            pairs.coupled, pairs.found, pairs.partly_coupled, pairs.fallen_back
+        ));
+    }
+    let count = facts.pairs_by_name.len();
+    if count == 0 {
+        return None;
+    }
+    let partner = crate::project_rules::diff_pair_of(&facts.pairs_by_name[0])
+        .map_or(String::new(), |(partner, ..)| format!(" and {partner}"));
+    Some(format!(
+        "{PAIRS_LINE}{count} on the board by net name ({}{partner}{}), each routed as two ordinary nets (diff_pairs is off): \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones",
+        facts.pairs_by_name[0],
+        if count > 1 { ", ..." } else { "" }
     ))
 }
 
@@ -6736,9 +6814,25 @@ pub fn route_facts(
     facts.corridors = Some(crate::KiCadCorridors::now());
     facts.diff_pair_why = diff_pair_why(result.diff_pairs.as_ref());
     facts.diff_pairs = result.diff_pairs.clone();
+    let routed_nets: BTreeSet<&str> = result
+        .nets
+        .iter()
+        .map(|net| net.connection.as_str())
+        .collect();
+    facts.pairs_by_name = routed_nets
+        .iter()
+        .filter(|name| {
+            matches!(
+                crate::project_rules::diff_pair_of(name),
+                Some((partner, _, true)) if routed_nets.contains(partner.as_str())
+            )
+        })
+        .map(|name| name.to_string())
+        .collect();
     facts.lengths = result.lengths.clone();
     facts.narrowed = result.rules.narrowed.clone();
     facts.pin_lines = result.pin_lines.clone();
+    facts.pin_rows_missed = result.pin_rows_missed.clone();
     if !result.rules.blind_vias {
         facts.designer_via_spans = result.rules.project.via_spans_designer.clone();
     }
@@ -6761,6 +6855,9 @@ pub fn route_facts(
             ));
         }
         facts.board_outlines = outlines::of_board(&board, report.as_ref());
+        if command == "layout-kicad-board" {
+            facts.inside_courtless = courtless::parts_inside(&board);
+        }
         facts.outline_waists = outlines::waists_of_board(&board, report.as_ref());
         let project_exists = project.is_file();
         let has_native_opens = facts
@@ -6949,6 +7046,52 @@ mod tests {
         facts.routed_connections = 54;
         facts.native = Some(native);
         facts
+    }
+
+    /// The pairs get one line on a complete board too: off, their count
+    /// and the setting; on, the counts and the commonest reason.
+    #[test]
+    fn the_pairs_get_one_line_whether_coupled_or_not() {
+        let mut facts = routed(DrcTally::default());
+        let line = |facts: &KiCadRunFacts| {
+            let lines: Vec<String> = judge(facts)
+                .next_actions
+                .into_iter()
+                .filter(|line| line.starts_with(PAIRS_LINE))
+                .collect();
+            assert!(lines.len() <= 1, "{lines:?}");
+            lines.into_iter().next()
+        };
+        assert_eq!(line(&facts), None);
+        facts.pairs_by_name = vec!["/DDMI_D0_P".into(), "/USB_DP".into()];
+        assert_eq!(
+            line(&facts).unwrap(),
+            "differential pairs: 2 on the board by net name (/DDMI_D0_P and /DDMI_D0_N, ...), each routed as two ordinary nets (diff_pairs is off): \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones"
+        );
+        facts.diff_pairs = Some(crate::KiCadDiffPairs {
+            on: true,
+            found: 12,
+            coupled: 5,
+            fallen_back: 7,
+            ..Default::default()
+        });
+        facts.diff_pair_why = BTreeMap::from([
+            ("no path in the negotiation".to_string(), 1),
+            (
+                "fewer than two parts with the pair's pads side by side".to_string(),
+                6,
+            ),
+        ]);
+        assert_eq!(
+            line(&facts).unwrap(),
+            "differential pairs: 5 of 12 coupled, 0 partly, 7 routed as two nets; most often: fewer than two parts with the pair's pads side by side (6 pairs) (verdict.json diff_pairs has each pair and its why)"
+        );
+        // Ranked with what a complete board can still have.
+        let printed = crate::next_lines::next_lines(&judge(&facts).next_actions, "next_actions");
+        assert!(
+            printed.iter().any(|line| line.starts_with(PAIRS_LINE)),
+            "{printed:?}"
+        );
     }
 
     #[test]
@@ -7244,11 +7387,28 @@ mod tests {
         assert_eq!(verdict.skeleton_race.as_deref(), Some("not run: ..."));
         assert!(
             verdict.next_actions.iter().any(|line| line.starts_with(
-                "the placement ran without the race over skeletons (skeleton_race: 200 s of placement work a seed, under its min_work_seconds 500 s; every seed plain): a layout with total_seconds 1250 or more"
+                "the placement ran without the race over skeletons (skeleton_race: 200 s of placement work a seed, under its min_work_seconds 500 s; every seed plain): a layout's total_seconds of 1250 or more"
             )),
             "{:?}",
             verdict.next_actions
         );
+        // The default budget whose placement share the outline's sizing
+        // cut below the least (trial 2026-11-30: the line named the
+        // default 1500 as the budget that places by skeleton).
+        facts.skeleton_race = Some(crate::board_placer::KiCadSkeletonRaceReport {
+            work_seconds: Some(454.0),
+            taken_seconds: Some(146.0),
+            ..race.clone()
+        });
+        let action = skeleton_budget_action(&facts).unwrap();
+        assert!(
+            action.starts_with(
+                "the placement ran without the race over skeletons (skeleton_race: 454 s of placement work a seed after the outline's sizing took 146 s of the placement's share, under its min_work_seconds 500 s; every seed plain): an outline given in constraints.json"
+            ) && action.contains("total_seconds of about 1615")
+                && !action.contains("1500"),
+            "{action}"
+        );
+        facts.skeleton_race = Some(race.clone());
         // Complete, or placed by skeleton: nothing to say.
         facts.native = Some(DrcTally::default());
         assert!(skeleton_budget_action(&facts).is_none());
@@ -7403,6 +7563,7 @@ mod tests {
         });
         facts.command = "layout-kicad-board".into();
         facts.hot_spot_fine_rows = vec![("U15".into(), 0.4)];
+        facts.pin_rows_missed = Some(vec!["U15".into()]);
         let named = |facts: &KiCadRunFacts| {
             judge(facts).next_actions.iter().any(|line| {
                 line.starts_with("the hot spot lies at the pin rows of U15 (0.4 mm pitch)")
@@ -7416,6 +7577,14 @@ mod tests {
         facts.pin_lines = Some("decided at the kept placement's probe: ...".into());
         assert!(!named(&facts));
         facts.pin_lines = None;
+        // The regular lattice has a line at every exit of the row (or it
+        // was not asked): the setting changes nothing, no action.
+        facts.pin_rows_missed = Some(vec!["U3".into()]);
+        assert!(!named(&facts));
+        facts.pin_rows_missed = None;
+        assert!(!named(&facts));
+        facts.pin_rows_missed = Some(vec!["U15".into()]);
+        assert!(named(&facts));
         facts.command = "route-kicad-board".into();
         assert!(!named(&facts));
     }

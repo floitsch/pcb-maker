@@ -123,11 +123,17 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      two-pad resistors, capacitors, inductors, ferrites and fuses), then
      the passives around it, held. It runs where a seed's placement work
      is at least `min_work_seconds` (500 s): the layout's default budget
-     gives 600, so a layout or a place check at the defaults places by
-     skeleton; a layout with `total_seconds` under 1250 or a place check
-     with `PCB_PLACER_WORK_SECONDS` under 500 places plain, as with the
+     gives the placement 600, so a layout or a place check at the
+     defaults places by skeleton **where the outline is given**. Where
+     the outline is sized from the parts (`"outline": {}`, the import's
+     starter), the sizing's work comes out of those 600 s first, and a
+     board whose sizing takes more than 100 s places plain at the default
+     budget (machdyne/eis, 119 parts: 146 s of sizing left 454). A layout
+     with `total_seconds` under 1250 or a place check with
+     `PCB_PLACER_WORK_SECONDS` under 500 places plain too, as with the
      race off (a quick check then answers for the plain placement, not
-     the layout's). `board-placer.json`'s `skeleton_race` says what ran,
+     the layout's). The summary and the verdict's action name what took
+     the work and the lever (the outline given, or the larger budget). `board-placer.json`'s `skeleton_race` says what ran,
      first in one line, `summary` (also on
      stderr as `placer: skeleton race: ...`): `not run: each seed's
      placement had 200 s of work, under min_work_seconds (500 s), so all
@@ -235,17 +241,30 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     is `<out-dir>.status.json` beside the output and moves to
     `<out-dir>/status.json` when the route is done. It holds `state`
     (`running`, `done`, `failed`), `phase` and `phase_started`, `step`
-    (the ladder's: `3 rungs side by side`), `waiting` (what the run waits
+    (what the phase is doing: `size 2: the outline at 1.63 times the
+    parts' area: placing`, `move trial: U4 at pose 3, rerouted and
+    judged (2 open so far)`, `polishing the routes: clean-up, then via
+    reduction`, the ladder's `3 rungs side by side`), `waiting` (what the run waits
     for outside its work: the machine's memory ledger while other runs
     hold the memory; `null` otherwise), `work_seconds` of
-    `work_budget_seconds` (work units, as the budgets; between two phases
-    a lower bound), `attempts_judged`, `first_route_router_open_terminals`,
+    `work_budget_seconds` (work units, as the budgets) and
+    `work_seconds_counted`, `attempts_judged`, `first_route_router_open_terminals`,
     `best_attempt` (the ladder's best so far: `kicad_unconnected_items`
     where KiCad checked it, `router_unconnected_terminals`,
     `ranking_count`, `counted_by`), `started`, `updated` and `pid`. The
-    file is rewritten whole at each phase change, each ladder step and
-    each attempt judged, and every 30 s otherwise (then only `updated`
-    moves: a file that stopped moving is a run that stopped). The log has
+    file is rewritten whole at each phase change, each step and each
+    attempt judged, and every 30 s otherwise (a file whose `updated`
+    stopped moving is a run that stopped). `work_seconds_counted` is the
+    work the run last counted (at a phase's or a step's boundary, at an
+    attempt judged); `work_seconds` moves on with the routers' search
+    work as it is done, so it moves while a route runs for minutes inside
+    one step and while rungs run side by side. While the run runs it is
+    an estimate (a probe that is thrown away counts in it; it never runs
+    back, and the search work alone never lifts it above the budget); the
+    finished run's file has the counted work in both. A placement's work is
+    counted when its seeds end: while only the placer runs (`placing`, a
+    size's placement), `step` says what is placed and the work stands,
+    for up to the placement's length. The log has
     a `layout:` or `route:` line at the same points; `grep '^layout:'`
     follows a layout. A `free_dimension` search writes no status file.
 

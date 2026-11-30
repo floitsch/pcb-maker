@@ -279,6 +279,12 @@ pub(crate) fn cmd_import_kicad_netlist(mut arguments: Arguments) -> Result<(), S
     }) {
         return Err(agent_cli::IMPORT_MECHANICAL_INCOMPLETE.into());
     }
+    if report
+        .blocking
+        .is_some_and(|blocking| !blocking.completion.is_empty())
+    {
+        return Err(agent_cli::IMPORT_BLOCKED.into());
+    }
     Ok(())
 }
 

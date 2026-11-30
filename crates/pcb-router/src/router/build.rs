@@ -100,6 +100,27 @@ impl Router {
         (board, neck_of, class_rules.map(Arc::new))
     }
 
+    /// The pads (labels, "U19.12") at whose rows lines at the pin rows
+    /// (`Config::pin_lines` on) would change this router's lattice: none
+    /// where it has them already, or where the lattice with the lines is
+    /// the one it has. Asked of the router's own board and lattice (the
+    /// board with its neck classes, the pitch it routes at): a pad that
+    /// leaves its row at the neck's width has the slack a pad at the
+    /// class's width lacks, so `pin_lines::missed_exit_pads` on the board
+    /// as lowered names rows whose lines the router then does not add
+    /// (machdyne/eis: no line added at the layout's pitch, and the board
+    /// laid out with the setting was byte-identical).
+    pub fn pin_line_pads(&self) -> Vec<String> {
+        if self.grid.warp.is_some()
+            || crate::pin_lines::warp(&self.board, &self.grid, crate::pin_lines::Lines::Exits)
+                .0
+                .is_none()
+        {
+            return Vec::new();
+        }
+        crate::pin_lines::missed_exit_pads(&self.board, &[self.grid.pitch])
+    }
+
     /// `new`, or the error of a board the router's maps cannot hold
     /// (`grid::check_capacity`: more than `MAX_NETS` nets or `MAX_LAYERS`
     /// copper layers).

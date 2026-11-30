@@ -64,6 +64,11 @@ pub struct KiCadBoardPlacerConfig {
     /// a busy or a slower machine places the same way.
     #[serde(skip)]
     pub work_seconds: Option<f64>,
+    /// Of the layout's placement budget, the work spent before this
+    /// placement (sizing the outline from the parts): `work_seconds` is
+    /// what it left. Only said (the race over skeletons' summary).
+    #[serde(skip)]
+    pub work_seconds_taken: f64,
     /// Placement constraints: a `constraints.json` path (relative to the
     /// source directory) or the constraints inline.
     pub constraints: Option<KiCadConstraintsSource>,
@@ -565,6 +570,7 @@ impl Default for KiCadBoardPlacerConfig {
             signal_anchor_seed: false,
             deadline: None,
             work_seconds: None,
+            work_seconds_taken: 0.0,
             constraints: None,
             constraint_weight: 50.0,
             copper_clearance_mm: None,

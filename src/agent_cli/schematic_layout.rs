@@ -321,6 +321,16 @@ fn workflow(args: &Arguments, report: &mut Value) -> Result<KiCadRunStatus, Fail
                 "missing_footprints",
                 "Review import.json.missing. Supply the appropriate project footprint libraries or a matching --footprints-from board, then retry in a new output directory.",
             ),
+            Some(import)
+                if import["blocking"]["completion"]
+                    .as_array()
+                    .is_some_and(|lines| !lines.is_empty()) =>
+            {
+                (
+                    "schematic_pins_without_pads",
+                    "Review import.json.blocking: symbol pins on named nets have no pad on their footprint, so no layout can be complete. Apply blocking.fix to the schematic or the footprint, then retry in a new output directory.",
+                )
+            }
             Some(import) if import["mechanical_from"].is_object() => (
                 "incomplete_mechanical_transfer",
                 "Review import.json.mechanical_from for conflicting locks and omitted mechanical objects. Resolve them before layout.",

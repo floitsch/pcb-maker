@@ -40,6 +40,12 @@ pub(super) struct Findings {
     /// versions used, the drifted ones (id: sizes, references).
     pub local_footprints: BTreeMap<String, Expr>,
     pub from_board: Vec<String>,
+    /// Parts whose schematic footprint a library has and the board's own
+    /// footprint of that part has another name: the schematic's was used.
+    pub schematic_kept: Vec<String>,
+    /// Parts that got the board's footprint under another name than the
+    /// schematic's, which no library has (said on stderr).
+    pub overridden: Vec<String>,
     pub board_versions: usize,
     pub drift: BTreeMap<(String, String), (String, Vec<String>)>,
     pub footprints: usize,
@@ -268,6 +274,21 @@ fn resolve_footprint(
     let library = (!lookup.notes.legacy.protected.contains(nickname))
         .then(|| find_footprint(lookup.libraries, &footprint_id))
         .flatten();
+    // The board supplies what the libraries cannot; it does not undo a
+    // footprint the schematic names and a library has under that name
+    // (trial 2026-11-30: R6 changed from 0402 to 0603 in the schematic
+    // came out as the board's 0402, and the copied schematic was set back).
+    if let Some(theirs) = own
+        && qualified.is_some()
+        && theirs.name() != crate::board_footprints::name_of(&footprint_id)
+        && let Some((file, found)) = library.as_ref().filter(|(_, found)| *found == footprint_id)
+    {
+        findings.schematic_kept.push(format!(
+            "{reference}: {footprint_id} (the schematic's, from the library; the board's {} has {})",
+            theirs.reference, theirs.id
+        ));
+        return footprint_from_library(symbol, &footprint_id, file, found.clone(), findings);
+    }
     let theirs = own.map(|footprint| (footprint, Found::Own)).or_else(|| {
         let designer = lookup.designer.filter(|_| library.is_none())?;
         designer
@@ -544,6 +565,11 @@ fn footprint_from_board(
         findings
             .substituted
             .push(format!("{reference}: {footprint_id} -> {id} ({whose})"));
+    }
+    if how == Found::Own && !same_name && !unnamed {
+        findings.overridden.push(format!(
+            "{reference}: {footprint_id} -> {id} (no library has {footprint_id})"
+        ));
     }
     let kept = if how == Found::Own {
         kept_uuid(theirs, &mut findings.kept_ids)
@@ -1353,6 +1379,88 @@ mod tests {
                 .all(|line| line.contains("different models"))
         );
         assert!(designer.by_name("Stock:Historic").is_none());
+    }
+
+    #[test]
+    fn the_board_does_not_undo_a_footprint_the_schematic_names_and_a_library_has() {
+        let root = temporary_next_to(&std::env::temp_dir().join("import-schematic-first"));
+        let library = root.join("Stock.pretty");
+        fs::create_dir_all(&library).unwrap();
+        let model = |name: &str, size: &str| {
+            format!(
+                r#"(footprint "{name}" (layer "F.Cu")
+              (pad "1" smd rect (at -1 0) (size {size} 1) (layers "F.Cu"))
+              (pad "2" smd rect (at 1 0) (size {size} 1) (layers "F.Cu")))"#
+            )
+        };
+        fs::write(library.join("R_0603.kicad_mod"), model("R_0603", "0.9")).unwrap();
+        let libraries = BTreeMap::from([("Stock".to_string(), library)]);
+        let designer = BoardFootprints {
+            file: PathBuf::new(),
+            sha256: String::new(),
+            footprints: ["R6", "R7"]
+                .map(|reference| BoardFootprint {
+                    reference: reference.into(),
+                    path: None,
+                    id: "Stock:R_0402".into(),
+                    uuid: None,
+                    expr: parse(&format!(
+                        r#"(footprint "Stock:R_0402" (layer "F.Cu") (at 10 20)
+                      (property "Reference" "{reference}" (at 0 -1 0) (layer "F.SilkS"))
+                      (pad "1" smd rect (at -0.5 0) (size 0.5 0.6) (layers "F.Cu"))
+                      (pad "2" smd rect (at 0.5 0) (size 0.5 0.6) (layers "F.Cu")))"#
+                    ))
+                    .unwrap(),
+                })
+                .into(),
+            net_codes: BTreeMap::new(),
+            copper_layers: 2,
+        };
+        // R6: the schematic's 0603 is in the library. R7: the schematic's
+        // footprint is in no library, the board's stands in.
+        let symbols = parse(
+            r#"(components
+            (comp (ref "R6") (value "10k") (footprint "Stock:R_0603"))
+            (comp (ref "R7") (value "10k") (footprint "Stock:R_0805")))"#,
+        )
+        .unwrap();
+        let mut board = parse("(kicad_pcb)").unwrap();
+        let lookup = Lookup {
+            libraries: &libraries,
+            notes: &LibraryNotes::default(),
+            designer: Some(&designer),
+            pins: &BTreeMap::new(),
+            library_parts: &[],
+            verified_fields: None,
+        };
+        let mut findings = Findings::default();
+        place_symbols(&mut board, symbols.children(), &lookup, &mut findings, true).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        let id = |reference: &str| {
+            board
+                .children()
+                .iter()
+                .find(|item| footprint_reference(item).as_deref() == Some(reference))
+                .and_then(|item| item.children().get(1).and_then(Expr::atom))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(id("R6"), "Stock:R_0603");
+        assert_eq!(
+            findings.schematic_kept,
+            [
+                "R6: Stock:R_0603 (the schematic's, from the library; the board's R6 has Stock:R_0402)"
+            ]
+        );
+        assert!(
+            findings.substituted.is_empty(),
+            "{:?}",
+            findings.substituted
+        );
+        assert!(id("R7").ends_with("R_0402"), "{}", id("R7"));
+        assert_eq!(findings.overridden.len(), 1);
+        assert!(findings.overridden[0].starts_with("R7: Stock:R_0805 -> "));
+        assert!(findings.overridden[0].ends_with("(no library has Stock:R_0805)"));
     }
 
     #[test]

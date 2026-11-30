@@ -61,10 +61,15 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
         ledger.work
     );
     crate::run_status::phase("placing", Some(ledger.work));
+    crate::run_status::step(
+        "the placer's seeds side by side (their work is counted when they end)",
+        None,
+    );
     crate::mem_profile::phase("placing");
     // What sizing the outline left of the placement budget (a little at
     // least: without any, placement would not anneal at all).
     placer_config.work_seconds = Some((placement_budget - ledger.work).max(0.1 * placement_budget));
+    placer_config.work_seconds_taken = ledger.work.min(0.9 * placement_budget);
     // The pre-ranking ranks more of the placer's seeds than the race
     // could probe, only where the race runs: one router seed, no pin
     // swaps.
@@ -165,6 +170,10 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
         placement.seeds_work_seconds
     );
     crate::run_status::phase("first route", Some(ledger.work));
+    crate::run_status::step(
+        "the race over the placements: each kept seed's probe route",
+        None,
+    );
     // The moves keep parts on `"edge": "any"` at the edges they were given.
     if let Some(KiCadConstraintsSource::Inline(constraints)) = &mut placer_config.constraints {
         for entry in &mut constraints.edge {

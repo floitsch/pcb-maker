@@ -11,11 +11,19 @@
 //! `<out-dir>/status.json` when the run ends with the directory there.
 //!
 //! The file is written whole and atomically at each phase change, at each
-//! attempt of the router's ladder, and otherwise every `HEARTBEAT` while
-//! the process lives (only `updated` moves then). It records what the run
-//! passes in: nothing here reads a clock the run decides by, counts work
-//! or draws a random number, so a run routes the same board with or
-//! without it. Without `begin` every call does nothing.
+//! step a phase names (`step`: the size being tried, the move on trial,
+//! the polish), at each attempt of the router's ladder, and otherwise
+//! every `HEARTBEAT` while the process lives. Beside the work the run last
+//! counted (`work_seconds_counted`), `work_seconds` moves by the routers'
+//! search work as it is done (`pcb_router::router::live_work_seconds`: a route
+//! that runs for minutes inside one phase showed the same work for 225 to
+//! 345 s, trial 2026-11-30); a placement's work is counted when its seeds
+//! end, so while only the placer runs the step says what is placed and
+//! the work stands. It records what the run passes in and reads that one
+//! counter: nothing here reads a clock the run decides by or draws a
+//! random number, and nothing the run decides by reads the counter, so a
+//! run routes the same board with or without it. Without `begin` every
+//! call does nothing.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -96,7 +104,12 @@ struct Status {
     phase_started: SystemTime,
     /// The work spent before the ladder started (a layout's own clock).
     work_before_ladder: f64,
+    /// The work the run counted, as it last said.
     work: f64,
+    /// The routers' live search work when the file was last written, and
+    /// the work it showed then (it never runs back while the run runs).
+    live_seen: f64,
+    shown: f64,
     budget: Option<f64>,
     attempts: usize,
     /// What the ladder is doing (`3 rungs side by side`).
@@ -134,6 +147,8 @@ impl Status {
             phase_started: now,
             work_before_ladder: 0.0,
             work: 0.0,
+            live_seen: pcb_router::router::live_work_seconds(),
+            shown: 0.0,
             budget,
             attempts: 0,
             step: None,
@@ -165,6 +180,23 @@ impl Status {
         self.work = self.work.max(work);
     }
 
+    /// The work to show: what was shown before and the routers' search
+    /// work since (`live`, of every router: routers side by side each
+    /// count, and so does a probe that is thrown away), or the counted
+    /// work where that is more. An attempt's work is counted when it is
+    /// judged, so with rungs side by side the counted figure lags what is
+    /// shown; going on from the shown figure keeps it moving meanwhile.
+    /// The search work never lifts it above the budget.
+    fn shown_work(&mut self, live: f64) -> f64 {
+        let mut estimate = self.shown + (live - self.live_seen).max(0.0);
+        self.live_seen = live;
+        if let Some(budget) = self.budget {
+            estimate = estimate.min(budget);
+        }
+        self.shown = self.shown.max(estimate).max(self.work);
+        self.shown
+    }
+
     /// Notes an attempt; whether it is the best so far (the lowest
     /// ranking count, the first of equals).
     fn note_attempt(&mut self, attempt: Attempt, ladder_work: f64) -> bool {
@@ -181,7 +213,8 @@ impl Status {
         better
     }
 
-    fn json(&self) -> Value {
+    fn json(&mut self) -> Value {
+        let shown = self.shown_work(pcb_router::router::live_work_seconds());
         json!({
             "schema_version": 1,
             "command": self.command,
@@ -195,7 +228,8 @@ impl Status {
             "updated": timestamp(self.updated),
             "started_unix": unix(self.started),
             "updated_unix": unix(self.updated),
-            "work_seconds": round(self.work),
+            "work_seconds": round(shown),
+            "work_seconds_counted": round(self.work),
             "work_budget_seconds": self.budget.map(round),
             "work_unit": WORK_UNIT,
             "attempts_judged": self.attempts,
@@ -203,7 +237,7 @@ impl Status {
             "best_attempt": self.best.as_ref().map(|(id, attempt)| attempt.json(*id)),
             "ranking_count_unit": RANKING_UNIT,
             "updates": format!(
-                "at each phase change and each attempt judged; otherwise every {} s while the process lives (only updated moves)",
+                "at each phase change, each step a phase names and each attempt judged; otherwise every {} s while the process lives: work_seconds then moves by the routers' search work since the run last counted its work (work_seconds_counted), and stands while only the placer runs (step says what it places)",
                 HEARTBEAT.as_secs()
             ),
         })
@@ -241,6 +275,15 @@ impl Status {
             Some(budget) => format!("work {:.0} of {budget:.0} s", self.work),
             None => format!("work {:.0} s", self.work),
         }
+    }
+
+    /// Names what the phase is doing; whether that changed.
+    fn set_step(&mut self, step: &str) -> bool {
+        if self.step.as_deref() == Some(step) {
+            return false;
+        }
+        self.step = Some(step.to_string());
+        true
     }
 }
 
@@ -316,12 +359,15 @@ pub fn begin(
         .name("run-status".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(HEARTBEAT / 2);
+                // Looked at often enough that the file is never older
+                // than `HEARTBEAT` (looked at every half of it, it was up
+                // to 45 s old).
+                std::thread::sleep(HEARTBEAT / 6);
                 let alive = with(|status| {
                     if status.generation != generation || status.state != "running" {
                         return false;
                     }
-                    if status.last_write.elapsed() >= HEARTBEAT {
+                    if status.last_write.elapsed() >= HEARTBEAT - HEARTBEAT / 5 {
                         status.write();
                     }
                     true
@@ -338,6 +384,21 @@ pub fn phase(phase: &str, work_seconds: Option<f64>) {
     with(|status| {
         status.set_phase(phase, work_seconds);
         status.write();
+    });
+}
+
+/// What the current phase is doing (`size 2: the outline at 1.63 times the
+/// parts' area: placing`), with the run's work so far when the caller has
+/// it: the file is written when the step's text is new.
+pub fn step(step: &str, work_seconds: Option<f64>) {
+    with(|status| {
+        let new = status.set_step(step);
+        if let Some(work) = work_seconds {
+            status.advance(work);
+        }
+        if new {
+            status.write();
+        }
     });
 }
 
@@ -452,6 +513,9 @@ pub fn finish(state: &str, work_seconds: Option<f64>) {
         }
         status.state = state.to_string();
         status.set_phase(state, work_seconds);
+        // The run is over: the work it counted is the work.
+        status.shown = status.work;
+        status.live_seen = f64::INFINITY;
         status.write();
     });
 }
@@ -489,6 +553,41 @@ mod tests {
         assert_eq!(at(0), "1970-01-01T00:00:00Z");
         assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(at(1_795_907_109), "2026-11-28T23:05:09Z");
+    }
+
+    /// Between two counted figures the shown work moves with the routers'
+    /// search work, a step names what runs, and nothing runs back.
+    #[test]
+    fn the_work_shown_moves_with_the_routers_between_counted_figures() {
+        let mut status = Status::new(
+            PathBuf::from("/nowhere/out"),
+            Place::InDirectory,
+            "layout",
+            Some(1500.0),
+            0,
+        );
+        status.set_phase("moves and polish", Some(344.0));
+        // The routers' counter stood at `base` when the file was written.
+        let base = status.live_seen;
+        assert_eq!(status.shown_work(base), 344.0);
+        assert_eq!(status.shown_work(base + 30.0), 374.0);
+        assert!(status.set_step("move trial 2: U4; routing"));
+        assert!(!status.set_step("move trial 2: U4; routing"));
+        // The run counts less than was shown (rungs side by side are
+        // counted when judged): the shown work goes on from where it is.
+        status.advance(360.0);
+        assert_eq!(status.shown_work(base + 35.0), 379.0);
+        assert_eq!(status.work, 360.0);
+        // It counts more: the counted figure is shown.
+        status.advance(500.0);
+        assert_eq!(status.shown_work(base + 35.0), 500.0);
+        // The search work never passes the budget; a counted figure may.
+        assert_eq!(status.shown_work(base + 5000.0), 1500.0);
+        status.advance(1502.0);
+        assert_eq!(status.shown_work(base + 5000.0), 1502.0);
+        // A new phase has no step until it names one.
+        status.set_phase("ladder", None);
+        assert_eq!(status.step, None);
     }
 
     #[test]

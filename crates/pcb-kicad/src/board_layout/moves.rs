@@ -187,6 +187,7 @@ pub(super) fn try_moves(
         }
 
         let mut improved = false;
+        let mut tried = 0usize;
         for (_, pose) in candidates {
             // A trial is a reroute and a finish (60-200 s on a big board
             // under load): none starts past the deadline.
@@ -195,6 +196,14 @@ pub(super) fn try_moves(
             {
                 break;
             }
+            tried += 1;
+            crate::run_status::step(
+                &format!(
+                    "move trial: {} at pose {tried}, rerouted and judged ({} open so far)",
+                    kept.problem.problem.components[index].name, routing.best.0
+                ),
+                Some(ledger.work),
+            );
             if try_pose(
                 ctx,
                 ledger,

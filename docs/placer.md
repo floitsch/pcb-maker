@@ -701,6 +701,11 @@ places plain. At the short tier's 200 s the skeleton's half of the work
 made a small board's skeleton skip to the tight levels on a quarter of its
 seeds, the race kept those, and the board lost its strict pass; from about
 475 s the skeleton walks its levels on every seed.
+In a layout the seed's work is the placement's share (40 % of
+`total_seconds`: 600 s at the default) less what sizing the outline from
+the parts took (`board_layout/placement.rs`); a sizing of more than 100 s
+therefore leaves a default layout's placement plain. The report's
+`skeleton_race.taken_seconds` and its summary say so.
 
 ## Panels
 

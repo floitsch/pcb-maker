@@ -575,6 +575,26 @@ impl Mechanical {
                 form_atom(part, "layer", 1).unwrap_or_default().to_string(),
             )
         };
+        // A connector by its reference that nothing above holds: listed,
+        // so that it is not first found mid-board after the layout.
+        for part in donor.iter().copied().filter(|part| {
+            !(footprint_locked(part) || selected(part) || named(part) || shape(part).is_some())
+                && footprint_reference(part).is_some_and(|reference| {
+                    schematic_references.contains(reference.as_str())
+                        && !outline_references.contains(&reference)
+                })
+        }) {
+            if let Some(reason) = super::mechanical_brief::connector_left_free(part, donor_contour)
+            {
+                let (at, layer) = pose_of(part);
+                not_held.push(KiCadMechanicalNotHeld {
+                    reference: footprint_reference(part).unwrap_or_default(),
+                    at,
+                    layer,
+                    reason,
+                });
+            }
+        }
         let locked = donor.iter().copied().filter(|part| {
             (footprint_locked(part) || selected(part) || named(part) || shape(part).is_some())
                 && footprint_reference(part)

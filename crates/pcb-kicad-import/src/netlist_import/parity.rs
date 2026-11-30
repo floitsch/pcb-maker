@@ -28,6 +28,11 @@ pub struct KiCadImportParity {
     /// finding. The import or the footprints it chose brought them in.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introduced: Vec<String>,
+    /// Every finding, the source's own too, of a type that keeps
+    /// `--reuse-routes` from continuing a board (`type`, part, line);
+    /// the report's `blocking` says them.
+    #[serde(skip)]
+    pub(super) blocks_reuse: Vec<(String, String, String)>,
 }
 
 type Key = (String, String);
@@ -156,6 +161,11 @@ pub(super) fn check(input: &Path, output: &Path, board_id: &str) -> KiCadImportP
         source_findings(input, output)
     };
     let known = source.as_ref().map(|(_, keys)| keys);
+    parity.blocks_reuse = found
+        .iter()
+        .filter(|((kind, _), _)| crate::board_router::parity_blocks_route_reuse(kind))
+        .map(|((kind, subject), line)| (kind.clone(), subject.clone(), line.clone()))
+        .collect();
     parity.introduced = found
         .into_iter()
         .filter(|(key, _)| known.is_none_or(|known| !known.contains(key)))

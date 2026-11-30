@@ -1351,6 +1351,7 @@ pub fn finish_routed_board(
         attempts: Vec::new(),
         pin_lines: (config.pin_lines == Some(true))
             .then(|| "on: pin_lines true in the router config".to_string()),
+        pin_rows_missed: None,
     };
     let report_path = output_directory.join("board-router.json");
     fs::write(
