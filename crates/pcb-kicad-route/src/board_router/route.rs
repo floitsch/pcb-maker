@@ -1110,21 +1110,21 @@ pub fn length_floor_nets(
     (!nets.is_empty()).then(|| std::sync::Arc::new(nets))
 }
 
-/// The parts of `pcb` with pads of pin rows whose straight exit the
-/// regular lattice of `config`'s pitches misses
-/// (`pin_lines::missed_exit_pads`): where `pin_lines` adds a line. With
-/// none the lattice with the lines is the regular one and the setting
-/// routes the same board (trial 2026-11-30: a verdict's `"pin_lines":
-/// true ... lay out again` gave a byte-identical board after 490 s).
+/// The parts of `pcb` at whose pin rows `pin_lines` would change the
+/// lattice a router with `config` routes it on
+/// (`Router::pin_line_pads`: asked of the board with its neck classes,
+/// as the router builds its lattice). With none the lattice with the
+/// lines is the regular one and the setting routes the same board (trial
+/// 2026-11-30: a verdict's `"pin_lines": true ... lay out again` gave a
+/// byte-identical board after 490 s).
 pub fn missed_row_parts(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
 ) -> Result<Vec<String>, String> {
     let board = lower(pcb, config, true)?.board;
-    Ok(super::ladder::parts_of(&core::pin_lines::missed_exit_pads(
-        &board,
-        &core_config(config).pitches,
-    )))
+    Ok(super::ladder::parts_of(
+        &core::router::Router::pin_line_pads(&board, &core_config(config)),
+    ))
 }
 
 pub fn core_config(config: &KiCadBoardRouterConfig) -> core::Config {

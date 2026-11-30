@@ -100,6 +100,29 @@ impl Router {
         (board, neck_of, class_rules.map(Arc::new))
     }
 
+    /// The pads (labels, "U19.12") at which lines at the pin rows
+    /// (`Config::pin_lines` on) would change the lattice this router
+    /// routes `board` on: none where the lattice with the lines is the
+    /// regular one. Asked of the board as the router sees it, with its
+    /// neck classes: a pad that leaves its row at the neck's width has
+    /// the slack a pad at the class's width lacks, so
+    /// `pin_lines::missed_exit_pads` on the board as given names rows
+    /// whose lines the router then does not add (machdyne/eis: U1 to U4
+    /// named, no line added, and the board routed with the setting was
+    /// byte-identical).
+    pub fn pin_line_pads(board: &Board, config: &Config) -> Vec<String> {
+        let (board, ..) = Self::with_neck_classes(board, config);
+        let grid = Grid::choose(&board, &config.pitches);
+        if grid.check_size().is_err()
+            || crate::pin_lines::warp(&board, &grid, crate::pin_lines::Lines::Exits)
+                .0
+                .is_none()
+        {
+            return Vec::new();
+        }
+        crate::pin_lines::missed_exit_pads(&board, &config.pitches)
+    }
+
     /// `new`, or the error of a board the router's maps cannot hold
     /// (`grid::check_capacity`: more than `MAX_NETS` nets or `MAX_LAYERS`
     /// copper layers).
