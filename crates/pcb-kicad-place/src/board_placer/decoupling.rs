@@ -114,7 +114,7 @@ pub(super) fn decoupling_relations(
                         .filter(|raw| placer_net(raw))
                         .map(|raw| net_names.normalize(raw).to_string()),
                     [at[0], at[1]],
-                    form_atom(pad, "pintype", 1) == Some("power_in"),
+                    pcb_kicad_route::supply_widths::power_pin(pad),
                     switch,
                 )
             })

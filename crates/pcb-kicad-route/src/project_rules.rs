@@ -127,6 +127,11 @@ pub struct KiCadProjectRulesReport {
     /// board's copper layers): a designer's controlled impedance.
     #[serde(skip)]
     pub layer_geometry_rules: Vec<KiCadLayerGeometryRule>,
+    /// The supply nets routed wider than their class
+    /// (`supply_widths::supply_widths`): a router file's `net_classes`
+    /// naming one, or its own `connection_rules`, takes its place.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supply_widths: Vec<crate::supply_widths::KiCadSupplyWidth>,
 }
 
 /// A custom rule's track geometry on some layers only
@@ -695,6 +700,17 @@ pub fn resolve_project_rules(
         ruled_widths,
         ..setup_checks(&project, setup)
     };
+    // The supply nets without a width of their own: widened on the
+    // routed copper (`board_router/supply_widen.rs`).
+    let supplies = crate::supply_widths::supply_widths(
+        &pcb,
+        config.project_rules.as_ref().expect("set above"),
+        &config.connection_rules,
+        &config.ruled_widths,
+    );
+    if let Some(report) = config.project_rules.as_mut() {
+        report.supply_widths = supplies;
+    }
     // The narrow-signal and neck widths, too (the classes are floored
     // above).
     config.apply_width_floor();
@@ -1631,6 +1647,10 @@ pub fn router_config_over_project(
     config.project_rules = project.project_rules;
     if let Some(report) = config.project_rules.as_mut() {
         report.overrides = overrides;
+        // A file that gives the classes' geometry gives the supplies'.
+        if names_classes {
+            report.supply_widths.clear();
+        }
     }
     config.net_rules = project.net_rules;
     config.footprint_pad_clearance = project.footprint_pad_clearance;

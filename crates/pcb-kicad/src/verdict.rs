@@ -1728,6 +1728,9 @@ pub struct KiCadRunFacts {
     /// (`class_view::class_layers`).
     pub class_layers: Vec<crate::class_view::KiCadClassLayers>,
     pub class_track_widths: Vec<crate::class_view::KiCadClassTrackWidths>,
+    /// The supply nets routed wider than their class, measured on the
+    /// written board (`class_view::supply_track_widths`).
+    pub supply_widths: Vec<crate::class_view::KiCadSupplyTrackWidths>,
     pub class_clearance_warnings: Vec<KiCadClassClearanceWarnings>,
     pub(crate) saved_class_rules: Option<crate::project_rules::KiCadProjectRulesReport>,
     /// The nets the written board runs at most half the designer's
@@ -2849,6 +2852,7 @@ impl KiCadRunFacts {
             narrowed: Vec::new(),
             class_layers: Vec::new(),
             class_track_widths: Vec::new(),
+            supply_widths: Vec::new(),
             class_clearance_warnings: Vec::new(),
             saved_class_rules: None,
             designer_widths: Vec::new(),
@@ -3220,6 +3224,12 @@ pub struct KiCadVerdict {
     /// Observed track lengths by layer and width for nets in wider classes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub class_track_widths: Vec<crate::class_view::KiCadClassTrackWidths>,
+    /// The supply nets no class of the project gives a width, routed wider
+    /// than their class (docs/router.md, "Supply widths"): per net the
+    /// width, its class's, its track length on the written board and how
+    /// much of it runs narrower (the neck-downs at narrow pads).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supply_widths: Vec<crate::class_view::KiCadSupplyTrackWidths>,
     /// Active native clearance warnings grounded in the written PCB.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub class_clearance_warnings: Vec<KiCadClassClearanceWarnings>,
@@ -4223,6 +4233,9 @@ fn next_actions(
     actions.extend(crate::class_view::class_layers_action(&facts.class_layers));
     actions.extend(crate::class_view::wide_track_actions(
         &facts.class_track_widths,
+    ));
+    actions.extend(crate::class_view::supply_widths_action(
+        &facts.supply_widths,
     ));
     actions.extend(crate::reference_keepouts::actions(
         &facts.reference_keepout_overlaps,
@@ -6575,6 +6588,7 @@ pub(crate) fn judge_at(
         narrowed_classes: facts.narrowed.clone(),
         class_layers: facts.class_layers.clone(),
         class_track_widths: facts.class_track_widths.clone(),
+        supply_widths: facts.supply_widths.clone(),
         class_clearance_warnings: facts.class_clearance_warnings.clone(),
         designer_widths: facts.designer_widths.clone(),
         designer_pours: facts.designer_pours.clone(),
@@ -6754,6 +6768,8 @@ pub fn route_facts(
         facts.class_layers = crate::class_view::class_layers(rules, &board);
         facts.class_track_widths =
             crate::class_view::class_track_widths(rules, &board, facts.native.as_ref());
+        facts.supply_widths =
+            crate::class_view::supply_track_widths(&result.rules.project.supply_widths, &board);
         if report
             .as_ref()
             .and_then(|report| report["unconnected_items"].as_array())

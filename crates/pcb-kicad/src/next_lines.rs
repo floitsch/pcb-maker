@@ -173,6 +173,7 @@ fn rank(line: &str) -> Rank {
         return Rank::Quality;
     }
     if line.starts_with("The route passed native verification")
+        || line.starts_with(crate::class_view::SUPPLY_WIDTHS_LINE)
         || line.starts_with("KiCad reports isolated fill in a zone with no assigned net")
     {
         return Rank::Review;

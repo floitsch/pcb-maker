@@ -29,6 +29,7 @@ mod route;
 mod route_open_repair;
 mod route_reuse;
 mod row_escapes;
+mod supply_widen;
 #[cfg(test)]
 mod tests;
 mod tools;
