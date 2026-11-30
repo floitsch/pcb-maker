@@ -364,6 +364,12 @@ pub struct KiCadBoardPlacerResult {
     /// Every placement constraint with whether the placement keeps it.
     pub constraints: Vec<KiCadConstraintStatus>,
     pub constraint_warnings: Vec<String>,
+    /// The decoupling capacitors the tool pulls to supply pins by itself:
+    /// each with the supply pin it lies nearest to, the pad-to-pin distance
+    /// and the closest the footprints allow. Capacitors a constraint names
+    /// are in `constraints`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decoupling: Vec<KiCadDecouplingSeat>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub placement_courtyard: Vec<crate::placement_constraints::KiCadPlacementCourtyard>,
     /// References put on the back using the optional `allow_back` setting.

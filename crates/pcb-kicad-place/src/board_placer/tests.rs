@@ -1722,6 +1722,74 @@ fn a_decoupling_capacitor_is_near_every_supply_pin_of_its_rail_with_decoupling_n
 }
 
 #[test]
+fn the_decoupling_report_names_each_capacitors_nearest_pin_and_the_ic_without_one() {
+    // U1 and U2 on +3V3, C1 and C2 on it, both lying at U1: the report
+    // gives U1 two capacitors and says U2 has none.
+    let ic = |reference: &str, x: f64| {
+        format!(
+            r#"(footprint "SOIC" (layer "F.Cu") (at {x} 10) (property "Reference" "{reference}")
+            (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -1.5 0) (size 0.3 0.8) (layers "F.Cu") (net 1 "+3V3") (pintype "power_in"))
+            (pad "2" smd rect (at 1.5 0) (size 0.3 0.8) (layers "F.Cu") (net 2 "GND"))
+            (pad "3" smd rect (at 0 1.5) (size 0.8 0.3) (layers "F.Cu") (net 3 "A")))"#
+        )
+    };
+    let capacitor = |reference: &str, y: f64| {
+        format!(
+            r#"(footprint "C_0402" (layer "F.Cu") (at 5 {y}) (property "Reference" "{reference}")
+            (property "Value" "100n")
+            (fp_rect (start -0.9 -0.5) (end 0.9 0.5) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "GND"))
+            (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "+3V3")))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 40) (layer "Edge.Cuts"))
+        {} {} {} {})"#,
+        ic("U1", 10.0),
+        ic("U2", 40.0),
+        capacitor("C1", 10.0),
+        capacitor("C2", 12.0),
+    );
+    let pcb = parse(&text).unwrap();
+    let lowered = lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap();
+    let mut seats = decoupling_seats(&lowered, &lowered.problem.poses);
+    assert_eq!(seats.len(), 2);
+    // C1's pad 2 at (5.5, 10), U1:1 at (8.5, 10): 3 mm; the footprints
+    // allow 0.5 + spacing + 0.4.
+    assert_eq!(
+        (
+            seats[0].part.as_str(),
+            seats[0].pad.as_str(),
+            seats[0].pin_of.as_str()
+        ),
+        ("C1", "2", "U1:1")
+    );
+    assert!((seats[0].distance_mm - 3.0).abs() < 1.0e-9, "{seats:?}");
+    assert!((seats[0].closest_mm - (0.9 + lowered.problem.spacing)).abs() < 1.0e-3);
+    assert_eq!(seats[0].candidates.len(), 2);
+    let lines: Vec<String> = decoupling_at_ics(&seats)
+        .iter()
+        .map(decoupling_at_ic_line)
+        .collect();
+    assert!(
+        lines[0].starts_with("decoupling U1: 2 capacitors 3.0 to 3.6 mm"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines[1],
+        "decoupling U2: none of its rail's capacitors lies nearer to U2:1 than to another IC's supply pin"
+    );
+    // Measured again on a board where C2 lies at U2.
+    let moved = parse(&text.replace("(at 5 12)", "(at 35 10)")).unwrap();
+    measure_decoupling_seats(&moved, &mut seats);
+    assert_eq!(seats[1].pin_of, "U2:1");
+    assert!((seats[1].distance_mm - 3.0).abs() < 1.0e-9, "{seats:?}");
+}
+
+#[test]
 fn a_capacitor_named_after_its_protector_is_pulled_to_its_ic_not_the_connector() {
     // J1 (USB, VBUS), U1 a TPD1S514 on VBUS, C1 "1u TPD1S514 stability"
     // between VBUS and GND (fresh-agent trial 5's ducktop2 right_io C1771),

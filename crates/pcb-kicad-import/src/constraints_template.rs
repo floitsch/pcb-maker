@@ -623,6 +623,39 @@ fn default_decoupling_distance(part: &Part) -> f64 {
     }
 }
 
+/// The body-to-pin distance a `near` entry of `part` at the pin `at` of
+/// `ic` can keep with both on one side: the pin's depth in the IC's body
+/// (a grid array's ball lies millimetres inside it), the spacing the placer
+/// keeps between bodies, for each of the `before` capacitors that share the
+/// pin one capacitor's width and spacing to the side, and one step of the
+/// placer's grid (without it a place check of the trial board missed 11 to
+/// 16 of 40 entries by 0.07 to 0.5 mm, with it 3 or 4); rounded up to
+/// 0.5 mm, and at least the default. The trial's TC358743 (BGA-64,
+/// 0.65 mm): 1.5 mm to a ball of its second row could not be kept (2.085 mm
+/// at best); this writes 3 mm, and 3.5 mm for the second capacitor there.
+/// A pin half a millimetre inside its package gets 2 mm.
+fn feasible_decoupling_distance(
+    part: &Part,
+    ic: Option<&Part>,
+    at: [f64; 2],
+    before: usize,
+) -> f64 {
+    let default = default_decoupling_distance(part);
+    let (Some(own), Some(body)) = (part.body, ic.and_then(|ic| ic.body)) else {
+        return default;
+    };
+    let tuning = pcb_kicad_place::KiCadPlacerTuning::default();
+    let depth = (at[0] - body[0])
+        .min(body[2] - at[0])
+        .min(at[1] - body[1])
+        .min(body[3] - at[1])
+        .max(0.0);
+    let width = (own[2] - own[0]).min(own[3] - own[1]);
+    let reach = (depth + tuning.spacing_mm).hypot(before as f64 * (width + tuning.spacing_mm))
+        + tuning.grid_mm;
+    default.max((reach / 0.5).ceil() * 0.5)
+}
+
 fn closest_supply_pin(
     pins: &[(String, [f64; 2])],
     center: [f64; 2],
@@ -667,7 +700,14 @@ pub fn schematic_decoupling_targets(
             Some(crate::quality::KiCadDecouplingTarget {
                 part: part.reference.clone(),
                 pin_of: pin.clone(),
-                max_mm: default_decoupling_distance(part),
+                max_mm: feasible_decoupling_distance(
+                    part,
+                    parts
+                        .iter()
+                        .find(|other| other.reference == component_for_pin(pin)),
+                    *at,
+                    0,
+                ),
                 distance_mm: box_to_point(part.body?, *at),
             })
         })
@@ -839,6 +879,7 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
     let mut near = Vec::new();
     let mut widened = Vec::new();
     let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+    let mut at_pin: BTreeMap<String, usize> = BTreeMap::new();
     for (part, net, center) in &capacitors {
         let pins = &supplies[net];
         let pin = if has_placement {
@@ -855,7 +896,20 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         let Some(pin) = pin else {
             continue;
         };
-        let default = default_decoupling_distance(part);
+        // What the footprints can keep (`feasible_decoupling_distance`),
+        // counting the capacitors given this pin before this one.
+        let before = at_pin.entry(pin.clone()).or_default();
+        let default = feasible_decoupling_distance(
+            part,
+            parts
+                .iter()
+                .find(|other| other.reference == component_for_pin(&pin)),
+            pins.iter()
+                .find(|(name, _)| *name == pin)
+                .map_or(*center, |(_, at)| *at),
+            *before,
+        );
+        *before += 1;
         // On a placed board, at least the designer's own distance (the
         // capacitor's courtyard box to the pin; the placer measures from
         // its body, which holds that box), rounded up to 0.5 mm:
@@ -887,11 +941,11 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         }));
     }
     if !near.is_empty() {
-        comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, 1.5 mm body to pin (3 mm for 4.7 uF and more). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail (1 mm of the nearest supply pin with the placer's decoupling_near), softer; written down, place-kicad-board checks them and the verdict reports a miss. Several capacitors at one pin, or more than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
+        comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, body to pin: 1.5 mm (3 mm for 4.7 uF and more), or what the footprints can keep where that is more (a ball inside a grid array, a second capacitor at one pin). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail, whichever IC suits (1 mm of the nearest supply pin with the placer's decoupling_near), softer; the verdict's decoupling_at_pins says per IC how far they ended and which IC got none; written down, place-kicad-board checks them and the verdict reports a miss. More capacitors than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
     }
     if !widened.is_empty() {
         comment.push(format!(
-            "near: these lie farther from their pin on this board than 1.5 mm (3 mm), so their max_mm is that distance rounded up to 0.5 mm, which the board's own placement keeps; tighten them where the design wants the capacitor closer: {}.",
+            "near: these lie farther from their pin on this board than that, so their max_mm is that distance rounded up to 0.5 mm, which the board's own placement keeps; tighten them where the design wants the capacitor closer: {}.",
             widened.join(", ")
         ));
     }
@@ -1318,7 +1372,7 @@ mod tests {
             comments.contains("C1 at U1:1 3.75 mm (max_mm 4)"),
             "{comments}"
         );
-        // Stacked (no placement): today's defaults.
+        // Stacked (no placement): what the footprints and the grid keep.
         board(&dir, false);
         let template = constraints_template(&dir, "t").unwrap();
         assert!(
@@ -1326,7 +1380,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|entry| entry["max_mm"] == 1.5 || entry["max_mm"] == 3.0),
+                .all(|entry| entry["max_mm"] == 2.0 || entry["max_mm"] == 3.0),
             "{}",
             template["near"]
         );
@@ -1369,7 +1423,7 @@ mod tests {
         assert_eq!(
             template["near"],
             serde_json::json!([
-                {"part": "C1", "pin_of": "U1:1", "max_mm": 1.5},
+                {"part": "C1", "pin_of": "U1:1", "max_mm": 2.0},
                 {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0}
             ])
         );

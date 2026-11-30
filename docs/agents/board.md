@@ -107,11 +107,23 @@ starter for a schematic:
   the project's schematic draws it nearest to (an IC of the rail drawn
   without a capacitor takes the extra of one with more capacitors than
   supply pins on the rail; at an IC its supply pins in turn), else at the
-  rail's supply pins in turn; `max_mm` 1.5 (3 for 4.7 uF and more), and on a
+  rail's supply pins in turn; `max_mm` 1.5 (3 for 4.7 uF and more), or
+  what the two footprints can keep where that is more: the pin's depth in
+  its IC's body (a ball inside a grid array), the 0.5 mm bodies keep
+  apart, a capacitor's width for each capacitor given the pin before it,
+  and one step of the placer's grid, rounded up to 0.5 mm (2 mm at a pin
+  half a millimetre inside its package, 3 mm at a ball in the second row
+  of a 0.65 mm BGA-64, 3.5 mm for a second capacitor there); on a
   placed board at least the board's own distance from the capacitor's
   courtyard to the pin, rounded up to 0.5 mm, where that is more (the
-  `comment` lists them). A board
-  without a placement keeps 1.5 and 3. A
+  `comment` lists them). A capacitor a constraint names is placed with the
+  skeleton, before the passives, and many entries at one grid array are
+  still missed: on the board the limits were derived on (two BGA-64, 40
+  entries) a place check kept 14 to 18 of 40 at three seeds, without the
+  skeleton race 36 or 37
+  ([decoupling.md](../experiments/decoupling.md)). Write an entry for the
+  capacitor that must be at a given pin (the verdict's
+  `decoupling_at_pins` names the ICs left without one), not all of them. A
   supply pin is told by the pin's function where the board names it
   (`VDD`, `VCC`, `AVDD`, `VIN`, `VM`, `3V3`, ...; never an enable or
   control input tied to the rail: `EN`, `SHDN`, `CE`, `SLEEP`, `CS`), else

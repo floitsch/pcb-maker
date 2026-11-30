@@ -129,7 +129,9 @@ fn near_decoupling_puts_the_templates_near_entries_in_the_new_constraints() {
     assert_eq!(report.near_entries, Some(1));
     assert_eq!(
         constraints["near"],
-        serde_json::json!([{"part": "C1", "pin_of": "U1:1", "max_mm": 1.5}])
+        // What the footprints keep: the pin's depth in the IC's body, the
+        // spacing and a grid step, rounded up to 0.5 mm.
+        serde_json::json!([{"part": "C1", "pin_of": "U1:1", "max_mm": 2.5}])
     );
     assert_eq!(constraints["move_all"], true);
     assert!(

@@ -1797,6 +1797,10 @@ pub struct KiCadRunFacts {
     /// board written): below `DECOUPLING_SHARE` of the capacitors within
     /// 3 mm of a supply pin adds a next action.
     pub decoupling: Option<crate::quality::KiCadDecoupling>,
+    /// The decoupling capacitors the placement pulled to supply pins by
+    /// itself, measured on the board written (`board-placer.json`'s
+    /// `decoupling`).
+    pub decoupling_seats: Vec<crate::board_placer::KiCadDecouplingSeat>,
     /// Capacitor targets corroborated by the schematic and board nets.
     pub decoupling_targets: Vec<crate::quality::KiCadDecouplingTarget>,
     /// The parts a `near` constraint of the layout held (its capacitors
@@ -2869,6 +2873,7 @@ impl KiCadRunFacts {
             panel_copies: None,
             sub_boards: None,
             decoupling: None,
+            decoupling_seats: Vec::new(),
             decoupling_targets: Vec::new(),
             decoupling_constrained: BTreeSet::new(),
             vias_in_pads: None,
@@ -3162,6 +3167,12 @@ pub struct KiCadVerdict {
     /// `opens_before` and `opens_after`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_repair: Option<crate::board_router::KiCadRouteOpenRepair>,
+    /// Per IC, the decoupling capacitors the tool pulled to supply pins by
+    /// itself that ended nearest to this IC's, how far from them, and the
+    /// ICs that got none (capacitors a `near` constraint names are in
+    /// `constraints`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decoupling_at_pins: Vec<crate::board_placer::KiCadDecouplingAtIc>,
     /// Schematic-paired capacitors outside their template's near distance.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decoupling_near_suggestions: Vec<crate::quality::KiCadDecouplingTarget>,
@@ -6555,6 +6566,7 @@ pub(crate) fn judge_at(
         prepared_row_escape_advice: facts.prepared_row_escape_advice.clone(),
         local_open_repair: facts.local_open_repair.clone(),
         open_repair: facts.open_repair.clone(),
+        decoupling_at_pins: crate::board_placer::decoupling_at_ics(&facts.decoupling_seats),
         decoupling_near_suggestions,
         zone_island_recovery: facts.zone_island_recovery.clone(),
         held_pad_shorts,

@@ -44,6 +44,22 @@ name.
 | 3 | `cut` | Incomplete, and the wall clock (not the work) cut the run short (`cut`): the result depends on the machine's load. | Rerun on a less loaded machine or with a larger budget. |
 | 4 | `internal_error` | An internal error or a panic; also a KiCad check that ran but left no readable report (`drc.json`) for the verdict to rest on. | Report it with the input; where kicad-cli died of a signal the next action says it is KiCad's: run again into a new output directory. |
 
+`decoupling_at_pins` (a layout and a place check; printed as `decoupling
+<IC>:` lines) says per IC how the decoupling capacitors the tool pulls to
+supply pins by itself ended: `capacitors` that lie nearest to this IC's
+supply pins, `nearest_mm` and `farthest_mm` pad to pad on the board
+written, which capacitor and pin the farthest is (`farthest`,
+`farthest_pin`), and `closest_possible_mm`, the closest the two footprints
+allow on one side (a ball inside a grid array is millimetres from its
+package's edge). `capacitors` 0 names an IC with a supply pin on such a
+rail that no capacitor ended nearest to: the tool pulls a capacitor to
+whichever IC of its rail suits, so an IC can be left without; a `near`
+entry for one capacitor at that pin is the cure. It is a measurement, not
+a constraint: nothing in it makes a run incomplete. Capacitors a `near`
+entry names are not in it; they are in `constraints`. `board-placer.json`'s
+`decoupling` has every capacitor with its candidate pins
+([placer.md](../placer.md), "Constraints and automatic relations").
+
 A process killed by a signal (a harness's timeout, out of memory) has no
 verdict; its exit status is the signal's (128 + n in a shell). Its output
 directory holds no report either: route mode routes into a hidden

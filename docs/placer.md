@@ -272,6 +272,14 @@ a crystal within 3 mm of the IC pins it drives; a switcher's inductor
 within 3 mm of a pin whose function says it switches; ESD protection
 within 3 mm of the connector pins it guards.
 
+The capacitor may take any IC of its rail, so an IC can end without one
+(a trial board's ten +3V3 capacitors at two ICs, a regulator's pin 29 mm
+from the nearest). The placement reports it: `board-placer.json`'s
+`decoupling` lists each such capacitor with the candidate pin it ended
+nearest to, the pad-to-pad distance and the closest the two footprints
+allow (`decoupling_seats`), and the verdict's `decoupling_at_pins` gives
+the count and distances per IC and names the ICs left without.
+
 ### Decoupling at the pins
 
 `decoupling_near` (off) anchors each capacitor at the nearest of every
@@ -1116,6 +1124,18 @@ Objective terms:
   ours), and on pico-ice the escape demand already sets the two QFNs 9 mm
   apart without the gain
   ([dense-spacing.md](experiments/dense-spacing.md)).
+
+Decoupling:
+
+- A supply pin for every capacitor (2026-11-30, branch `decoupling`): the
+  capacitors of a rail dealt over its ICs from the netlist, each pulled to
+  its pin pad to pad. No IC was left bare and a trial board's capacitors
+  within 3 mm rose from 35 to 43 % (to 55 % pulled as close as the
+  packages allow), but the 25 sweep boards went from 2009 to 2343
+  unconnected items over three seeds, worse at each, the added items on
+  signal nets around the ICs; the short tier lost strict passes with every
+  variant. Only the report and the template's feasible limits were kept
+  ([decoupling.md](experiments/decoupling.md)).
 
 Race and measurement:
 
