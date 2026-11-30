@@ -21,6 +21,11 @@ const LAUNCH_ANGLES: [f64; 13] = [
 /// below `BEHIND`).
 const BESIDE_REACH: f64 = 2.0;
 const BEHIND: f64 = 0.55;
+/// The starts of one second search whose stubs are tried with a bend
+/// (`bent_stubs`), and the knees tried per stub: a bound on the plan's
+/// work where no launch fits.
+const BENT_TRIES: usize = 400;
+const BENT_KNEES: usize = 12;
 /// What a launch turned a right angle from the pads' normal costs, in
 /// millimetres of stub.
 const ANGLE_COST: f64 = 1.0;
@@ -350,6 +355,8 @@ struct LaunchSearch<'a> {
     bent: bool,
     /// Only launches with the positive net on this side.
     only_side: Option<f64>,
+    /// The starts whose stubs the second search may still try bent.
+    bent_left: std::cell::Cell<usize>,
 }
 
 impl<'a> LaunchSearch<'a> {
@@ -434,35 +441,89 @@ impl<'a> LaunchSearch<'a> {
             shift: 0.0,
             bent: false,
             only_side: None,
+            bent_left: std::cell::Cell::new(0),
         })
     }
 
-    /// The second search: per direction, the run's line through the pads'
-    /// middle and, where one pad lies behind the other along it (the line
-    /// from the middle runs over the front pad), moved sideways in steps
-    /// up to half the pads' distance and the stubs' ends' offset, with
-    /// either net on either side; stubs with one bend count
-    /// (`bent_stubs`). Only launches whose stubs the link carries.
+    /// The second search, along the directions in which one pad lies
+    /// behind the other (the line from the pads' middle runs over the
+    /// front pad): the run's line through the middle or moved sideways in
+    /// steps up to half the pads' distance and the stubs' ends' offset,
+    /// either net on either side, stubs with one bend allowed
+    /// (`bent_stubs`). Only launches whose stubs the link carries; the
+    /// closest first (step by step outward, so the search ends at the
+    /// first step past the best cost), among the obstacles within its
+    /// reach, with at most `BENT_TRIES` starts whose stubs are tried bent.
     fn beside(&mut self, best_fixed: &mut Option<(f64, Launch)>) {
         let axis = unit(sub(self.n.anchor, self.p.anchor));
+        let directions: Vec<(f64, Point)> = LAUNCH_ANGLES
+            .into_iter()
+            .map(|angle| (angle, turned(self.normal, angle)))
+            .filter(|(_, outward)| dot(left(*outward), axis).abs() < BEHIND)
+            .collect();
+        if directions.is_empty() {
+            return;
+        }
         let span =
             core::geometry::distance(self.p.anchor, self.n.anchor) / 2.0 + self.pair.ends_offset();
-        let shifts = (span / LAUNCH_STEP).ceil() as i64;
+        let count = (span / LAUNCH_STEP).ceil() as i64;
+        // The nearest lines first.
+        let shifts: Vec<f64> = (0..=count)
+            .flat_map(|index| {
+                if index == 0 {
+                    vec![0]
+                } else {
+                    vec![index, -index]
+                }
+            })
+            .map(|index| index as f64 * LAUNCH_STEP)
+            .collect();
+        let reach = span
+            + BESIDE_REACH
+            + self.lead
+            + self.half
+            + LAUNCH_MARGIN
+            + self.class.clearance.max(self.board.hole_clearance)
+            + self.pair.width;
+        let near = obstacles_near(self.board, self.middle, reach);
+        let all = std::mem::replace(&mut self.near, near);
         self.bent = true;
-        self.steps = (BESIDE_REACH / LAUNCH_STEP) as usize;
-        let mut unused = None;
-        for angle in LAUNCH_ANGLES {
-            let outward = turned(self.normal, angle);
-            let behind = dot(left(outward), axis).abs() < BEHIND;
-            let range = if behind { -shifts..=shifts } else { 0..=0 };
-            for shift in range {
-                self.shift = shift as f64 * LAUNCH_STEP;
-                self.along(angle, &mut unused, best_fixed);
+        self.bent_left.set(BENT_TRIES);
+        let steps = (BESIDE_REACH / LAUNCH_STEP) as usize;
+        for step in 0..=steps {
+            // A launch costs at least its start's distance from the middle.
+            if best_fixed
+                .as_ref()
+                .is_some_and(|(cost, _)| step as f64 * LAUNCH_STEP >= *cost)
+            {
+                break;
+            }
+            for &(angle, outward) in &directions {
+                for &shift in &shifts {
+                    self.shift = shift;
+                    for side in self.sides(outward) {
+                        let Some(found) = self
+                            .clear_at((outward, side), step)
+                            .filter(|found| found.fixed)
+                        else {
+                            continue;
+                        };
+                        let cost = core::geometry::distance(self.middle, found.start)
+                            + ANGLE_COST * angle.abs() / 90.0
+                            + BEND_COST * found.knees.iter().flatten().count() as f64;
+                        if best_fixed
+                            .as_ref()
+                            .is_none_or(|(known, _)| cost < known - 1.0e-9)
+                        {
+                            *best_fixed = Some((cost, found));
+                        }
+                    }
+                }
             }
         }
         self.shift = 0.0;
         self.bent = false;
-        self.steps = (LAUNCH_REACH / LAUNCH_STEP) as usize;
+        self.near = all;
     }
 
     /// The sides the positive net may take of a run along `outward`: the
@@ -676,6 +737,11 @@ impl<'a> LaunchSearch<'a> {
         ends: [Point; 2],
     ) -> Option<([Point; 2], [Option<Point>; 2])> {
         let (board, pair, near, layers) = (self.board, self.pair, &self.near, self.layers);
+        let tries = self.bent_left.get();
+        if tries == 0 {
+            return None;
+        }
+        self.bent_left.set(tries - 1);
         let nets = [pair.positive, pair.negative];
         let options = |polarity: usize| -> Vec<(Point, Option<Point>)> {
             let terminal = [self.p, self.n][polarity];
@@ -700,6 +766,7 @@ impl<'a> LaunchSearch<'a> {
             });
             knees
                 .into_iter()
+                .take(BENT_KNEES)
                 .filter_map(|index| {
                     let knee = sub(end, scale(outward, index as f64 * LAUNCH_STEP));
                     let from = stub_start(board, terminal, knee, pair.width);
@@ -710,7 +777,11 @@ impl<'a> LaunchSearch<'a> {
                 })
                 .collect()
         };
-        let (positive, negative) = (options(0), options(1));
+        let positive = options(0);
+        if positive.is_empty() {
+            return None;
+        }
+        let negative = options(1);
         let apart = pair.width + pair.gap.min(pair.clearance) - EPSILON;
         let pieces = |(from, knee): (Point, Option<Point>), end: Point| match knee {
             Some(knee) => vec![(from, knee), (knee, end)],
