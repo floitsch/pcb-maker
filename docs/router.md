@@ -1290,8 +1290,9 @@ segments for KiCad's tuning groups.
 ### Supply widths
 
 A supply net that no class of the project gives a width is widened on the
-emitted copper (`board_router/supply_widen.rs`, in `write_attempt` before
-the copper is written). The nets route at their class's width like every
+emitted copper (`board_router/supply_widen.rs`; `write_attempt` and a
+layout's `write_kept_board` call it before the copper is written, on a
+copy of the routes in a layout). The nets route at their class's width like every
 other net, so the width costs no connection; routing them as a class of
 twice the width did (the expansion tier 569 to 744 unconnected,
 [experiments/supply-widths.md](experiments/supply-widths.md)).
