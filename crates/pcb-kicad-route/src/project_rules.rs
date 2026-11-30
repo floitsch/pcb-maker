@@ -127,6 +127,10 @@ pub struct KiCadProjectRulesReport {
     /// board's copper layers): a designer's controlled impedance.
     #[serde(skip)]
     pub layer_geometry_rules: Vec<KiCadLayerGeometryRule>,
+    /// Per net (as the router names it) a custom `track_width` rule gives
+    /// a maximum: the smallest over its layers.
+    #[serde(skip)]
+    pub track_width_max: BTreeMap<String, f64>,
     /// The ground and supply nets no class of the project gives a width,
     /// each with the width its routed track is widened to where it has
     /// the room (`supply_widths::supply_widths`, docs/router.md "Supply
@@ -1466,6 +1470,18 @@ fn apply_lowered(
             if let Some(widths) = layer_widths(&lowered, board, index, board_minimum) {
                 resolved.net_rules.layer_widths.insert(key(index), widths);
             }
+        }
+    }
+    // The widest track a custom rule allows a net, on any layer: a
+    // supply's width stays under it (`supply_widths`).
+    for index in 0..board.nets.len() {
+        let max = lowered
+            .layer_width_max
+            .iter()
+            .map(|layer| layer[index])
+            .fold(lowered.width_max[index], f64::min);
+        if max.is_finite() {
+            report.track_width_max.insert(key(index), max);
         }
     }
     let names = |nets: &Option<Vec<usize>>| {

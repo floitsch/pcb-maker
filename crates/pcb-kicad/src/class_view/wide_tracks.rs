@@ -214,8 +214,8 @@ pub(crate) const SUPPLY_WIDTHS_LINE: &str =
     "supply nets without a class width were widened where their track had room";
 
 /// The verdict's line for the supply nets widened on the routed copper:
-/// how many to which width, how much of their track took it, the net that
-/// took the least, and how to set another width.
+/// how many to which width, how much of their track took it, the net with
+/// the most left narrower, and how to set another width.
 pub(crate) fn supply_widths_action(widths: &[KiCadSupplyTrackWidths]) -> Option<String> {
     if widths.is_empty() {
         return None;
@@ -247,20 +247,18 @@ pub(crate) fn supply_widths_action(widths: &[KiCadSupplyTrackWidths]) -> Option<
         .collect();
     let length: f64 = widths.iter().map(|width| width.length_mm).sum();
     let necked: f64 = widths.iter().map(|width| width.necked_mm).sum();
-    let least = widths
+    let narrow = widths
         .iter()
         .filter(|width| width.necked_mm > 0.001)
         .max_by(|a, b| a.necked_mm.total_cmp(&b.necked_mm));
-    let least = least.map_or(String::new(), |least| {
+    let narrow = narrow.map_or(String::new(), |narrow| {
         format!(
-            "; least on {} ({:.1} of {:.1} mm)",
-            least.net,
-            least.length_mm - least.necked_mm,
-            least.length_mm
+            "; most left narrower on {} ({:.1} of {:.1} mm)",
+            narrow.net, narrow.necked_mm, narrow.length_mm
         )
     });
     Some(format!(
-        "{SUPPLY_WIDTHS_LINE}: {}, {:.0} % of their {:.0} mm{least}. The rest keeps the class width beside other copper, under another net's pour and at narrow pads; a net_classes entry sets a net's width (supply_widths)",
+        "{SUPPLY_WIDTHS_LINE}: {}, {:.0} % of their {:.0} mm{narrow}. A track keeps its class's width beside other copper, at another net's thermal spokes and at narrow pads; a net_classes entry sets a net's width (supply_widths)",
         listed.join(", "),
         100.0 * (length - necked) / length.max(1.0e-9),
         length,
@@ -327,7 +325,7 @@ mod tests {
         let line = supply_widths_action(&widths).unwrap();
         assert!(
             line.starts_with(
-                "supply nets without a class width were widened where their track had room: 1 at 1 mm (class 0.5 mm), 95 % of their 10 mm; least on bat_+ (10.0 of 10.5 mm). "
+                "supply nets without a class width were widened where their track had room: 1 at 1 mm (class 0.5 mm), 95 % of their 10 mm; most left narrower on bat_+ (0.5 of 10.5 mm). "
             ),
             "{line}"
         );

@@ -139,7 +139,7 @@ pub(crate) fn supply(net: &str, facts: &NetFacts) -> Option<&'static str> {
 
 /// The supply nets of `pcb` that no class of the project gives a width
 /// and no custom rule sizes (`ruled`, per-layer widths), each with its
-/// `supply_width`.
+/// `supply_width` (under a custom rule's maximum for the net).
 pub(crate) fn supply_widths(
     pcb: &Expr,
     report: &project_rules::KiCadProjectRulesReport,
@@ -163,7 +163,13 @@ pub(crate) fn supply_widths(
             continue;
         };
         let median_pad = facts.median_pad_mm();
-        if let Some(width) = supply_width(class_width, median_pad) {
+        // A custom rule's maximum for the net bounds the width as the pad
+        // does.
+        let bound = report
+            .track_width_max
+            .get(&net)
+            .map_or(median_pad, |max| max.min(median_pad));
+        if let Some(width) = supply_width(class_width, bound) {
             widths.push(KiCadSupplyWidth {
                 net,
                 width_mm: width,
@@ -321,6 +327,18 @@ mod tests {
         assert_eq!(file.connection_rules["+3V3"].trace_width_mm, 0.25);
         assert_eq!(listed(&file).len(), 3);
         assert!(listed(&file).iter().all(|(net, _, _)| net != "+3V3"));
+        // A custom rule's maximum bounds its net's width.
+        fs::write(
+            directory.join("board.kicad_dru"),
+            r#"(version 1)
+(rule "rail" (condition "A.NetName == '+3V3'") (constraint track_width (max 0.3)))"#,
+        )
+        .unwrap();
+        let ruled = project_rules::resolve_project_rules(&project_path, &pcb_path).unwrap();
+        assert_eq!(
+            listed(&ruled)[1],
+            ("+3V3".to_string(), 0.3, "name".to_string())
+        );
         // A file with the classes' geometry of its own has no supplies.
         let own = project_rules::router_config_over_project(
             serde_json::json!({"default_rules": {"trace_width_mm": 0.2, "clearance_mm": 0.2,

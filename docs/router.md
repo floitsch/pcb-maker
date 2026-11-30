@@ -1305,8 +1305,9 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   `default_rules` of its own has none.
 - **Which width**: twice the class's (`SUPPLY_FACTOR`, the designers'
   median on the 109 boards), at most the narrower side of the net's median
-  pad, on 0.05 mm steps down; no width where that is not a fifth and
-  0.05 mm over the class.
+  pad and a custom `track_width` rule's maximum for the net, on 0.05 mm
+  steps down; no width where that is not a fifth and 0.05 mm over the
+  class.
 - **Where**: each track at the class's width is cut into pieces of 1 mm
   and every piece set to the supply width plus a margin of 0.01 mm a side;
   the final model check (`check_copper`, true distances between all
@@ -1315,15 +1316,20 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   check runs again until nothing new is found. The pieces of one segment
   that end at one width are one segment again. Never tried: a piece that
   ends in a pad of the net narrower than the supply width, one at a
-  corridor out of a pad its footprint's own copper walls in, the necks
+  corridor out of a pad its footprint's own copper walls in
+  (`own_copper.rs`: cut for the class's track), one within the thermal
+  spokes' reach of a pad that joins another net's pour (the gap and the
+  bridge width, the track's half width, its clearance and 0.1 mm: KiCad's
+  fill keeps back from a wider track and starves the spoke), the necks
   and escape stubs (narrower than the class already) and length-tuned
   nets. So a supply necks down at its narrow pads and wherever other
   copper, a rule area or the board's edge leaves the wider track no room.
-- **Pours**: a ground or rail that is poured has only its stubs from pads
-  to the plane's vias and its tracks between pieces widened, by the same
+- **Pours**: a ground or rail that is poured has its stubs from pads to
+  the plane's vias and its tracks between pieces widened by the same
   rule. Under another net's pour the wider track makes KiCad's fill keep
-  back by as much more; the pour model does not see it (measured: no
-  connection lost on the tiers).
+  back by as much more; the pour model does not see that. Beyond the
+  spokes' guard nothing holds a narrow passage of the pour open (the
+  tiers lost no connection and no pour mode to it).
 - Copper reuse takes a supply's track at its supply width as it takes
   one at the class's (`route_reuse.rs`).
 
