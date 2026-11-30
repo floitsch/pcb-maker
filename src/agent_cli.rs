@@ -3063,6 +3063,7 @@ pub const SILKSCREEN_INCOMPLETE: &str =
     "silkscreen repair remains incomplete; retained native report and rendering";
 /// The message `import-kicad-netlist` ends with when footprints are missing.
 pub const IMPORT_INCOMPLETE: &str = "footprints are missing from the board (the report's missing): add their libraries to the schematic project's fp-lib-table (or put the .pretty folders in the output directory or the schematic's folder, or give a board that has them with --footprints-from; for KiCad's own libraries outside the standard install folders, set KICAD10_FOOTPRINT_DIR to its footprints folder) and import again into the same directory (constraints.json and layout.json are kept)";
+pub const IMPORT_BLOCKED: &str = "no layout of the imported project can be complete: symbol pins on named nets have no pad on their footprint (the report's blocking.completion names them, blocking.fix says what to change, stderr has both). Fix the schematic or the footprint and import again into the same directory.";
 pub const IMPORT_MECHANICAL_INCOMPLETE: &str = "mechanical transfer is incomplete. See mechanical_from.conflicting_locks and excluded_board_objects in the import report. Resolve the footprint identity or specify each omitted physical feature and its intended electrical connections before layout.";
 
 /// Runs an agent command; `None` when `command` is not one.
@@ -3588,7 +3589,7 @@ pub fn run(command: &str, arguments: Vec<String>) -> Option<Result<KiCadRunStatu
                     if error.starts_with(SILKSCREEN_INCOMPLETE)
                         || matches!(
                             error.as_str(),
-                            IMPORT_INCOMPLETE | IMPORT_MECHANICAL_INCOMPLETE
+                            IMPORT_INCOMPLETE | IMPORT_MECHANICAL_INCOMPLETE | IMPORT_BLOCKED
                         ) =>
                 {
                     eprintln!("incomplete: {error}");

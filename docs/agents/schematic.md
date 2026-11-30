@@ -296,6 +296,16 @@ The report lists what needs a look:
   An import that changes nothing the schematic says has none; one that
   has is a footprint the libraries chose with other pads, or an import
   defect.
+- `blocking` (absent when nothing blocks): what the import already knows
+  about the layout to come, the source project's own defects included
+  (`all_in_source_project`). `completion`: symbol pins on a named net that
+  their footprint has no pad for, by part (`J1: symbol pins S2, S3, S4
+  (GND) have no pad in <footprint> (its pads: ...)`): the board lacks
+  those connections, no layout of it is `complete`, and **the import
+  exits 1**. `reuse`: the other parity findings that will keep
+  `--reuse-routes` from continuing a board laid out from this project (a
+  layout can still be complete; exit 0). `fix` says what to change. Both
+  are on stderr.
 
 **A board to take footprints from: `--footprints-from <board.kicad_pcb>`.**
 Designers keep footprints in personal libraries that do not travel with
@@ -307,6 +317,15 @@ grew, a hotswap socket redrawn). When you have a board with these parts
 pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-id> --footprints-from old/<name>.kicad_pcb
 ```
 
+- **The schematic decides, the board supplies.** A footprint the schematic
+  names and a library has under that name is used, also where the board's
+  part of that symbol has another one (a part changed in the schematic
+  after the board was made): `schematic_footprints_kept` lists these
+  (`R6: lib:R_0603 (the schematic's, from the library; the board's R6 has
+  lib:R_0402)`). Only where no library has the schematic's footprint does
+  the board's stand in under its own name; then the copied schematic is
+  set to it, and `schematic_footprints_overridden` and stderr say so
+  (`R7: lib:A -> lib:B (no library has lib:A)`).
 - The importer assigns each footprint on that board to at most one symbol.
   A path unique in both files follows the symbol even after renumbering.
   When a path repeats, the importer matches unique references within that

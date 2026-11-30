@@ -302,7 +302,8 @@ it false and applies the existing completion policy.
 
 The other commands exit 0 when done, 1 when their result is incomplete
 (`repair-kicad-silkscreen` with findings left, `import-kicad-netlist` with
-footprints missing, `fab-kicad-board` refused by the DRC), 2 on usage or
+footprints missing or with symbol pins on named nets that their footprint
+has no pad for, `fab-kicad-board` refused by the DRC), 2 on usage or
 input errors and 4 on internal errors.
 
 ## `next_actions`: the order and what the actions say

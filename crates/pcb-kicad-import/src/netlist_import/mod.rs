@@ -10,6 +10,7 @@ use super::*;
 use crate::footprint_bodies::edge_connector;
 
 mod added_parts;
+mod blocking;
 mod clearances;
 mod donor_connectivity;
 mod donor_pin_numbers;
@@ -36,6 +37,7 @@ use self::{
     added_parts::*, clearances::*, footprint_form::*, libraries::*, netlist::*, parts::*,
     project_copy::*, report::*, starter::*,
 };
+pub use blocking::KiCadImportBlocking;
 pub use clearances::{KiCadImportClearanceEvidence, KiCadImportNetclassGap};
 pub use donor_connectivity::DonorConnectivity;
 pub use donor_pin_numbers::{KiCadDonorPadInstance, KiCadDonorPadNumber, KiCadDonorPinNumbering};
@@ -87,6 +89,12 @@ pub struct KiCadNetlistImport {
     /// the schematic) does not have.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schematic_parity: Option<KiCadImportParity>,
+    /// What keeps a layout of the imported project from ending `complete`
+    /// and what keeps a later `--reuse-routes` from continuing its board,
+    /// the source project's own findings included; absent when nothing
+    /// does. With `completion` the import exits 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocking: Option<KiCadImportBlocking>,
     /// Board footprint links the copied schematic could not express per symbol.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub schematic_footprint_link_conflicts: Vec<String>,
@@ -157,6 +165,19 @@ pub struct KiCadNetlistImport {
     pub board_versions: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drifted_footprints: Option<Vec<String>>,
+    /// With `--footprints-from`: parts whose footprint the schematic names
+    /// and a library has, while the board's part has another one: the
+    /// schematic's is used (`R6: lib:R_0603 (the schematic's, from the
+    /// library; the board's R6 has lib:R_0402)`). The board supplies what
+    /// the libraries cannot.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub schematic_footprints_kept: Vec<String>,
+    /// With `--footprints-from`: parts that got the board's footprint
+    /// although the schematic names another, because no library has the
+    /// schematic's (`R6: lib:A -> lib:B (no library has lib:A)`); also on
+    /// stderr.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub schematic_footprints_overridden: Vec<String>,
     /// Observed donor vs schematic connectivity among shared, unambiguous pads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub donor_connectivity: Option<DonorConnectivity>,
@@ -546,6 +567,32 @@ pub fn import_kicad_netlist_with_options(
             if introduced.len() > 5 { "; ..." } else { "" }
         );
     }
+    let blocking = blocking::find(
+        &board,
+        &findings.unmatched_pin_details,
+        schematic_parity.as_ref(),
+    );
+    if let Some(blocking) = &blocking {
+        blocking.say();
+    }
+    if !findings.overridden.is_empty() {
+        let shown = &findings.overridden[..findings.overridden.len().min(5)];
+        eprintln!(
+            "import: --footprints-from replaced the footprint the schematic names for {} part{} with the board's, because no library has the schematic's (schematic_footprints_overridden): {}{}. To get the schematic's footprint, add its library to the project and import again",
+            findings.overridden.len(),
+            if findings.overridden.len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+            shown.join("; "),
+            if findings.overridden.len() > shown.len() {
+                "; ..."
+            } else {
+                ""
+            }
+        );
+    }
     let (edges, edge_connectors) = edge_entries(&board)?;
     let mut files = StarterFiles::new(output);
     let mut starter = serde_json::json!({"version": 1, "move_all": true, "outline": {}});
@@ -596,6 +643,7 @@ pub fn import_kicad_netlist_with_options(
         substituted: findings.substituted,
         footprint_id_changes: findings.footprint_id_changes,
         schematic_parity,
+        blocking,
         schematic_footprint_link_conflicts,
         add_on_libraries: findings.add_on,
         relocated_libraries: library_notes.relocated.clone(),
@@ -619,6 +667,8 @@ pub fn import_kicad_netlist_with_options(
         footprints_from_board: designer.is_some().then_some(findings.from_board),
         board_versions: designer.is_some().then_some(findings.board_versions),
         drifted_footprints: designer.is_some().then(|| drifted_lines(findings.drift)),
+        schematic_footprints_kept: findings.schematic_kept,
+        schematic_footprints_overridden: findings.overridden,
         donor_connectivity,
         added: added.lines,
         starter: starter_report,
