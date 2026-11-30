@@ -108,6 +108,7 @@ pub use necks::{
     widen_kicad_neck_tracks,
 };
 pub use net_classes::KiCadNetClassRequest;
+pub use pcb_kicad_route::KiCadSupplyWidth;
 pub use pcb_kicad_route::configure_allocator;
 pub use pcb_kicad_route::open_repair::valid_terminal_launch_pads;
 pub use pcb_kicad_route::via_detour::{ViaDetourRepair, repair_kicad_via_short};

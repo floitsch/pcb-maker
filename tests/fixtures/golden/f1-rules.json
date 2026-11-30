@@ -27,5 +27,15 @@
     "track_width_source": "board.design_settings.rules.min_track_width in the .kicad_pro"
   },
   "narrowest_track_mm": 0.2,
-  "neck_width_mm": 0.15
+  "neck_width_mm": 0.15,
+  "supply_widths": [
+    {
+      "class_width_mm": 0.2,
+      "median_pad_mm": 0.7,
+      "net": "GND",
+      "pads": 13,
+      "why": "ground",
+      "width_mm": 0.4
+    }
+  ]
 }

@@ -36,7 +36,7 @@ The environment variables are indexed in the hand-over
 | [Router settings: net_classes entries](#router-settings-net_classes-entries) | 6 | 6 | 0 | 6 | 1 |
 | [Router settings: connection rules](#router-settings-connection-rules) | 4 | 4 | 0 | 4 | 0 |
 | [Router report: rules](#router-report-rules) | 7 | - | 0 | 7 | - |
-| [Router report: rules from the project](#router-report-rules-from-the-project) | 20 | - | 9 | 20 | - |
+| [Router report: rules from the project](#router-report-rules-from-the-project) | 22 | - | 10 | 22 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
 | [Placer settings](#placer-settings) | 39 | 29 | 10 | 39 | 23 |
@@ -297,6 +297,8 @@ The fields `project` flattens into `rules`; each is left out when empty. Source:
 | `rules.layer_track_widths` | `BTreeMap<String, BTreeMap<String, f64>>` | Per net (as the router names it) that a custom `track_width` rule with an opt or a maximum bounds on some layers only: per such layer the width the rule sets (its opt, else its min, else its max): the designer's widths per layer, as for one impedance on outer and inner layers (a minimum alone, a process floor such as 2 oz outer copper's, is none). |
 | `rules.track_disallowed_layers` | `BTreeMap<String, Vec<String>>` | Per net a custom `disallow track` rule keeps off copper layers: those layers. |
 | `rules.layer_geometry_rules` | `Vec<KiCadLayerGeometryRule>` | The custom rules' track geometry on some copper layers only (a `track_width`, `diff_pair_gap` or `diff_pair_width` constraint whose layer clause or condition names a strict subset of the board's copper layers): a designer's controlled impedance. |
+| `rules.track_width_max` | `BTreeMap<String, f64>` | Per net (as the router names it) a custom `track_width` rule gives a maximum: the smallest over its layers. |
+| `rules.supply_widths` | `Vec<crate::supply_widths::KiCadSupplyWidth>` | The ground and supply nets no class of the project gives a width, each with the width its routed track is widened to where it has the room (`supply_widths::supply_widths`, docs/router.md "Supply widths"). A router file's `net_classes` entry with a width takes its net off the list; a file with `connection_rules` or `default_rules` of its own has none. |
 
 ## Router report: custom_rules entries
 

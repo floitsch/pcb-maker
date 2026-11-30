@@ -52,6 +52,7 @@ pub mod pin_swap;
 pub mod project_rules;
 pub mod quality;
 pub mod settings;
+pub mod supply_widths;
 pub mod via_detour;
 
 // What the route flow reads from below without a path.
@@ -95,6 +96,7 @@ pub use project_rules::{
     resolve_project_rules, router_config_over_project,
 };
 pub use quality::{KiCadDecoupling, KiCadQualityReport, score_kicad_board};
+pub use supply_widths::KiCadSupplyWidth;
 
 /// Sets the allocator up for the router's large maps (glibc: blocks of a
 /// MiB or more are unmapped when freed; `board_router::configure_malloc`).

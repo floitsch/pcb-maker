@@ -17,8 +17,11 @@ use super::*;
 use crate::project_rules::KiCadProjectRulesReport;
 
 mod wide_tracks;
-pub use wide_tracks::{KiCadClassTrackWidths, KiCadReferenceTrackWidths};
-pub(crate) use wide_tracks::{class_track_widths, wide_track_actions};
+pub use wide_tracks::{KiCadClassTrackWidths, KiCadReferenceTrackWidths, KiCadSupplyTrackWidths};
+pub(crate) use wide_tracks::{
+    SUPPLY_WIDTHS_LINE, class_track_widths, supply_track_widths, supply_widths_action,
+    wide_track_actions,
+};
 
 fn reported_rules<'a>(
     facts: &'a crate::KiCadRunFacts,

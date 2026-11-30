@@ -128,6 +128,12 @@ pub fn with_net_classes(
             rules.clearance_mm = class.clearance_mm.unwrap_or(rules.clearance_mm);
             rules.via_size_mm = class.via_diameter_mm.unwrap_or(rules.via_size_mm);
             rules.via_drill_mm = class.via_drill_mm.unwrap_or(rules.via_drill_mm);
+            // A width the file gives a supply is the supply's width.
+            if class.track_width_mm.is_some()
+                && let Some(project) = config.project_rules.as_mut()
+            {
+                project.supply_widths.retain(|supply| supply.net != key);
+            }
             config.connection_rules.insert(key, rules);
         }
     }

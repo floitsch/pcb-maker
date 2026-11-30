@@ -609,6 +609,11 @@ pub(super) fn write_attempt(
         .map(|length| length.net.as_str())
         .chain(coupled.iter().map(String::as_str))
         .collect();
+    // The supplies without a width of their own, widened where the wider
+    // track keeps every clearance.
+    let widening = std::time::Instant::now();
+    supply_widen::widen_supplies(board, &mut result.routes, config, &tuned)
+        .log(widening.elapsed().as_secs_f64());
     let nets = emit_routes_preserving_tuning(
         &mut pcb,
         board,

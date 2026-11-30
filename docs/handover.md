@@ -45,7 +45,10 @@ rows where a probe leaves them open), tries footprint moves where nets
 fought, and runs route mode's attempt ladder while connections stay
 open. KiCad's connection-width findings are then repaired with KiCad's
 own fill, starved thermals get a solid connection where KiCad finds the
-board better, and `length` and `skew` rules are kept by meanders.
+board better, and `length` and `skew` rules are kept by meanders. Ground
+and supply nets that no class of the project gives a width have their
+routed track widened to twice their class's width wherever it has the
+room ([router.md](router.md), "Supply widths").
 
 Off by default, each a setting: blind, buried and micro vias
 (`blind_vias`), differential pairs in a layout (`diff_pairs`; route mode
@@ -272,7 +275,8 @@ an off switch; a fresh-agent trial every few days.
     bars and other arrays, thumb clusters and column stagger. No tabs or
     mouse bites between outline pieces, and no automatic size for a
     polygon outline. A netlist board gets no router starter config (a
-    power class for rails, a GND pour on two layers). Rows cannot turn
+    GND pour on two layers; its supplies are widened by default, sized
+    for their current by nobody). Rows cannot turn
     every other line by half a turn (a bank whose facing pads share a
     net). A template's row without a `place` leaves parts without a
     place.
@@ -340,6 +344,9 @@ The code and the measurements are in git history (`git log -S <name>`).
   the board-wide negotiation does.
 - Necking a blocked net down everywhere: replaced by the ladder's
   narrow-signal step.
+- Supplies routed as a class of twice the width: the expansion tier 569
+  to 744 unconnected, 28 to 24 strict (experiments/supply-widths.md); the
+  routed copper is widened instead.
 - A plain pad leaving from the free part of its copper: no tier changed.
 - As cheaper placer screens: a quarter budget (boards find no legal
   placement), condensed boards, coarse whole first routes.

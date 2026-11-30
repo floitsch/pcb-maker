@@ -200,6 +200,18 @@ Entry point and cookbook: [../agents.md](../agents.md).
     a net wins. The classes go into the result's `.kicad_pro` ahead of the
     project's own, so KiCad and its DRC use the same rules. Without them,
     net classes come from the project.
+  - **Supply widths**: a ground or supply net (a rail's name such as
+    `+3V3` or `VBUS`, or a net on a power-input pin; three pads or more)
+    that no class of the project gives a width is widened to twice its
+    class's width, at most its median pad, wherever its routed track has
+    the room; it keeps the class's width at its narrow pads and beside
+    other copper. It costs no connection: the nets route at the class's
+    width and the copper is widened afterwards. `verdict.json`'s
+    `supply_widths` has per net the width and how much of its track took
+    it, and one `next:` line sums it up. To give a rail a width of your
+    own (for its current), name it in `net_classes` with a
+    `track_width_mm`: the router then routes it at that width, which can
+    cost connections on a dense board.
   - **Below the project's minimum**: a class's,
     `default_rules`' or a net's (`connection_rules`) track width below the
     board's `min_track_width`, a clearance below its `min_clearance` (and

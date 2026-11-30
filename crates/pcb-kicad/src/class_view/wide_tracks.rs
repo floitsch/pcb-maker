@@ -146,6 +146,125 @@ pub(super) fn add_reference_track_widths(
     }
 }
 
+/// A supply net widened on the routed copper, measured on the written
+/// board (`KiCadVerdict::supply_widths`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KiCadSupplyTrackWidths {
+    pub net: String,
+    /// The width the router gave it and its class's.
+    pub width_mm: f64,
+    pub class_width_mm: f64,
+    /// Its tracks' length, and of it what runs narrower than `width_mm`
+    /// (its class's width where the wider track had no room, the necks).
+    pub length_mm: f64,
+    pub necked_mm: f64,
+}
+
+/// `supplies` (the router's `rules.supply_widths`) measured on `board`:
+/// the nets with tracks.
+pub(crate) fn supply_track_widths(
+    supplies: &[crate::KiCadSupplyWidth],
+    board: &Expr,
+) -> Vec<KiCadSupplyTrackWidths> {
+    if supplies.is_empty() {
+        return Vec::new();
+    }
+    let names = NetNames::of(board);
+    let chosen: BTreeMap<&str, &crate::KiCadSupplyWidth> = supplies
+        .iter()
+        .map(|supply| (supply.net.as_str(), supply))
+        .collect();
+    let Ok(copper) = routed_copper(board, &net_codes(board), |net| {
+        chosen.contains_key(names.normalize(net))
+    }) else {
+        return Vec::new();
+    };
+    let mut widths: BTreeMap<&str, KiCadSupplyTrackWidths> = BTreeMap::new();
+    for (net, copper) in copper {
+        let supply = chosen[names.normalize(&net)];
+        let entry = widths
+            .entry(supply.net.as_str())
+            .or_insert(KiCadSupplyTrackWidths {
+                net: supply.net.clone(),
+                width_mm: supply.width_mm,
+                class_width_mm: supply.class_width_mm,
+                length_mm: 0.0,
+                necked_mm: 0.0,
+            });
+        for track in width_lengths(copper) {
+            entry.length_mm += track.length_mm;
+            if track.width_mm + 1.0e-6 < supply.width_mm {
+                entry.necked_mm += track.length_mm;
+            }
+        }
+    }
+    widths
+        .into_values()
+        .filter(|width| width.length_mm > 0.0)
+        .map(|mut width| {
+            width.length_mm = (width.length_mm * 1000.0).round() / 1000.0;
+            width.necked_mm = (width.necked_mm * 1000.0).round() / 1000.0;
+            width
+        })
+        .collect()
+}
+
+/// How the verdict's line on the widened supplies starts.
+pub(crate) const SUPPLY_WIDTHS_LINE: &str =
+    "supply nets without a class width were widened where their track had room";
+
+/// The verdict's line for the supply nets widened on the routed copper:
+/// how many to which width, how much of their track took it, the net with
+/// the most left narrower, and how to set another width.
+pub(crate) fn supply_widths_action(widths: &[KiCadSupplyTrackWidths]) -> Option<String> {
+    if widths.is_empty() {
+        return None;
+    }
+    let mm = |value: f64| {
+        let text = format!("{value:.3}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    // Per width and class width (micrometres): the nets.
+    let mut groups: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    for width in widths {
+        *groups
+            .entry((
+                (width.width_mm * 1000.0).round() as i64,
+                (width.class_width_mm * 1000.0).round() as i64,
+            ))
+            .or_default() += 1;
+    }
+    let listed: Vec<String> = groups
+        .iter()
+        .rev()
+        .map(|((width, class), nets)| {
+            format!(
+                "{nets} at {} mm (class {} mm)",
+                mm(*width as f64 / 1000.0),
+                mm(*class as f64 / 1000.0)
+            )
+        })
+        .collect();
+    let length: f64 = widths.iter().map(|width| width.length_mm).sum();
+    let necked: f64 = widths.iter().map(|width| width.necked_mm).sum();
+    let narrow = widths
+        .iter()
+        .filter(|width| width.necked_mm > 0.001)
+        .max_by(|a, b| a.necked_mm.total_cmp(&b.necked_mm));
+    let narrow = narrow.map_or(String::new(), |narrow| {
+        format!(
+            "; most left narrower on {} ({:.1} of {:.1} mm)",
+            narrow.net, narrow.necked_mm, narrow.length_mm
+        )
+    });
+    Some(format!(
+        "{SUPPLY_WIDTHS_LINE}: {}, {:.0} % of their {:.0} mm{narrow}. A track keeps its class's width beside other copper, at another net's thermal spokes and at narrow pads; a net_classes entry sets a net's width (supply_widths)",
+        listed.join(", "),
+        100.0 * (length - necked) / length.max(1.0e-9),
+        length,
+    ))
+}
+
 pub(crate) fn wide_track_actions(widths: &[KiCadClassTrackWidths]) -> Vec<String> {
     widths.iter().filter(|width| width.below_class_width_mm > 0.001).take(4).map(|width| {
         let native = width.native_width_errors.map_or(String::new(), |errors| {
@@ -179,6 +298,38 @@ mod tests {
             (segment (start 1.5 0) (end 11.5 0) (width 1) (layer "F.Cu") (net "/bat_+")))"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn widened_supplies_are_measured_and_named_in_one_line() {
+        let board = fixture();
+        let supplies = vec![crate::KiCadSupplyWidth {
+            net: "bat_+".into(),
+            width_mm: 1.0,
+            class_width_mm: 0.5,
+            why: "name".into(),
+            pads: 2,
+            median_pad_mm: 1.0,
+        }];
+        let widths = supply_track_widths(&supplies, &board);
+        assert_eq!(
+            widths,
+            vec![KiCadSupplyTrackWidths {
+                net: "bat_+".into(),
+                width_mm: 1.0,
+                class_width_mm: 0.5,
+                length_mm: 10.5,
+                necked_mm: 0.5,
+            }]
+        );
+        let line = supply_widths_action(&widths).unwrap();
+        assert!(
+            line.starts_with(
+                "supply nets without a class width were widened where their track had room: 1 at 1 mm (class 0.5 mm), 95 % of their 10 mm; most left narrower on bat_+ (0.5 of 10.5 mm). "
+            ),
+            "{line}"
+        );
+        assert!(supply_widths_action(&[]).is_none());
     }
 
     #[test]

@@ -1118,6 +1118,14 @@ fn check_route_geometry(
     };
     let mut legacy_segments = 0;
     let floor = config.width_floor();
+    // A supply's track may have its supply width (`supply_widen`).
+    let supply_width = config.project_rules.as_ref().and_then(|project| {
+        project
+            .supply_widths
+            .iter()
+            .find(|supply| supply.net == net)
+            .map(|supply| supply.width_mm)
+    });
     for item in items {
         if item.head() == Some("via") {
             let span: Vec<_> = item
@@ -1163,6 +1171,7 @@ fn check_route_geometry(
             }
             if let Some(rule) = geometry
                 && !matches(item, "width", rule.trace_width_mm)
+                && !supply_width.is_some_and(|width| matches(item, "width", width))
             {
                 let eligible = legacy.is_some_and(|(historical, pads)| {
                     let native_minimum = config
