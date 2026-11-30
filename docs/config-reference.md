@@ -39,7 +39,7 @@ The environment variables are indexed in the hand-over
 | [Router report: rules from the project](#router-report-rules-from-the-project) | 22 | - | 10 | 22 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
-| [Placer settings](#placer-settings) | 39 | 29 | 10 | 39 | 23 |
+| [Placer settings](#placer-settings) | 40 | 29 | 11 | 40 | 23 |
 | [Placer settings: tuning](#placer-settings-tuning) | 24 | 24 | 0 | 24 | 22 |
 | [Layout settings](#layout-settings) | 19 | 13 | 6 | 19 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
@@ -408,6 +408,7 @@ The placer config file of `place-kicad-board`, and the `placer` object of the la
 | `signal_anchor_seed` | `bool` | unset | - | Try one placement seed with the initial pose of a movable, signal-dense footprint estimated from the held interfaces. |
 | `deadline` (internal) | `Option<std::time::Instant>` | unset (internal) | - | Wall-clock time by which placement returns its best result (set by the layout from its budget; placement of a 404-part panel ran past 25 minutes). |
 | `work_seconds` (internal) | `Option<f64>` | unset (internal) | - | Placement work each seed may do, in seconds of an idle machine (see `core::work_per_second`): set by the layout from its budget, so that a busy or a slower machine places the same way. |
+| `work_seconds_taken` (internal) | `f64` | `0.0` (internal) | - | Of the layout's placement budget, the work spent before this placement (sizing the outline from the parts): `work_seconds` is what it left. Only said (the race over skeletons' summary). |
 | `constraints` | `Option<KiCadConstraintsSource>` | unset | placer.md | Placement constraints: a `constraints.json` path (relative to the source directory) or the constraints inline. |
 | `constraint_weight` | `f64` | `50.0` | placer.md | Millimetres of wirelength one millimetre of a missed near or relative constraint costs. |
 | `copper_clearance_mm` | `Option<f64>` | unset | - | The largest copper clearance of the board's rules: bodies are never placed closer than this (pads may sit on a body's edge). Read from the project when not given: its classes' largest, and a custom rule's between the pads of every two nets on some layer (the rules report's `pad_clearance_mm`: OpenESC's 0.16 mm on the outer layers). |

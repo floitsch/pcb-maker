@@ -255,11 +255,13 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     file is rewritten whole at each phase change, each step and each
     attempt judged, and every 30 s otherwise (a file whose `updated`
     stopped moving is a run that stopped). `work_seconds_counted` is the
-    work the run last counted (at a phase's or a step's boundary);
-    `work_seconds` adds the routers' search work since, so it moves while
-    a route runs for minutes inside one step. It is an estimate until the
-    next counted figure (a probe that is thrown away counts in it; it
-    never runs back and never passes the budget). A placement's work is
+    work the run last counted (at a phase's or a step's boundary, at an
+    attempt judged); `work_seconds` moves on with the routers' search
+    work as it is done, so it moves while a route runs for minutes inside
+    one step and while rungs run side by side. While the run runs it is
+    an estimate (a probe that is thrown away counts in it; it never runs
+    back, and the search work alone never lifts it above the budget); the
+    finished run's file has the counted work in both. A placement's work is
     counted when its seeds end: while only the placer runs (`placing`, a
     size's placement), `step` says what is placed and the work stands,
     for up to the placement's length. The log has

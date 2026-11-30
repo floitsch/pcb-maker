@@ -13,9 +13,9 @@
 //! The file is written whole and atomically at each phase change, at each
 //! step a phase names (`step`: the size being tried, the move on trial,
 //! the polish), at each attempt of the router's ladder, and otherwise
-//! every `HEARTBEAT` while the process lives. Between two figures the run
+//! every `HEARTBEAT` while the process lives. Beside the work the run last
 //! counted (`work_seconds_counted`), `work_seconds` moves by the routers'
-//! search work since (`pcb_router::router::live_work_seconds`: a route
+//! search work as it is done (`pcb_router::router::live_work_seconds`: a route
 //! that runs for minutes inside one phase showed the same work for 225 to
 //! 345 s, trial 2026-11-30); a placement's work is counted when its seeds
 //! end, so while only the placer runs the step says what is placed and
@@ -106,9 +106,9 @@ struct Status {
     work_before_ladder: f64,
     /// The work the run counted, as it last said.
     work: f64,
-    /// The routers' live search work when the run last said its work, and
-    /// the most `work_seconds` has shown (it never runs back).
-    live_base: f64,
+    /// The routers' live search work when the file was last written, and
+    /// the work it showed then (it never runs back while the run runs).
+    live_seen: f64,
     shown: f64,
     budget: Option<f64>,
     attempts: usize,
@@ -147,7 +147,7 @@ impl Status {
             phase_started: now,
             work_before_ladder: 0.0,
             work: 0.0,
-            live_base: pcb_router::router::live_work_seconds(),
+            live_seen: pcb_router::router::live_work_seconds(),
             shown: 0.0,
             budget,
             attempts: 0,
@@ -178,21 +178,22 @@ impl Status {
     /// so between two phases `work_seconds` is a lower bound.
     fn advance(&mut self, work: f64) {
         self.work = self.work.max(work);
-        self.live_base = pcb_router::router::live_work_seconds();
-        self.shown = self.shown.max(self.work);
     }
 
-    /// The work to show: the counted work and the routers' search work
-    /// since it was counted (`live`, of every router, also a probe thrown
-    /// away), never above the budget on the strength of that estimate and
-    /// never less than shown before.
+    /// The work to show: what was shown before and the routers' search
+    /// work since (`live`, of every router: routers side by side each
+    /// count, and so does a probe that is thrown away), or the counted
+    /// work where that is more. An attempt's work is counted when it is
+    /// judged, so with rungs side by side the counted figure lags what is
+    /// shown; going on from the shown figure keeps it moving meanwhile.
+    /// The search work never lifts it above the budget.
     fn shown_work(&mut self, live: f64) -> f64 {
-        let estimate = self.work + (live - self.live_base).max(0.0);
-        let estimate = match self.budget {
-            Some(budget) => estimate.min(budget.max(self.work)),
-            None => estimate,
-        };
-        self.shown = self.shown.max(estimate);
+        let mut estimate = self.shown + (live - self.live_seen).max(0.0);
+        self.live_seen = live;
+        if let Some(budget) = self.budget {
+            estimate = estimate.min(budget);
+        }
+        self.shown = self.shown.max(estimate).max(self.work);
         self.shown
     }
 
@@ -512,6 +513,9 @@ pub fn finish(state: &str, work_seconds: Option<f64>) {
         }
         status.state = state.to_string();
         status.set_phase(state, work_seconds);
+        // The run is over: the work it counted is the work.
+        status.shown = status.work;
+        status.live_seen = f64::INFINITY;
         status.write();
     });
 }
@@ -563,23 +567,24 @@ mod tests {
             0,
         );
         status.set_phase("moves and polish", Some(344.0));
-        // The routers' counter stood at `base` when the work was counted.
-        let base = status.live_base;
+        // The routers' counter stood at `base` when the file was written.
+        let base = status.live_seen;
         assert_eq!(status.shown_work(base), 344.0);
         assert_eq!(status.shown_work(base + 30.0), 374.0);
         assert!(status.set_step("move trial 2: U4; routing"));
         assert!(!status.set_step("move trial 2: U4; routing"));
-        // The run counts less than the estimate (a probe was thrown away):
-        // the shown work waits there, and goes on from the counted figure.
+        // The run counts less than was shown (rungs side by side are
+        // counted when judged): the shown work goes on from where it is.
         status.advance(360.0);
-        let base = status.live_base;
-        assert_eq!(status.shown_work(base + 5.0), 374.0);
-        assert_eq!(status.shown_work(base + 40.0), 400.0);
+        assert_eq!(status.shown_work(base + 35.0), 379.0);
         assert_eq!(status.work, 360.0);
-        // An estimate never passes the budget; a counted figure may.
+        // It counts more: the counted figure is shown.
+        status.advance(500.0);
+        assert_eq!(status.shown_work(base + 35.0), 500.0);
+        // The search work never passes the budget; a counted figure may.
         assert_eq!(status.shown_work(base + 5000.0), 1500.0);
         status.advance(1502.0);
-        assert_eq!(status.shown_work(status.live_base), 1502.0);
+        assert_eq!(status.shown_work(base + 5000.0), 1502.0);
         // A new phase has no step until it names one.
         status.set_phase("ladder", None);
         assert_eq!(status.step, None);
