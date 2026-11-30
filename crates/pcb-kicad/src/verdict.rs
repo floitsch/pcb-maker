@@ -1750,6 +1750,10 @@ pub struct KiCadRunFacts {
     /// `FINE_ROW_PITCH` apart), with that pitch: a layout's routes take
     /// lines at the pin rows only with `pin_lines` set.
     pub hot_spot_fine_rows: Vec<(String, f64)>,
+    /// The parts with pin rows whose straight exit the regular lattice
+    /// misses (`KiCadBoardRouterResult::pin_rows_missed`): only at these
+    /// does `pin_lines` change the lattice.
+    pub pin_rows_missed: Option<Vec<String>>,
     /// The project's routing rules the router does not keep
     /// (`KiCadProjectRulesReport::unmodelled`).
     pub unmodelled_rules: Vec<String>,
@@ -2527,7 +2531,8 @@ fn fine_rows(note: &KiCadHotSpotNote, board: &crate::Expr) -> Vec<(String, f64)>
 /// so here the probes left no pad at a row the regular lattice misses, or
 /// the probe with lines did not lead; the setting forces them on every
 /// route (trial 8: the rp2040 motor controller's hot spot at U15's 0.4 mm
-/// row, before the layout decided them).
+/// row, before the layout decided them). Only for rows where the setting
+/// adds a line (`pin_rows_missed`).
 fn layout_pin_lines_action(facts: &KiCadRunFacts) -> Option<String> {
     if facts.command != "layout-kicad-board" || facts.pin_lines.is_some() {
         return None;
@@ -2536,16 +2541,25 @@ fn layout_pin_lines_action(facts: &KiCadRunFacts) -> Option<String> {
         .native
         .as_ref()
         .map_or(facts.unconnected_terminals, |native| native.unconnected);
-    if open == 0 || facts.hot_spot_fine_rows.is_empty() {
+    if open == 0 {
         return None;
     }
+    // Only where the setting changes the lattice: a row whose exits the
+    // regular lattice has lines for routes the same with it (trial
+    // 2026-11-30: eis's U4 at 0.4 mm pitch, no line to add, and the
+    // advised run returned a byte-identical board after 490 s).
+    let missed = facts.pin_rows_missed.as_ref()?;
     let listed: Vec<String> = facts
         .hot_spot_fine_rows
         .iter()
+        .filter(|(part, _)| missed.contains(part))
         .map(|(part, pitch)| format!("{part} ({pitch} mm pitch)"))
         .collect();
+    if listed.is_empty() {
+        return None;
+    }
     Some(format!(
-        "the hot spot lies at the pin rows of {}, routed on the regular lattice: the layout puts lattice lines through such rows' pads by itself only where its probes leave pads open at rows the regular lattice misses and the probe with the lines leaves a tenth fewer nets unfinished, which did not happen here; \"pin_lines\": true in the router config puts them on every route: lay out again with it and compare (trial 8, before the layout decided them: RP2040_base at the reference's rates, one placement: 38 unconnected without, 4 with; the 4in1-mini's, 88 either way)",
+        "the hot spot lies at the pin rows of {}, routed on the regular lattice, which has no line at some of their pads' straight exits: the layout puts lattice lines through such rows' pads by itself only where its probes leave pads open at those rows and the probe with the lines leaves a tenth fewer nets unfinished, which did not happen here; \"pin_lines\": true in the router config puts them on every route: lay out again with it and compare (trial 8, before the layout decided them: RP2040_base at the reference's rates, one placement: 38 unconnected without, 4 with; the 4in1-mini's, 88 either way)",
         listed.join(", ")
     ))
 }
@@ -2861,6 +2875,7 @@ impl KiCadRunFacts {
             designer_via_spans: Vec::new(),
             pin_lines: None,
             hot_spot_fine_rows: Vec::new(),
+            pin_rows_missed: None,
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -6729,6 +6744,7 @@ pub fn route_facts(
     facts.lengths = result.lengths.clone();
     facts.narrowed = result.rules.narrowed.clone();
     facts.pin_lines = result.pin_lines.clone();
+    facts.pin_rows_missed = result.pin_rows_missed.clone();
     if !result.rules.blind_vias {
         facts.designer_via_spans = result.rules.project.via_spans_designer.clone();
     }
@@ -7393,6 +7409,7 @@ mod tests {
         });
         facts.command = "layout-kicad-board".into();
         facts.hot_spot_fine_rows = vec![("U15".into(), 0.4)];
+        facts.pin_rows_missed = Some(vec!["U15".into()]);
         let named = |facts: &KiCadRunFacts| {
             judge(facts).next_actions.iter().any(|line| {
                 line.starts_with("the hot spot lies at the pin rows of U15 (0.4 mm pitch)")
@@ -7406,6 +7423,14 @@ mod tests {
         facts.pin_lines = Some("decided at the kept placement's probe: ...".into());
         assert!(!named(&facts));
         facts.pin_lines = None;
+        // The regular lattice has a line at every exit of the row (or it
+        // was not asked): the setting changes nothing, no action.
+        facts.pin_rows_missed = Some(vec!["U3".into()]);
+        assert!(!named(&facts));
+        facts.pin_rows_missed = None;
+        assert!(!named(&facts));
+        facts.pin_rows_missed = Some(vec!["U15".into()]);
+        assert!(named(&facts));
         facts.command = "route-kicad-board".into();
         assert!(!named(&facts));
     }

@@ -205,6 +205,24 @@ pub(super) fn finish_report(
     } else {
         None
     };
+    // Left open without the lines: whether the setting could change
+    // anything here, for the verdict's advice (a lowering, not charged).
+    if routed.pin_lines.is_none()
+        && (routed.unconnected_terminals > 0
+            || routed
+                .native
+                .as_ref()
+                .is_some_and(|native| native.selected_net_unconnected_items > 0))
+    {
+        routed.pin_rows_missed = fs::read_to_string(
+            ctx.output_directory
+                .join("result")
+                .join(format!("{}.kicad_pcb", ctx.board_id)),
+        )
+        .ok()
+        .and_then(|text| crate::parse(&text).ok())
+        .and_then(|pcb| crate::board_router::missed_row_parts(&pcb, &ctx.router_config).ok());
+    }
     let routed_work = routed.work_seconds;
     let kicad_check_work_seconds = ledger.checks.work();
     let layout = KiCadBoardLayoutResult {

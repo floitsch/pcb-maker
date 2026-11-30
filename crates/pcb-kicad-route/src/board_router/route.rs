@@ -1110,6 +1110,23 @@ pub fn length_floor_nets(
     (!nets.is_empty()).then(|| std::sync::Arc::new(nets))
 }
 
+/// The parts of `pcb` with pads of pin rows whose straight exit the
+/// regular lattice of `config`'s pitches misses
+/// (`pin_lines::missed_exit_pads`): where `pin_lines` adds a line. With
+/// none the lattice with the lines is the regular one and the setting
+/// routes the same board (trial 2026-11-30: a verdict's `"pin_lines":
+/// true ... lay out again` gave a byte-identical board after 490 s).
+pub fn missed_row_parts(
+    pcb: &Expr,
+    config: &KiCadBoardRouterConfig,
+) -> Result<Vec<String>, String> {
+    let board = lower(pcb, config, true)?.board;
+    Ok(super::ladder::parts_of(&core::pin_lines::missed_exit_pads(
+        &board,
+        &core_config(config).pitches,
+    )))
+}
+
 pub fn core_config(config: &KiCadBoardRouterConfig) -> core::Config {
     let mut router_config = core::Config {
         verbose: true,
@@ -1351,6 +1368,7 @@ pub fn finish_routed_board(
         attempts: Vec::new(),
         pin_lines: (config.pin_lines == Some(true))
             .then(|| "on: pin_lines true in the router config".to_string()),
+        pin_rows_missed: None,
     };
     let report_path = output_directory.join("board-router.json");
     fs::write(
