@@ -615,7 +615,7 @@ pub(super) fn write_attempt(
     let widened = supply_widen::widen_supplies(board, &mut result.routes, config, &tuned);
     if widened.nets > 0 {
         eprintln!(
-            "supply widths: {:.0} of {:.0} mm of {} nets' track widened ({:.0} mm at narrow or walled pads not tried), {} checks, {:.2}s",
+            "supply widths: {:.0} of {:.0} mm of {} nets' track widened ({:.0} mm at narrow or walled pads and at thermal spokes not tried), {} checks, {:.2}s",
             widened.wide_mm,
             widened.length_mm,
             widened.nets,

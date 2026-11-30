@@ -2,6 +2,7 @@
 """The supply widths two runs of a tier achieved (docs/experiments/supply-widths.md).
 
 python3 -I achieved.py <on output dir> <off output dir> [--boards]
+(a tier's output directories, or one route's or layout's each)
 
 Per board the supply nets are the on run's (`rules.supply_widths` of its
 board-router.json: net, width, class width); both runs' written boards are
@@ -51,7 +52,9 @@ on, off = sys.argv[1], sys.argv[2]
 sums = {"on": [0.0, 0.0, 0.0], "off": [0.0, 0.0, 0.0]}
 acted = nets = 0
 rows = []
-for directory in sorted(glob.glob(os.path.join(on, "*", ""))):
+# One row's directory each (a route or a layout), or a tier's output.
+single = result(on)[0] is not None
+for directory in [on] if single else sorted(glob.glob(os.path.join(on, "*", ""))):
     name = os.path.basename(directory.rstrip("/"))
     board, report = result(directory)
     if not board:
@@ -59,7 +62,7 @@ for directory in sorted(glob.glob(os.path.join(on, "*", ""))):
     supplies = json.load(open(report)).get("rules", {}).get("supply_widths", [])
     if not supplies:
         continue
-    other, _ = result(os.path.join(off, name))
+    other, _ = result(off if single else os.path.join(off, name))
     if not other:
         continue
     acted += 1

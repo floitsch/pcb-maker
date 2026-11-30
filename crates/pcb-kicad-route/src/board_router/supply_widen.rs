@@ -21,6 +21,10 @@ const MARGIN_MM: f64 = 0.01;
 /// corridor: the margin the corridor is cut with (`own_copper.rs`,
 /// `EXIT_MARGIN`).
 const CORRIDOR_MARGIN_MM: f64 = 0.1;
+/// How far beyond its clearance a widened piece stays from the thermal
+/// spokes of another net's pad in its pour (the router's own guard has
+/// the same, `guards.rs`).
+const SPOKE_MARGIN_MM: f64 = 0.1;
 /// Rounds of the check before every piece of a finding is given up.
 const ROUNDS: usize = 6;
 
@@ -33,7 +37,7 @@ pub(super) struct Widened {
     pub length_mm: f64,
     pub wide_mm: f64,
     /// What was not tried: at a narrow pad of the net, at a walled pad's
-    /// corridor.
+    /// corridor, at the thermal spokes of another net's pad.
     pub pad_mm: f64,
     pub checks: usize,
 }
@@ -55,9 +59,10 @@ struct Piece {
 /// `PIECE_MM`, wherever the final model check (`check_copper`) finds
 /// nothing new: a piece of a finding goes back to its class's width. Left
 /// at the class's width without a try: a piece
-/// that ends in a pad of the net narrower than the supply width or lies
-/// at a corridor out of a pad its footprint's copper walls in, the necks
-/// the router made, and the nets of `keep` (length-tuned copper).
+/// that ends in a pad of the net narrower than the supply width, lies at
+/// a corridor out of a pad its footprint's copper walls in or within the
+/// thermal spokes' reach of a pad that joins another net's pour, the
+/// necks the router made, and the nets of `keep` (length-tuned copper).
 pub(super) fn widen_supplies(
     board: &core::Board,
     routes: &mut [core::NetRoute],
@@ -70,6 +75,30 @@ pub(super) fn widen_supplies(
     };
     if project.supply_widths.is_empty() {
         return widened;
+    }
+    // The pads that join a pour of their net by thermal spokes, with the
+    // spokes' reach: a wider track of another net beside one cuts KiCad's
+    // fill back over a spoke (Castor: three starved thermals on the
+    // attempt with the pours connected, and the ladder went on to the
+    // pours as tracks).
+    let mut spoke_pads: Vec<(usize, core::NetId, &core::Shape, f64)> = Vec::new();
+    for plane in board
+        .planes
+        .iter()
+        .filter(|plane| plane.thermal_reach > 0.0)
+    {
+        for terminal in &board.nets[plane.net as usize].terminals {
+            if terminal.layers & (1 << plane.layer) != 0
+                && core::geometry::point_in_polygon(terminal.anchor, &plane.polygon)
+            {
+                spoke_pads.push((
+                    plane.layer,
+                    plane.net,
+                    &board.obstacles[terminal.pad].shape,
+                    plane.thermal_reach,
+                ));
+            }
+        }
     }
     let mut pieces: Vec<Piece> = Vec::new();
     for supply in &project.supply_widths {
@@ -122,6 +151,21 @@ pub(super) fn widen_supplies(
                         < wide / 2.0 + clearance + CORRIDOR_MARGIN_MM
             })
         };
+        let at_spokes = |layer: usize, start: core::Point, end: core::Point| {
+            let reach = wide / 2.0 + clearance + SPOKE_MARGIN_MM;
+            let bounds = core::geometry::Aabb {
+                minimum: [start[0].min(end[0]), start[1].min(end[1])],
+                maximum: [start[0].max(end[0]), start[1].max(end[1])],
+            };
+            spoke_pads
+                .iter()
+                .any(|(pad_layer, pad_net, shape, spokes)| {
+                    *pad_layer == layer
+                        && *pad_net as usize != net
+                        && shape.aabb().inflated(spokes + reach).intersects(bounds)
+                        && shape.distance_to_segment(start, end) < spokes + reach
+                })
+        };
         let mut segments = Vec::with_capacity(routes[net].segments.len());
         let mut any = false;
         for (origin, segment) in routes[net].segments.iter().enumerate() {
@@ -147,7 +191,8 @@ pub(super) fn widen_supplies(
                 let at_pad = narrow_pads
                     .iter()
                     .any(|pad| pad.contains(start) || pad.contains(end))
-                    || in_corridor(segment.layer, start, end);
+                    || in_corridor(segment.layer, start, end)
+                    || at_spokes(segment.layer, start, end);
                 let takes = !at_pad;
                 widened.length_mm += length / count as f64;
                 widened.pad_mm += if at_pad { length / count as f64 } else { 0.0 };
