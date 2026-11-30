@@ -140,6 +140,9 @@ is a terminal unless it lies on a terminal of its net. The board's own
 tracks and vias (`existing_tracks`, default `keep`) are fixed copper of
 their net, and the pads a piece of them joins merge into one terminal
 (`board_router/kept.rs`); new routes join such a group at its first pad.
+On a net whose pour connects its pads, a pad reaches the whole kept piece
+it is on (`Board::terminal_copper`): a kept stub that ends in a via on the
+plane has the pad on the plane, and no second via is dropped beside it.
 
 ### Hole clearance
 
