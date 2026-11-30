@@ -127,9 +127,12 @@ pub struct KiCadProjectRulesReport {
     /// board's copper layers): a designer's controlled impedance.
     #[serde(skip)]
     pub layer_geometry_rules: Vec<KiCadLayerGeometryRule>,
-    /// The supply nets routed wider than their class
-    /// (`supply_widths::supply_widths`): a router file's `net_classes`
-    /// naming one, or its own `connection_rules`, takes its place.
+    /// The ground and supply nets no class of the project gives a width,
+    /// each with the width its routed track is widened to where it has
+    /// the room (`supply_widths::supply_widths`, docs/router.md "Supply
+    /// widths"). A router file's `net_classes` entry with a width takes
+    /// its net off the list; a file with `connection_rules` or
+    /// `default_rules` of its own has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supply_widths: Vec<crate::supply_widths::KiCadSupplyWidth>,
 }

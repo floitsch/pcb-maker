@@ -1,12 +1,14 @@
 // Copyright (C) 2026 Florian Loitsch.
 
 //! Supply nets and the track width they get where the project gives them
-//! none of their own (docs/router.md, "Supply widths").
+//! none of their own (docs/router.md, "Supply widths"): which nets and
+//! which width. `board_router/supply_widen.rs` widens their routed copper.
 //!
 //! A supply net is told as the decoupling pull tells a rail
 //! (`board_placer/decoupling.rs`): by its name (`quality::rail_name`) or by
 //! a power-input pin on it (`power_pin`); a ground (`quality::ground`) is
-//! one too.
+//! one too. The factor is the designers' on the 109 harvested boards
+//! (docs/experiments/supply-widths.md).
 
 use super::*;
 use crate::quality::{ground, rail_name};
@@ -90,18 +92,17 @@ pub(crate) fn net_facts(pcb: &Expr) -> BTreeMap<String, NetFacts> {
     facts
 }
 
-/// A supply net routed wider than its class
+/// A supply net whose routed track is widened beyond its class's width
 /// (`KiCadProjectRulesReport::supply_widths`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KiCadSupplyWidth {
     pub net: String,
-    /// The width it routes at; within `neck_reach` of its pads narrower
-    /// than that the router necks down to the board's neck width.
+    /// The width its track is widened to where it has the room.
     pub width_mm: f64,
     /// The width its class gives it (no class of the project with a width
     /// of its own names it).
     pub class_width_mm: f64,
-    /// Why it is a supply: `name`, `power pins`, or both.
+    /// Why it is a supply: `ground`, `name`, `power pins`, or the last two.
     pub why: String,
     pub pads: usize,
     /// The narrower side of the net's median pad: the width's bound.
@@ -118,7 +119,7 @@ pub(crate) const SUPPLY_PADS: usize = 3;
 /// class, at most the pad, on 0.05 mm steps down; `None` where that is not
 /// a fifth and 0.05 mm over the class.
 pub(crate) fn supply_width(class_width: f64, median_pad: f64) -> Option<f64> {
-    let width = ((class_width * factor()).min(median_pad) * 20.0 + 1.0e-6).floor() / 20.0;
+    let width = ((class_width * SUPPLY_FACTOR).min(median_pad) * 20.0 + 1.0e-6).floor() / 20.0;
     (width >= class_width * 1.2 - 1.0e-9 && width >= class_width + 0.05 - 1.0e-9).then_some(width)
 }
 
@@ -126,7 +127,7 @@ pub(crate) fn supply_width(class_width: f64, median_pad: f64) -> Option<f64> {
 /// power-input pin.
 pub(crate) fn supply(net: &str, facts: &NetFacts) -> Option<&'static str> {
     if ground(net) {
-        return (mode() != "rails").then_some("ground");
+        return Some("ground");
     }
     match (rail_name(net), facts.power_pins > 0) {
         (true, true) => Some("name, power pins"),
@@ -134,19 +135,6 @@ pub(crate) fn supply(net: &str, facts: &NetFacts) -> Option<&'static str> {
         (false, true) => Some("power pins"),
         (false, false) => None,
     }
-}
-
-/// The package's A/B switch (removed before the merge): `PCB_SUPPLY_WIDTHS`
-/// `0` routes supplies at their class's width, `rails` leaves grounds out.
-pub(crate) fn mode() -> String {
-    env::var("PCB_SUPPLY_WIDTHS").unwrap_or_default()
-}
-
-fn factor() -> f64 {
-    env::var("PCB_SUPPLY_FACTOR")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(SUPPLY_FACTOR)
 }
 
 /// The supply nets of `pcb` that no class of the project gives a width
@@ -158,9 +146,6 @@ pub(crate) fn supply_widths(
     connection_rules: &BTreeMap<String, KiCadConnectionRoutingRules>,
     ruled: &BTreeSet<String>,
 ) -> Vec<KiCadSupplyWidth> {
-    if mode() == "0" {
-        return Vec::new();
-    }
     let mut widths = Vec::new();
     for (net, facts) in net_facts(pcb) {
         let Some(why) = supply(&net, &facts) else {

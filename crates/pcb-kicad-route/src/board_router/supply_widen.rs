@@ -17,6 +17,10 @@ const PIECE_MM: f64 = 1.0;
 /// GND track widened to 0.4 mm, its edge on a keepout's, two
 /// `items_not_allowed`).
 const MARGIN_MM: f64 = 0.01;
+/// How far beyond its clearance a widened piece stays from a walled pad's
+/// corridor: the margin the corridor is cut with (`own_copper.rs`,
+/// `EXIT_MARGIN`).
+const CORRIDOR_MARGIN_MM: f64 = 0.1;
 /// Rounds of the check before every piece of a finding is given up.
 const ROUNDS: usize = 6;
 
@@ -28,9 +32,8 @@ pub(super) struct Widened {
     /// the supply width.
     pub length_mm: f64,
     pub wide_mm: f64,
-    /// What was not tried: under another net's pour, ending in a narrow
-    /// pad of the net.
-    pub pour_mm: f64,
+    /// What was not tried: at a narrow pad of the net, at a walled pad's
+    /// corridor.
     pub pad_mm: f64,
     pub checks: usize,
 }
@@ -51,26 +54,15 @@ struct Piece {
 /// project's report) in `routes` to their supply width, in pieces of
 /// `PIECE_MM`, wherever the final model check (`check_copper`) finds
 /// nothing new: a piece of a finding goes back to its class's width. Left
-/// at the class's width without a try: a piece on a layer under another
-/// net's pour (the fill is KiCad's, and a wider cut could part it), one
-/// that ends in a pad of the net narrower than the supply width, the
-/// necks the router made, and the nets of `keep` (length-tuned copper).
+/// at the class's width without a try: a piece
+/// that ends in a pad of the net narrower than the supply width or lies
+/// at a corridor out of a pad its footprint's copper walls in, the necks
+/// the router made, and the nets of `keep` (length-tuned copper).
 pub(super) fn widen_supplies(
     board: &core::Board,
     routes: &mut [core::NetRoute],
     config: &KiCadBoardRouterConfig,
     keep: &BTreeSet<&str>,
-) -> Widened {
-    let guard = crate::supply_widths::mode() == "guard";
-    widen(board, routes, config, keep, guard)
-}
-
-fn widen(
-    board: &core::Board,
-    routes: &mut [core::NetRoute],
-    config: &KiCadBoardRouterConfig,
-    keep: &BTreeSet<&str>,
-    pour_guard: bool,
 ) -> Widened {
     let mut widened = Widened::default();
     let Some(project) = config.project_rules.as_ref() else {
@@ -110,15 +102,25 @@ fn widen(
                     < wide - 1.0e-9
             })
             .collect();
-        let under_pour = |layer: usize, points: [core::Point; 3]| {
-            pour_guard
-                && board.planes.iter().any(|plane| {
-                    plane.net as usize != net
-                        && plane.layer == layer
-                        && points
-                            .iter()
-                            .any(|point| core::geometry::point_in_polygon(*point, &plane.polygon))
-                })
+        // The corridors out of the net's pads that their footprint's own
+        // copper walls in (`lower/own_copper.rs`): cut for the class's
+        // track with a margin the graphic has no part in, so a wider track
+        // there is KiCad's finding and not the model's (nrf24_remote: a
+        // GND piece 0.111 mm from its antenna's polygon under 0.1397).
+        let clearance = board.classes[board.nets[net].class].clearance;
+        let corridors: Vec<&core::Obstacle> = board
+            .obstacles
+            .iter()
+            .filter(|obstacle| {
+                obstacle.net == Some(net as core::NetId) && obstacle.label.ends_with(" copper exit")
+            })
+            .collect();
+        let in_corridor = |layer: usize, start: core::Point, end: core::Point| {
+            corridors.iter().any(|corridor| {
+                corridor.layers & (1 << layer) != 0
+                    && corridor.shape.distance_to_segment(start, end)
+                        < wide / 2.0 + clearance + CORRIDOR_MARGIN_MM
+            })
         };
         let mut segments = Vec::with_capacity(routes[net].segments.len());
         let mut any = false;
@@ -142,15 +144,13 @@ fn widen(
             };
             for step in 0..count {
                 let (start, end) = (at(step), at(step + 1));
-                let middle = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0];
                 let at_pad = narrow_pads
                     .iter()
-                    .any(|pad| pad.contains(start) || pad.contains(end));
-                let poured = !at_pad && under_pour(segment.layer, [start, middle, end]);
-                let takes = !at_pad && !poured;
+                    .any(|pad| pad.contains(start) || pad.contains(end))
+                    || in_corridor(segment.layer, start, end);
+                let takes = !at_pad;
                 widened.length_mm += length / count as f64;
                 widened.pad_mm += if at_pad { length / count as f64 } else { 0.0 };
-                widened.pour_mm += if poured { length / count as f64 } else { 0.0 };
                 any = true;
                 pieces.push(Piece {
                     net,
@@ -269,9 +269,9 @@ mod tests {
     use super::*;
 
     /// A +5V track of 16 mm at 0.2 mm between two pads of 1 mm, a signal
-    /// track 0.45 mm beside it from x = 9 to 11, and what `zone` adds.
-    fn widened(zone: &str) -> (Vec<core::Segment>, Widened) {
-        let pcb = parse(&format!(
+    /// track 0.45 mm beside it from x = 9 to 11.
+    fn widened() -> (Vec<core::Segment>, Widened) {
+        let pcb = parse(
             r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
               (gr_rect (start 0 0) (end 20 10) (layer "Edge.Cuts"))
               (footprint "a" (at 2 5) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "+5V")))
@@ -279,9 +279,8 @@ mod tests {
               (footprint "c" (at 9 5.45) (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net "SIG")))
               (footprint "d" (at 11 5.45) (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net "SIG")))
               (footprint "e" (at 2 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
-              (footprint "f" (at 18 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
-              {zone})"#
-        ))
+              (footprint "f" (at 18 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND"))))"#,
+        )
         .unwrap();
         let config = KiCadBoardRouterConfig {
             default_rules: Some(KiCadConnectionRoutingRules {
@@ -319,20 +318,14 @@ mod tests {
             .segments
             .push(track([9.0, 5.45], [11.0, 5.45]));
         assert!(check_copper(&board, &routes, &config).is_empty());
-        let report = widen(
-            &board,
-            &mut routes,
-            &config,
-            &BTreeSet::new(),
-            !zone.is_empty(),
-        );
+        let report = widen_supplies(&board, &mut routes, &config, &BTreeSet::new());
         assert!(check_copper(&board, &routes, &config).is_empty());
         (routes[net("+5V")].segments.clone(), report)
     }
 
     #[test]
     fn a_supply_is_widened_where_the_wider_track_keeps_its_clearances() {
-        let (segments, report) = widened("");
+        let (segments, report) = widened();
         // Wide up to the signal track, the class's width beside it (the
         // wider track would come 0.15 mm from it under a clearance of
         // 0.2), wide again after it: three segments, end to end.
@@ -347,15 +340,5 @@ mod tests {
         assert_eq!(report.nets, 1);
         assert!((report.length_mm - 16.0).abs() < 1.0e-9);
         assert!((report.wide_mm - 12.0).abs() < 1.0e-9);
-    }
-
-    #[test]
-    fn a_supply_under_another_nets_pour_keeps_its_class_width() {
-        let (segments, report) = widened(
-            r#"(zone (net "GND") (layer "F.Cu") (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))"#,
-        );
-        assert_eq!(segments.len(), 1);
-        assert_eq!(segments[0].width, 0.2);
-        assert_eq!(report.wide_mm, 0.0);
     }
 }
