@@ -162,7 +162,11 @@ Entry point and cookbook: [../agents.md](../agents.md).
     `pin_lines`); otherwise the final ladder decides at its probes as
     route mode does. Set it true in a layout only where the verdict's
     action names it (a hot spot at a 0.5 mm row or finer that the layout
-    routed without lines: its probes left no pad open at a missed row);
+    routed without lines: its probes left no pad open at a missed row).
+    The action is printed only where the setting changes the lattice at
+    those rows (board-layout.json's `routed.pin_rows_missed` names the
+    parts; empty: the lattice with the lines is the regular one, and a
+    run with the setting returns the same board);
     false keeps every route of the layout on the regular lattice.
   - `blind_vias` (default false; docs/router.md "Blind, buried and
     micro vias"): on a board of three or more layers that allows them,

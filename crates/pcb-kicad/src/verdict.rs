@@ -30,7 +30,9 @@ use crate::exit::{
 use crate::placement_constraints::HELD_BOUNDING_BOXES;
 
 mod class_clearance;
+mod courtless;
 pub use class_clearance::KiCadClassClearanceWarnings;
+pub(crate) use courtless::LINE as COURTLESS_LINE;
 mod fixed_mask_bridge;
 mod footprint_clearance;
 mod hatched_neck;
@@ -1750,6 +1752,9 @@ pub struct KiCadRunFacts {
     /// `FINE_ROW_PITCH` apart), with that pitch: a layout's routes take
     /// lines at the pin rows only with `pin_lines` set.
     pub hot_spot_fine_rows: Vec<(String, f64)>,
+    /// A layout's parts inside the pads of a footprint without a
+    /// courtyard, `(part, host)` (`courtless::parts_inside`).
+    pub inside_courtless: Vec<(String, String)>,
     /// The differential pairs among the routed nets by KiCad's naming
     /// (`project_rules::diff_pair_of`, both nets routed), positive net
     /// first: what a run with `diff_pairs` off leaves as ordinary nets.
@@ -2884,6 +2889,7 @@ impl KiCadRunFacts {
             hot_spot_fine_rows: Vec::new(),
             pin_rows_missed: None,
             pairs_by_name: Vec::new(),
+            inside_courtless: Vec::new(),
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -4275,6 +4281,7 @@ fn next_actions(
     actions.extend(designer_via_spans_action(&facts.designer_via_spans));
     actions.extend(skeleton_budget_action(facts));
     actions.extend(pairs_line(facts, &actions));
+    actions.extend(courtless::action(&facts.inside_courtless));
     actions.extend(
         facts
             .decoupling
@@ -6838,6 +6845,9 @@ pub fn route_facts(
             ));
         }
         facts.board_outlines = outlines::of_board(&board, report.as_ref());
+        if command == "layout-kicad-board" {
+            facts.inside_courtless = courtless::parts_inside(&board);
+        }
         facts.outline_waists = outlines::waists_of_board(&board, report.as_ref());
         let project_exists = project.is_file();
         let has_native_opens = facts
