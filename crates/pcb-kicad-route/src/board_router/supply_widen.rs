@@ -38,7 +38,7 @@ pub(super) struct Widened {
     pub wide_mm: f64,
     /// What was not tried: at a narrow pad of the net, at a walled pad's
     /// corridor, at the thermal spokes of another net's pad.
-    pub pad_mm: f64,
+    pub kept_mm: f64,
     pub checks: usize,
 }
 
@@ -58,11 +58,11 @@ struct Piece {
 /// project's report) in `routes` to their supply width, in pieces of
 /// `PIECE_MM`, wherever the final model check (`check_copper`) finds
 /// nothing new: a piece of a finding goes back to its class's width. Left
-/// at the class's width without a try: a piece
-/// that ends in a pad of the net narrower than the supply width, lies at
-/// a corridor out of a pad its footprint's copper walls in or within the
-/// thermal spokes' reach of a pad that joins another net's pour, the
-/// necks the router made, and the nets of `keep` (length-tuned copper).
+/// at the class's width without a try: a piece that ends in a pad of the
+/// net narrower than the supply width, lies at a corridor out of a pad its
+/// footprint's copper walls in or within the thermal spokes' reach of a
+/// pad that joins another net's pour, the necks the router made, and the
+/// nets of `keep` (length-tuned copper).
 pub(super) fn widen_supplies(
     board: &core::Board,
     routes: &mut [core::NetRoute],
@@ -188,14 +188,13 @@ pub(super) fn widen_supplies(
             };
             for step in 0..count {
                 let (start, end) = (at(step), at(step + 1));
-                let at_pad = narrow_pads
+                let takes = !narrow_pads
                     .iter()
                     .any(|pad| pad.contains(start) || pad.contains(end))
-                    || in_corridor(segment.layer, start, end)
-                    || at_spokes(segment.layer, start, end);
-                let takes = !at_pad;
+                    && !in_corridor(segment.layer, start, end)
+                    && !at_spokes(segment.layer, start, end);
                 widened.length_mm += length / count as f64;
-                widened.pad_mm += if at_pad { length / count as f64 } else { 0.0 };
+                widened.kept_mm += if takes { 0.0 } else { length / count as f64 };
                 any = true;
                 pieces.push(Piece {
                     net,

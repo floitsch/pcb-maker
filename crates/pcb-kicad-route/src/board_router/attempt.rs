@@ -619,7 +619,7 @@ pub(super) fn write_attempt(
             widened.wide_mm,
             widened.length_mm,
             widened.nets,
-            widened.pad_mm,
+            widened.kept_mm,
             widened.checks,
             widening.elapsed().as_secs_f64()
         );
