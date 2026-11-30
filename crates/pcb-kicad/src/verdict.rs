@@ -1750,6 +1750,10 @@ pub struct KiCadRunFacts {
     /// `FINE_ROW_PITCH` apart), with that pitch: a layout's routes take
     /// lines at the pin rows only with `pin_lines` set.
     pub hot_spot_fine_rows: Vec<(String, f64)>,
+    /// The differential pairs among the routed nets by KiCad's naming
+    /// (`project_rules::diff_pair_of`, both nets routed), positive net
+    /// first: what a run with `diff_pairs` off leaves as ordinary nets.
+    pub pairs_by_name: Vec<String>,
     /// The parts with pin rows whose straight exit the regular lattice
     /// misses (`KiCadBoardRouterResult::pin_rows_missed`): only at these
     /// does `pin_lines` change the lattice.
@@ -2879,6 +2883,7 @@ impl KiCadRunFacts {
             pin_lines: None,
             hot_spot_fine_rows: Vec::new(),
             pin_rows_missed: None,
+            pairs_by_name: Vec::new(),
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -4269,6 +4274,7 @@ fn next_actions(
     );
     actions.extend(designer_via_spans_action(&facts.designer_via_spans));
     actions.extend(skeleton_budget_action(facts));
+    actions.extend(pairs_line(facts, &actions));
     actions.extend(
         facts
             .decoupling
@@ -5249,6 +5255,53 @@ fn first_route_pairs_action(facts: &KiCadRunFacts) -> Option<String> {
     Some(format!(
         "diff_pairs: only the first route ran and it left {short} of {} pairs not wholly coupled ({} coupled, {} partly): {lever}",
         pairs.found, pairs.coupled, pairs.partly_coupled
+    ))
+}
+
+/// How the one line on the differential pairs starts (`pairs_line`).
+pub(crate) const PAIRS_LINE: &str = "differential pairs: ";
+
+/// One line on the differential pairs of a routed board, whatever the
+/// verdict (trial 2026-11-30: a default layout said nothing of its 12
+/// pairs routed as ordinary nets, and with `diff_pairs` on the counts
+/// were in verdict.json alone). Off: how many there are by name and the
+/// setting. On: coupled, partly, fallen back, and the commonest reason.
+/// Not where another action already says it (`already`).
+fn pairs_line(facts: &KiCadRunFacts, already: &[String]) -> Option<String> {
+    if !facts.routes
+        || already
+            .iter()
+            .any(|action| action.contains("diff_pairs: ") || action.contains("(diff_pairs off"))
+    {
+        return None;
+    }
+    if let Some(pairs) = facts.diff_pairs.as_ref().filter(|pairs| pairs.on) {
+        if pairs.found == 0 {
+            return None;
+        }
+        let why = facts
+            .diff_pair_why
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+            .filter(|_| pairs.coupled < pairs.found)
+            .map_or(String::new(), |(reason, count)| {
+                format!("; most often: {reason} ({count} pairs)")
+            });
+        return Some(format!(
+            "{PAIRS_LINE}{} of {} coupled, {} partly, {} routed as two nets{why} (verdict.json diff_pairs has each pair and its why)",
+            pairs.coupled, pairs.found, pairs.partly_coupled, pairs.fallen_back
+        ));
+    }
+    let count = facts.pairs_by_name.len();
+    if count == 0 {
+        return None;
+    }
+    let partner = crate::project_rules::diff_pair_of(&facts.pairs_by_name[0])
+        .map_or(String::new(), |(partner, ..)| format!(" and {partner}"));
+    Some(format!(
+        "{PAIRS_LINE}{count} on the board by net name ({}{partner}{}), each routed as two ordinary nets (diff_pairs is off): \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones",
+        facts.pairs_by_name[0],
+        if count > 1 { ", ..." } else { "" }
     ))
 }
 
@@ -6744,6 +6797,21 @@ pub fn route_facts(
     facts.corridors = Some(crate::KiCadCorridors::now());
     facts.diff_pair_why = diff_pair_why(result.diff_pairs.as_ref());
     facts.diff_pairs = result.diff_pairs.clone();
+    let routed_nets: BTreeSet<&str> = result
+        .nets
+        .iter()
+        .map(|net| net.connection.as_str())
+        .collect();
+    facts.pairs_by_name = routed_nets
+        .iter()
+        .filter(|name| {
+            matches!(
+                crate::project_rules::diff_pair_of(name),
+                Some((partner, _, true)) if routed_nets.contains(partner.as_str())
+            )
+        })
+        .map(|name| name.to_string())
+        .collect();
     facts.lengths = result.lengths.clone();
     facts.narrowed = result.rules.narrowed.clone();
     facts.pin_lines = result.pin_lines.clone();
@@ -6958,6 +7026,52 @@ mod tests {
         facts.routed_connections = 54;
         facts.native = Some(native);
         facts
+    }
+
+    /// The pairs get one line on a complete board too: off, their count
+    /// and the setting; on, the counts and the commonest reason.
+    #[test]
+    fn the_pairs_get_one_line_whether_coupled_or_not() {
+        let mut facts = routed(DrcTally::default());
+        let line = |facts: &KiCadRunFacts| {
+            let lines: Vec<String> = judge(facts)
+                .next_actions
+                .into_iter()
+                .filter(|line| line.starts_with(PAIRS_LINE))
+                .collect();
+            assert!(lines.len() <= 1, "{lines:?}");
+            lines.into_iter().next()
+        };
+        assert_eq!(line(&facts), None);
+        facts.pairs_by_name = vec!["/DDMI_D0_P".into(), "/USB_DP".into()];
+        assert_eq!(
+            line(&facts).unwrap(),
+            "differential pairs: 2 on the board by net name (/DDMI_D0_P and /DDMI_D0_N, ...), each routed as two ordinary nets (diff_pairs is off): \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones"
+        );
+        facts.diff_pairs = Some(crate::KiCadDiffPairs {
+            on: true,
+            found: 12,
+            coupled: 5,
+            fallen_back: 7,
+            ..Default::default()
+        });
+        facts.diff_pair_why = BTreeMap::from([
+            ("no path in the negotiation".to_string(), 1),
+            (
+                "fewer than two parts with the pair's pads side by side".to_string(),
+                6,
+            ),
+        ]);
+        assert_eq!(
+            line(&facts).unwrap(),
+            "differential pairs: 5 of 12 coupled, 0 partly, 7 routed as two nets; most often: fewer than two parts with the pair's pads side by side (6 pairs) (verdict.json diff_pairs has each pair and its why)"
+        );
+        // Ranked with what a complete board can still have.
+        let printed = crate::next_lines::next_lines(&judge(&facts).next_actions, "next_actions");
+        assert!(
+            printed.iter().any(|line| line.starts_with(PAIRS_LINE)),
+            "{printed:?}"
+        );
     }
 
     #[test]
