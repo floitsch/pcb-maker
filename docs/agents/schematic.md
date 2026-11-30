@@ -203,7 +203,12 @@ The report lists what needs a look:
   `footprints_from_candidate` name it with the option to add). Then
   import again into the same directory: the board is written anew,
   `constraints.json` and `layout.json` are kept (the report still names
-  both, and lists them in `kept`);
+  both, and lists them in `kept`). The kept `constraints.json` was written
+  for the parts the first import found: what the starter of this import
+  has that the kept file lacks is in `kept_lacks` and on stderr (`edge:
+  {"edge":"any","flush":true,"opening_outwards":true,"part":"J5"}`: an
+  edge connector that was among the missing parts). Add those entries,
+  or delete `constraints.json` before importing again;
 - `substituted`: footprints found in another library, under KiCad 9's
   name (`DSUB-25_Female` is now `DSUB-25_Socket`), under KiCad 10's (a
   vendor prefix: where the library lacks the name, its one footprint

@@ -117,11 +117,44 @@ pub(super) fn add_near_entries(
     Ok(count)
 }
 
+/// What the starter this import would write (`new`) has that the kept
+/// file (`kept`) lacks: the entries of its lists (`edge`, `near`, ...)
+/// the kept file has no equal of, as `<key>: <entry>`, and the keys the
+/// kept file does not have at all. A second import with more parts found
+/// writes more entries than the first (trial 2026-11-30: the first
+/// import, 8 parts missing, wrote no edge entry for the HDMI socket; the
+/// second kept that file and said nothing).
+pub(super) fn starter_lacks(kept: &serde_json::Value, new: &serde_json::Value) -> Vec<String> {
+    let mut lacks = Vec::new();
+    for (key, value) in new.as_object().into_iter().flatten() {
+        match (value.as_array(), kept.get(key)) {
+            (Some(entries), Some(kept)) => {
+                let have = kept.as_array().map(Vec::as_slice).unwrap_or_default();
+                lacks.extend(
+                    entries
+                        .iter()
+                        .filter(|entry| !have.contains(entry))
+                        .map(|entry| format!("{key}: {entry}")),
+                );
+            }
+            (Some(entries), None) => {
+                lacks.extend(entries.iter().map(|entry| format!("{key}: {entry}")));
+            }
+            (None, None) => lacks.push(format!("{key}: {value}")),
+            (None, Some(_)) => {}
+        }
+    }
+    lacks
+}
+
 /// Writes the starter files that are new and notes the ones kept.
 pub(super) struct StarterFiles<'a> {
     output: &'a Path,
     /// The files that existed and were kept as they are.
     pub kept: Vec<String>,
+    /// Of a kept file that reads as JSON: what this import's starter has
+    /// that it lacks (`starter_lacks`), by file.
+    pub lacks: BTreeMap<String, Vec<String>>,
 }
 
 impl<'a> StarterFiles<'a> {
@@ -129,11 +162,13 @@ impl<'a> StarterFiles<'a> {
         StarterFiles {
             output,
             kept: Vec::new(),
+            lacks: BTreeMap::new(),
         }
     }
 
     /// `<output>/<name>` with `value` as pretty JSON, never over an
-    /// existing file (a second import keeps the agent's edits).
+    /// existing file (a second import keeps the agent's edits; what the
+    /// kept file lacks of `value` is noted).
     pub fn write_new(
         &mut self,
         name: &str,
@@ -142,6 +177,14 @@ impl<'a> StarterFiles<'a> {
         let path = self.output.join(name);
         if path.exists() {
             self.kept.push(name.to_string());
+            let lacks = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .map(|kept| starter_lacks(&kept, &value))
+                .unwrap_or_default();
+            if !lacks.is_empty() {
+                self.lacks.insert(name.to_string(), lacks);
+            }
             return Ok(Some(path));
         }
         fs::write(
@@ -150,5 +193,31 @@ impl<'a> StarterFiles<'a> {
         )
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
         Ok(Some(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_kept_starter_is_told_what_the_new_one_has_that_it_lacks() {
+        let kept = json!({"version": 1, "move_all": true, "outline": {"width": 60},
+            "edge": [{"part": "J1", "edge": "any", "flush": true}]});
+        let new = json!({"version": 1, "move_all": true, "outline": {},
+            "edge": [{"part": "J1", "edge": "any", "flush": true},
+                     {"part": "J5", "edge": "any", "flush": true, "opening_outwards": true}],
+            "near": [{"part": "C1", "pin_of": "U1:3"}]});
+        assert_eq!(
+            starter_lacks(&kept, &new),
+            [
+                r#"edge: {"edge":"any","flush":true,"opening_outwards":true,"part":"J5"}"#,
+                r#"near: {"part":"C1","pin_of":"U1:3"}"#,
+            ]
+        );
+        // An edited value is the agent's: only what is absent is named.
+        assert!(starter_lacks(&new, &new).is_empty());
+        assert!(starter_lacks(&kept, &json!({"version": 1, "outline": {}})).is_empty());
     }
 }

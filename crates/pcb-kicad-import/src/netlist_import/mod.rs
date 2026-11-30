@@ -197,6 +197,14 @@ pub struct KiCadNetlistImport {
     /// The files of these two that existed and were kept as they are.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<String>,
+    /// Of a kept `constraints.json`: what the starter this import would
+    /// write has that the kept file lacks, as `<key>: <entry>` (`edge:
+    /// {"edge":"any","flush":true,"part":"J5"}`): an earlier import with
+    /// parts missing wrote fewer entries, or you removed them. Also on
+    /// stderr. Not with `--mechanical-from`, whose kept constraints decide
+    /// (`mechanical_from.not_held`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_lacks: Vec<String>,
     /// With `--near-decoupling`: the `near` entries of the decoupling
     /// capacitors (`describe-kicad-board --constraints-template`'s) the new
     /// `constraints.json` carries.
@@ -622,6 +630,25 @@ pub fn import_kicad_netlist_with_options(
         "layout.json",
         serde_json::json!({"placer": {"constraints": "constraints.json"}}),
     )?;
+    let kept_lacks = files
+        .lacks
+        .remove("constraints.json")
+        .filter(|_| mechanical.is_none())
+        .unwrap_or_default();
+    if !kept_lacks.is_empty() {
+        let shown = &kept_lacks[..kept_lacks.len().min(5)];
+        eprintln!(
+            "import: constraints.json existed and was kept as it is (an import never overwrites it: it may hold your edits), but the starter this import would write has {} entr{} it lacks (kept_lacks): {}{}. Add them to constraints.json, or delete the file and import again for the new starter",
+            kept_lacks.len(),
+            if kept_lacks.len() == 1 { "y" } else { "ies" },
+            shown.join("; "),
+            if kept_lacks.len() > shown.len() {
+                "; ..."
+            } else {
+                ""
+            }
+        );
+    }
     let footprints_from_candidate = (!findings.missing.is_empty() && designer.is_none())
         .then(|| board_beside(input, project, &board_path))
         .flatten();
@@ -675,6 +702,7 @@ pub fn import_kicad_netlist_with_options(
         constraints,
         layout,
         kept: files.kept,
+        kept_lacks,
         near_entries,
     })
 }
