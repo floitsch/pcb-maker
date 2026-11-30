@@ -10,6 +10,10 @@ use pcb_router as core;
 /// Launches closer than this make no coupled run: the pads' stubs are the
 /// whole connection.
 const MINIMUM_RUN: f64 = 1.0;
+/// A launch leads away from its link's other end where the cosine between
+/// its direction and the line to the other launch is below this (more than
+/// 120 degrees apart).
+const AWAY_COSINE: f64 = -0.5;
 
 /// A pair whose links are planned (`plan_pairs`): its index, its links'
 /// class and that class's rule (the envelope), and the other pairs'
@@ -176,6 +180,7 @@ pub(super) fn plan_link(
         plated_gap,
         fixed,
         stubs: [launch_a.stubs, launch_b.stubs],
+        knees: [launch_a.knees, launch_b.knees],
         crossovers: [launch_a.crossover, launch_b.crossover],
         runs: runs.map(|end| end.map(|run| run.expect("a run terminal per end and net"))),
     });
@@ -194,19 +199,20 @@ fn choose_launches(
     ends: &[(core::Terminal, core::Terminal); 2],
 ) -> Result<Chosen, String> {
     let pair = site.pair;
-    let launch_at = |end: usize, want_fixed: bool, lead_kind: Lead| {
+    let launch_on_side = |end: usize, want_fixed: bool, lead_kind: Lead, only_side: Option<f64>| {
         let middle = scale(add(ends[1 - end].0.anchor, ends[1 - end].1.anchor), 0.5);
-        launch(
+        launch_on(
             board,
             pair,
             &site.envelope,
-            &ends[end].0,
-            &ends[end].1,
+            (&ends[end].0, &ends[end].1),
             middle,
-            want_fixed,
-            lead_kind,
+            (want_fixed, lead_kind, only_side),
             &site.neighbours,
         )
+    };
+    let launch_at = |end: usize, want_fixed: bool, lead_kind: Lead| {
+        launch_on_side(end, want_fixed, lead_kind, None)
     };
     // Launches whose stubs the link carries where there are such, else
     // (or where those leave no run) the closest.
@@ -241,7 +247,33 @@ fn choose_launches(
     // of that direction. Where it is not (crossed), the stubs cross
     // at one end, which the router routes (with a via): the second
     // end, unless only the second end's stubs are straight.
-    let crossed = launch_b.side == launch_a.side;
+    let mut crossed = launch_b.side == launch_a.side;
+    // An end whose pads lie one behind the other along its run takes the
+    // nets on either side (`LaunchSearch::beside`): the other order there
+    // uncrosses the link.
+    if crossed {
+        for end in [1, 0] {
+            let (here, other) = if end == 1 {
+                (&launch_b, &launch_a)
+            } else {
+                (&launch_a, &launch_b)
+            };
+            let Some(found) =
+                launch_on_side(end, true, Lead::Straight, Some(-here.side)).filter(|found| {
+                    found.fixed && core::geometry::distance(found.at, other.at) >= MINIMUM_RUN
+                })
+            else {
+                continue;
+            };
+            if end == 1 {
+                launch_b = found;
+            } else {
+                launch_a = found;
+            }
+            crossed = false;
+            break;
+        }
+    }
     let mut side = if crossed && !launch_a.fixed && launch_b.fixed {
         -launch_b.side
     } else {
@@ -274,6 +306,27 @@ fn choose_launches(
                 link + 1
             ));
         }
+    }
+    // At a pair point with another link too (a part the pair passes
+    // through), a launch that leads away from this link's other end: on
+    // one pad row both links leave on the row's open side, and this one's
+    // run turns back round its own part, across the other link.
+    let passes_through = |end: usize| {
+        pair.links
+            .iter()
+            .filter(|&&(a, b)| a == points[end] || b == points[end])
+            .count()
+            >= 2
+    };
+    let leads_away =
+        |from: &Launch, to: &Launch| dot(from.outward, unit(sub(to.at, from.at))) < AWAY_COSINE;
+    if (passes_through(0) && leads_away(&launch_a, &launch_b))
+        || (passes_through(1) && leads_away(&launch_b, &launch_a))
+    {
+        return Err(format!(
+            "link {}: a launch leads away from the link's other end",
+            link + 1
+        ));
     }
     // At a pair point across a pin the pin must keep a way out past
     // the stubs and the run's lead (`walled_pin`).
@@ -401,17 +454,24 @@ impl LinkBuild {
         // terminal with the run's ends.
         if found.fixed {
             for (polarity, net) in [pair.positive, pair.negative].into_iter().enumerate() {
-                board.obstacles.push(net_copper(
-                    core::Shape::Capsule {
-                        start: found.stubs[polarity],
-                        end: self.stub_ends[end][polarity],
-                        radius: pair.width / 2.0,
-                    },
-                    found.stub_layer(),
-                    core::ObstacleKind::Copper,
-                    net,
-                    format!("pair stub {}{}", link + 1, ["a", "b"][end]),
-                ));
+                let stub_end = self.stub_ends[end][polarity];
+                let pieces = match found.knees[polarity] {
+                    Some(knee) => vec![(found.stubs[polarity], knee), (knee, stub_end)],
+                    None => vec![(found.stubs[polarity], stub_end)],
+                };
+                for (start, end_of_piece) in pieces {
+                    board.obstacles.push(net_copper(
+                        core::Shape::Capsule {
+                            start,
+                            end: end_of_piece,
+                            radius: pair.width / 2.0,
+                        },
+                        found.stub_layer(),
+                        core::ObstacleKind::Copper,
+                        net,
+                        format!("pair stub {}{}", link + 1, ["a", "b"][end]),
+                    ));
+                }
             }
         }
         // A crossover's copper: of the pair's nets (other nets keep

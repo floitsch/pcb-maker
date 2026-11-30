@@ -929,8 +929,21 @@ whose via is a disc for two vias, and whose terminals are two *launches*: the
 first run starts from between the pads (turned up to ±90°, out to 4 mm)
 where stubs, a straight lead and the envelope keep every clearance. A
 launch whose straight stubs keep the clearances wins, and the link carries
-them. `plan_pairs` adds the links after each lowering; the router routes the
-other stubs as ordinary connections. Links are negotiated with everything
+them. Where none does, a second search (`LaunchSearch::beside`) looks
+along the directions in which one pad lies behind the other: it admits
+stubs with one bend (pad, knee, then along the run to the stub's end:
+`bent_stubs`), moves the run's line sideways from the pads' middle and
+lets either net take either side, the closest start first and with a
+bound on the bent stubs tried: a ball behind another on a grid's edge
+leaves through the gap beside the front ball, and the order that matches
+the link's other end is taken (`launch_on`). At a pair point with two
+links (a part the pair passes through), a link whose launch there leads
+away from its other end (more than 120 degrees off the line to the other
+launch, `AWAY_COSINE`) makes no run and its nets route as ordinary nets:
+on one pad row both links leave on the row's open side, the second
+across the first. `plan_pairs` adds
+the links after each lowering; the router routes the other stubs as
+ordinary connections. Links are negotiated with everything
 else, because pre-routed coupled runs took room the board needed; the hard
 repair routes them first, even on a hopeless attempt, because a link left
 open costs its pair a whole fallback.
@@ -1361,7 +1374,11 @@ fail on:
   zones, per-zone fill settings, teardrops.
 - **Differential pairs on dense boards:** links stay in conflict through
   the whole negotiation (jetson, left_io); open stubs at straight ends need
-  a stub reserved in the negotiation; groups of several pairs, coupled
+  a stub reserved in the negotiation; a link's route that changes layer
+  and turns back under itself flips the pair's order and is refused (the
+  search does not know a link's direction through a via; one to three
+  links a layout of the hdmi-mipi-bridge,
+  docs/experiments/pair-coupling.md); groups of several pairs, coupled
   branches and per-layer widths within a run are not done.
 - **Lengths:** no room for bumps in a dense bus; a net over its maximum may
   stay over.

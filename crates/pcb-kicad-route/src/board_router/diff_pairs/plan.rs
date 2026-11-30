@@ -43,6 +43,9 @@ pub(super) struct LinkPlan {
     pub fixed: [bool; 2],
     /// Per end and polarity: where those stubs start on the pads.
     pub stubs: [[Point; 2]; 2],
+    /// Per end and polarity: the bend of such a stub that has one
+    /// (`Launch::knees`).
+    pub knees: [[Option<Point>; 2]; 2],
     /// Per end: the crossover in its lead (at a crossed end, where one
     /// fits): the run starts past it (`starts`), the stubs' ends are on the
     /// pads' sides.

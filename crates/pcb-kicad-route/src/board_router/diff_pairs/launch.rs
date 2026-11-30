@@ -14,9 +14,23 @@ const LAUNCH_REACH: f64 = 4.0;
 const LAUNCH_ANGLES: [f64; 13] = [
     0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 75.0, -75.0, 90.0, -90.0,
 ];
+/// The second search, where no launch from between the pads has stubs
+/// the link can carry (`LaunchSearch::beside`): this far out, with the
+/// run's line moved sideways in steps where one pad lies behind the other
+/// as the run leaves (the cosine of the pads' line to the run's normal
+/// below `BEHIND`).
+const BESIDE_REACH: f64 = 2.0;
+const BEHIND: f64 = 0.55;
+/// The starts of one second search whose stubs are tried with a bend
+/// (`bent_stubs`), and the knees tried per stub: a bound on the plan's
+/// work where no launch fits.
+const BENT_TRIES: usize = 400;
+const BENT_KNEES: usize = 12;
 /// What a launch turned a right angle from the pads' normal costs, in
 /// millimetres of stub.
 const ANGLE_COST: f64 = 1.0;
+/// What a bend in a stub the link carries costs, in millimetres.
+const BEND_COST: f64 = 0.25;
 /// Room beyond the clearance around a launch point, so that lattice nodes
 /// next to it are legal.
 pub(super) const LAUNCH_MARGIN: f64 = 0.15;
@@ -62,6 +76,9 @@ pub(super) struct Launch {
     pub stubs: [Point; 2],
     /// Where the stubs end (positive, negative), on the pads' sides.
     pub stub_ends: [Point; 2],
+    /// Per stub the link carries with one bend (`bent_stubs`): the bend,
+    /// from which it runs along the run's direction to its end.
+    pub knees: [Option<Point>; 2],
     /// A crossover in the lead (`crossover`; asked for at a crossed end):
     /// the run past it has the nets on the other sides.
     pub crossover: Option<Crossover>,
@@ -244,7 +261,29 @@ pub(super) fn launch(
     lead_kind: Lead,
     neighbours: &[Neighbour],
 ) -> Option<Launch> {
-    let search = LaunchSearch::new(
+    launch_on(
+        board,
+        pair,
+        class,
+        (p, n),
+        toward,
+        (want_fixed, lead_kind, None),
+        neighbours,
+    )
+}
+
+/// `launch`, with `only_side` only a launch whose positive net is on that
+/// side of the run (1 left, -1 right).
+pub(super) fn launch_on(
+    board: &core::Board,
+    pair: &Pair,
+    class: &core::RuleClass,
+    (p, n): (&core::Terminal, &core::Terminal),
+    toward: Point,
+    (want_fixed, lead_kind, only_side): (bool, Lead, Option<f64>),
+    neighbours: &[Neighbour],
+) -> Option<Launch> {
+    let mut search = LaunchSearch::new(
         board,
         pair,
         class,
@@ -257,8 +296,14 @@ pub(super) fn launch(
     // (`stubs_clear`), which wins where there is one.
     let mut best: Option<(f64, Launch)> = None;
     let mut best_fixed: Option<(f64, Launch)> = None;
+    search.only_side = only_side;
     for angle in LAUNCH_ANGLES {
         search.along(angle, &mut best, &mut best_fixed);
+    }
+    // No stubs the link can carry straight from between the pads: stubs
+    // with one bend, and the run's line beside the pads' middle.
+    if want_fixed && best_fixed.is_none() && lead_kind == Lead::Straight {
+        search.beside(&mut best_fixed);
     }
     let best = best_fixed.or(best);
     if debug() {
@@ -304,6 +349,14 @@ struct LaunchSearch<'a> {
     near: Vec<usize>,
     steps: usize,
     neighbours: Vec<&'a Neighbour>,
+    /// The second search (`beside`): the run's line this far to the left
+    /// of the pads' middle, stubs with one bend allowed.
+    shift: f64,
+    bent: bool,
+    /// Only launches with the positive net on this side.
+    only_side: Option<f64>,
+    /// The starts whose stubs the second search may still try bent.
+    bent_left: std::cell::Cell<usize>,
 }
 
 impl<'a> LaunchSearch<'a> {
@@ -385,7 +438,110 @@ impl<'a> LaunchSearch<'a> {
             near,
             steps,
             neighbours,
+            shift: 0.0,
+            bent: false,
+            only_side: None,
+            bent_left: std::cell::Cell::new(0),
         })
+    }
+
+    /// The second search, along the directions in which one pad lies
+    /// behind the other (the line from the pads' middle runs over the
+    /// front pad): the run's line through the middle or moved sideways in
+    /// steps up to half the pads' distance and the stubs' ends' offset,
+    /// either net on either side, stubs with one bend allowed
+    /// (`bent_stubs`). Only launches whose stubs the link carries; the
+    /// closest first (step by step outward, so the search ends at the
+    /// first step past the best cost), among the obstacles within its
+    /// reach, with at most `BENT_TRIES` starts whose stubs are tried bent.
+    fn beside(&mut self, best_fixed: &mut Option<(f64, Launch)>) {
+        let axis = unit(sub(self.n.anchor, self.p.anchor));
+        let directions: Vec<(f64, Point)> = LAUNCH_ANGLES
+            .into_iter()
+            .map(|angle| (angle, turned(self.normal, angle)))
+            .filter(|(_, outward)| dot(left(*outward), axis).abs() < BEHIND)
+            .collect();
+        if directions.is_empty() {
+            return;
+        }
+        let span =
+            core::geometry::distance(self.p.anchor, self.n.anchor) / 2.0 + self.pair.ends_offset();
+        let count = (span / LAUNCH_STEP).ceil() as i64;
+        // The nearest lines first.
+        let shifts: Vec<f64> = (0..=count)
+            .flat_map(|index| {
+                if index == 0 {
+                    vec![0]
+                } else {
+                    vec![index, -index]
+                }
+            })
+            .map(|index| index as f64 * LAUNCH_STEP)
+            .collect();
+        let reach = span
+            + BESIDE_REACH
+            + self.lead
+            + self.half
+            + LAUNCH_MARGIN
+            + self.class.clearance.max(self.board.hole_clearance)
+            + self.pair.width;
+        let near = obstacles_near(self.board, self.middle, reach);
+        let all = std::mem::replace(&mut self.near, near);
+        self.bent = true;
+        self.bent_left.set(BENT_TRIES);
+        let steps = (BESIDE_REACH / LAUNCH_STEP) as usize;
+        for step in 0..=steps {
+            // A launch costs at least its start's distance from the middle.
+            if best_fixed
+                .as_ref()
+                .is_some_and(|(cost, _)| step as f64 * LAUNCH_STEP >= *cost)
+            {
+                break;
+            }
+            for &(angle, outward) in &directions {
+                for &shift in &shifts {
+                    self.shift = shift;
+                    for side in self.sides(outward) {
+                        let Some(found) = self
+                            .clear_at((outward, side), step)
+                            .filter(|found| found.fixed)
+                        else {
+                            continue;
+                        };
+                        let cost = core::geometry::distance(self.middle, found.start)
+                            + ANGLE_COST * angle.abs() / 90.0
+                            + BEND_COST * found.knees.iter().flatten().count() as f64;
+                        if best_fixed
+                            .as_ref()
+                            .is_none_or(|(known, _)| cost < known - 1.0e-9)
+                        {
+                            *best_fixed = Some((cost, found));
+                        }
+                    }
+                }
+            }
+        }
+        self.shift = 0.0;
+        self.bent = false;
+        self.near = all;
+    }
+
+    /// The sides the positive net may take of a run along `outward`: the
+    /// side its pad is on; in the second search either, where one pad lies
+    /// behind the other.
+    fn sides(&self, outward: Point) -> Vec<f64> {
+        let across = dot(left(outward), sub(self.p.anchor, self.n.anchor));
+        let own = if across >= 0.0 { 1.0 } else { -1.0 };
+        let apart = core::geometry::distance(self.p.anchor, self.n.anchor).max(EPSILON);
+        let sides = if self.bent && across.abs() / apart < BEHIND {
+            vec![own, -own]
+        } else {
+            vec![own]
+        };
+        sides
+            .into_iter()
+            .filter(|side| self.only_side.is_none_or(|only| only == *side))
+            .collect()
     }
 
     /// The search along the normal turned by `angle`: the first clear
@@ -399,13 +555,21 @@ impl<'a> LaunchSearch<'a> {
         best: &mut Option<(f64, Launch)>,
         best_fixed: &mut Option<(f64, Launch)>,
     ) {
-        let (pair, want_fixed, cross) = (self.pair, self.want_fixed, self.cross);
         let outward = turned(self.normal, angle);
-        let side = if dot(left(outward), sub(self.p.anchor, self.n.anchor)) >= 0.0 {
-            1.0
-        } else {
-            -1.0
-        };
+        for side in self.sides(outward) {
+            self.along_on(angle, (outward, side), best, best_fixed);
+        }
+    }
+
+    /// `along` with the positive net on `side` of the direction `outward`.
+    fn along_on(
+        &self,
+        angle: f64,
+        (outward, side): (Point, f64),
+        best: &mut Option<(f64, Launch)>,
+        best_fixed: &mut Option<(f64, Launch)>,
+    ) {
+        let (pair, want_fixed, cross) = (self.pair, self.want_fixed, self.cross);
         let room_wanted = ROOM * (pair.gap + pair.clearance);
         let cost_of = |found: &Launch| {
             let crowded = if cross {
@@ -413,9 +577,11 @@ impl<'a> LaunchSearch<'a> {
             } else {
                 0.0
             };
+            let bends = found.knees.iter().flatten().count() as f64;
             core::geometry::distance(self.middle, found.start)
                 + ANGLE_COST * angle.abs() / 90.0
                 + crowded
+                + BEND_COST * bends
         };
         let mut step = 0;
         while step <= self.steps {
@@ -453,7 +619,10 @@ impl<'a> LaunchSearch<'a> {
     /// The launch whose run starts `step` steps out along `outward` (the
     /// positive pad on `side`), if it is clear.
     fn clear_at(&self, (outward, side): (Point, f64), step: usize) -> Option<Launch> {
-        let start = add(self.middle, scale(outward, step as f64 * LAUNCH_STEP));
+        let start = add(
+            add(self.middle, scale(left(outward), self.shift)),
+            scale(outward, step as f64 * LAUNCH_STEP),
+        );
         if self.cross {
             return self.crossed_at((outward, side), start);
         }
@@ -516,12 +685,27 @@ impl<'a> LaunchSearch<'a> {
         {
             return None;
         }
-        let fixed = self.want_fixed
-            && stubs_clear(board, near, pair, stubs, ends, layers)
-            && (0..=(reserve / LAUNCH_STEP).ceil() as usize).all(|sample| {
+        let lead_clear = || {
+            (0..=(reserve / LAUNCH_STEP).ceil() as usize).all(|sample| {
                 let point = add(start, scale(outward, sample as f64 * LAUNCH_STEP));
                 clear_layers(board, near, point, half, class.clearance, layers) != 0
-            });
+            })
+        };
+        let mut stubs = stubs;
+        let mut knees = [None; 2];
+        let mut fixed =
+            self.want_fixed && stubs_clear(board, near, pair, stubs, ends, layers) && lead_clear();
+        if !fixed
+            && self.bent
+            && self.want_fixed
+            && lead_clear()
+            && let Some((bent, bends)) = self.bent_stubs(outward, ends)
+        {
+            (stubs, knees, fixed) = (bent, bends, true);
+        }
+        if self.bent && !fixed {
+            return None;
+        }
         Some(Launch {
             at,
             start,
@@ -533,9 +717,89 @@ impl<'a> LaunchSearch<'a> {
             fixed,
             stubs,
             stub_ends: ends,
+            knees,
             crossover: None,
             room: f64::INFINITY,
         })
+    }
+
+    /// Stubs the link can carry to the stubs' `ends` of a run along
+    /// `outward`, each straight where that keeps every clearance, else
+    /// with one bend: from the pad to a knee behind its end on the run's
+    /// own line, then along the run (a ball behind another leaves through
+    /// the gap beside the front one). Of the clear knees per stub the one
+    /// nearest 45 degrees first; the two stubs keep the pair's gap. Where
+    /// the stubs start on the pads, and the knees.
+    #[allow(clippy::type_complexity)]
+    fn bent_stubs(
+        &self,
+        outward: Point,
+        ends: [Point; 2],
+    ) -> Option<([Point; 2], [Option<Point>; 2])> {
+        let (board, pair, near, layers) = (self.board, self.pair, &self.near, self.layers);
+        let tries = self.bent_left.get();
+        if tries == 0 {
+            return None;
+        }
+        self.bent_left.set(tries - 1);
+        let nets = [pair.positive, pair.negative];
+        let options = |polarity: usize| -> Vec<(Point, Option<Point>)> {
+            let terminal = [self.p, self.n][polarity];
+            let (own, end) = (nets[polarity], ends[polarity]);
+            let clear = |from: Point, to: Point| {
+                stub_piece_clear(board, near, pair, own, terminal.anchor, (from, to), layers)
+            };
+            let straight = stub_start(board, terminal, end, pair.width);
+            if clear(straight, end) {
+                return vec![(straight, None)];
+            }
+            // Knees from the end back to the pad's level along the run.
+            let back = dot(sub(end, terminal.anchor), outward);
+            let aside = cross(outward, sub(end, terminal.anchor)).abs();
+            let count = ((back / LAUNCH_STEP).floor() as i64).min(40);
+            let mut knees: Vec<i64> = (1..=count).collect();
+            let diagonal = (back - aside) / LAUNCH_STEP;
+            knees.sort_by(|a, b| {
+                (*a as f64 - diagonal)
+                    .abs()
+                    .total_cmp(&(*b as f64 - diagonal).abs())
+            });
+            knees
+                .into_iter()
+                .take(BENT_KNEES)
+                .filter_map(|index| {
+                    let knee = sub(end, scale(outward, index as f64 * LAUNCH_STEP));
+                    let from = stub_start(board, terminal, knee, pair.width);
+                    (core::geometry::distance(from, knee) > pair.width / 2.0
+                        && clear(from, knee)
+                        && clear(knee, end))
+                    .then_some((from, Some(knee)))
+                })
+                .collect()
+        };
+        let positive = options(0);
+        if positive.is_empty() {
+            return None;
+        }
+        let negative = options(1);
+        let apart = pair.width + pair.gap.min(pair.clearance) - EPSILON;
+        let pieces = |(from, knee): (Point, Option<Point>), end: Point| match knee {
+            Some(knee) => vec![(from, knee), (knee, end)],
+            None => vec![(from, end)],
+        };
+        for &p in &positive {
+            for &n in &negative {
+                let (a, b) = (pieces(p, ends[0]), pieces(n, ends[1]));
+                if a.iter().all(|&(a0, a1)| {
+                    b.iter().all(|&(b0, b1)| {
+                        core::geometry::segment_segment_distance(a0, a1, b0, b1) >= apart
+                    })
+                }) {
+                    return Some(([p.0, n.0], [p.1, n.1]));
+                }
+            }
+        }
+        None
     }
 
     /// A start with a crossover in its lead: the stubs' ends an offset
@@ -647,6 +911,7 @@ impl<'a> LaunchSearch<'a> {
             fixed,
             stubs,
             stub_ends: ends,
+            knees: [None; 2],
             crossover: Some(found),
             room,
         })

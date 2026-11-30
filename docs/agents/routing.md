@@ -250,7 +250,13 @@ Entry point and cookbook: [../agents.md](../agents.md).
     (`layout-kicad-board <dir> <id> <out> router.json layout.json`) to
     couple the pairs there too. A pair couples between two parts whose
     pads of the pair lie side by side (at most 3 mm apart, no other net
-    between them). A pair with no such link also takes
+    between them). On a ball grid the pair's two balls may lie one behind
+    the other from the grid's edge: the one behind leaves through the gap
+    beside the front one. At a part the pair passes through on one pad
+    row (an ESD array between a connector and an IC) only the link on the
+    row's open side couples; the other's `why` says "a launch leads away
+    from the link's other end" and its nets route as ordinary tracks, so
+    the pair counts as partly coupled. A pair with no such link also takes
     a part's two pads with a ground pin between them as such a part (an
     HDMI receptacle's or an HDMI ESD part's shielded pairs), except where
     the pin would be walled in by the stubs (a 0.4 mm pitch USB mux: the

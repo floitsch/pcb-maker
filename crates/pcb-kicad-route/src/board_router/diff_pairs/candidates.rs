@@ -363,14 +363,28 @@ fn link_copper_at(
                 && core::geometry::distance(plan_link.stubs[0][polarity], from) > EPSILON
                 && let Some(&(layer, _, _)) = segments.first()
             {
-                segments.insert(0, (layer, plan_link.stubs[0][polarity], from));
-                front += 1;
+                match plan_link.knees[0][polarity] {
+                    Some(knee) => {
+                        segments.insert(0, (layer, knee, from));
+                        segments.insert(0, (layer, plan_link.stubs[0][polarity], knee));
+                        front += 2;
+                    }
+                    None => {
+                        segments.insert(0, (layer, plan_link.stubs[0][polarity], from));
+                        front += 1;
+                    }
+                }
             }
             if plan_link.fixed[1]
                 && core::geometry::distance(plan_link.stubs[1][polarity], to) > EPSILON
                 && let Some(&(layer, _, _)) = segments.last()
             {
-                segments.push((layer, to, plan_link.stubs[1][polarity]));
+                if let Some(knee) = plan_link.knees[1][polarity] {
+                    segments.push((layer, to, knee));
+                    segments.push((layer, knee, plan_link.stubs[1][polarity]));
+                } else {
+                    segments.push((layer, to, plan_link.stubs[1][polarity]));
+                }
             }
             copper.run[polarity] = front..front + length;
         }

@@ -339,6 +339,7 @@ impl EndSite<'_> {
                 fixed: true,
                 stubs: pads,
                 stub_ends: pads,
+                knees: [None; 2],
                 crossover: Some(lead),
                 room: f64::INFINITY,
             },
@@ -515,6 +516,7 @@ impl EndSite<'_> {
             fixed: true,
             stubs: pads,
             stub_ends: pad_ends,
+            knees: [None; 2],
             crossover: Some(Crossover {
                 run_start: start,
                 segments,
