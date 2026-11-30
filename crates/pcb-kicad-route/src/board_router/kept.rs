@@ -285,7 +285,18 @@ fn keep_with_access(
         }
         // With `whole_pieces`, a terminal reaches the kept copper of its
         // piece: a route to it may end anywhere on that copper.
-        if whole_pieces {
+        // So it does on a net whose pour connects its pads: the pour
+        // joins the pieces, and a pad whose kept stub ends in a via on the
+        // plane is on it (else the router drops a second via beside every
+        // kept one: the trial of 2026-11-30, 55 ground vias added to a
+        // board that kept 60). Not where the pour merely fills
+        // (`pours: tracks`): there the pieces are joined by track.
+        let poured = board.planes.iter().any(|plane| plane.net == net);
+        let joined_by_pour = board
+            .planes
+            .iter()
+            .any(|plane| plane.net == net && plane.connect);
+        if whole_pieces || joined_by_pour {
             for (offset, &index) in kept.iter().enumerate() {
                 let piece = root(&mut parent, first_kept + offset);
                 if piece < terminals {
@@ -298,7 +309,7 @@ fn keep_with_access(
             }
         }
         // Pieces on no terminal: a terminal each where no pour joins them.
-        if board.planes.iter().any(|plane| plane.net == net) {
+        if poured {
             continue;
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -485,6 +496,66 @@ mod tests {
             .find(|extra| extra.obstacle == pad)
             .unwrap();
         assert_eq!(extra.terminal, 1);
+    }
+
+    /// Two pads of a net with a pour on the back; J1's kept stub ends in
+    /// a kept via.
+    const POURED: &str = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6)) (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 0 0) (end 20 20) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))
+  (footprint "test" (layer "F.Cu") (at 4 10)
+    (property "Reference" "J1" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd circle (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
+  (footprint "test" (layer "F.Cu") (at 16 10)
+    (property "Reference" "J3" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd circle (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
+  (segment (start 4 10) (end 6 10) (width 0.25) (layer "F.Cu") (net "GND"))
+  (via (at 6 10) (size 0.7) (drill 0.35) (layers "F.Cu" "B.Cu") (net "GND"))
+  (zone (net "GND") (layer "B.Cu") (polygon (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20)))))
+"#;
+
+    #[test]
+    fn a_pad_whose_kept_stub_ends_in_a_via_on_its_pour_gets_no_second_via() {
+        // The trial of 2026-11-30: a continued board kept 60 ground vias
+        // and the router dropped 55 more, one beside each.
+        let mut board = lowered(POURED);
+        let (ground, _) = net(&board, "GND");
+        assert!(
+            board
+                .planes
+                .iter()
+                .any(|plane| plane.net == ground && plane.connect)
+        );
+        keep_existing_copper(&mut board, false);
+        // J1 reaches its stub and its via: a route of it may end on them.
+        let reached: Vec<&str> = board
+            .terminal_copper
+            .iter()
+            .filter(|extra| extra.net == ground && extra.terminal == 0)
+            .map(|extra| board.obstacles[extra.obstacle].label.as_str())
+            .collect();
+        assert_eq!(reached, ["existing track", "existing via"]);
+        let routed = core::route(&board, &core::Config::default());
+        // J3 gets its via to the pour; J1 has one.
+        assert_eq!(routed.routes[ground as usize].vias.len(), 1);
+        let via = &routed.routes[ground as usize].vias[0];
+        assert!(via.at[0] > 10.0, "{via:?}");
+        // Where the pour merely fills (`pours: tracks`), the pieces are
+        // joined by track and reach no more than before.
+        let pcb = parse(POURED).unwrap();
+        let config = KiCadBoardRouterConfig {
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.25,
+                clearance_mm: 0.2,
+                via_size_mm: 0.7,
+                via_drill_mm: 0.35,
+            }),
+            ..KiCadBoardRouterConfig::default()
+        };
+        let mut tracks = lower(&pcb, &config, false).unwrap().board;
+        keep_existing_copper(&mut tracks, false);
+        assert!(tracks.terminal_copper.is_empty());
     }
 
     #[test]
