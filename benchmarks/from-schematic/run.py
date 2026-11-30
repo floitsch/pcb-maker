@@ -233,7 +233,14 @@ def _run_layout(arguments, schematic, name, work, layers, theirs, placer, timing
         row["import_report"] = "import.json"
         row["parts"] = report.get("footprints")
         row["missing"] = report.get("missing_parts", len(report.get("missing", [])))
-    if imported.returncode:
+    # Exit 1 with nothing missing and `blocking.completion` set is a project
+    # whose own pins have no pads: the row goes on and its layout shows it.
+    only_blocked = (imported.returncode == 1 and isinstance(report, dict)
+                    and not report.get("missing")
+                    and bool((report.get("blocking") or {}).get("completion")))
+    if only_blocked:
+        row["import_blocking"] = report["blocking"]["completion"]
+    if imported.returncode and not only_blocked:
         error = imported.stderr.strip()
         row["error"] = (error[:300] if mechanical else error[-300:]) or f"import exited {imported.returncode}"
         return row

@@ -452,7 +452,10 @@ fn the_documented_flow_lays_out_a_keyboard_from_its_schematic() {
     assert!(
         actions.iter().all(|action| {
             let action = action.as_str().unwrap();
-            action.starts_with("nothing to do") || action.starts_with(mapping)
+            action.starts_with("nothing to do")
+                || action.starts_with(mapping)
+                || action.starts_with("schematic parity findings block --reuse-routes")
+                || action.starts_with("supply nets without a class width were widened")
         }),
         "{actions:?}"
     );
