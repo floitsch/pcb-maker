@@ -314,9 +314,9 @@ mod tests {
     use super::*;
 
     /// A +5V track of 16 mm at 0.2 mm between two pads of 1 mm, a signal
-    /// track 0.45 mm beside it from x = 9 to 11.
-    fn widened() -> (Vec<core::Segment>, Widened) {
-        let pcb = parse(
+    /// track 0.45 mm beside it from x = 9 to 11, and what `more` adds.
+    fn widened(more: &str) -> (Vec<core::Segment>, Widened) {
+        let pcb = parse(&format!(
             r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
               (gr_rect (start 0 0) (end 20 10) (layer "Edge.Cuts"))
               (footprint "a" (at 2 5) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "+5V")))
@@ -324,8 +324,9 @@ mod tests {
               (footprint "c" (at 9 5.45) (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net "SIG")))
               (footprint "d" (at 11 5.45) (pad "1" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu") (net "SIG")))
               (footprint "e" (at 2 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
-              (footprint "f" (at 18 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND"))))"#,
-        )
+              (footprint "f" (at 18 1) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
+              {more})"#
+        ))
         .unwrap();
         let config = KiCadBoardRouterConfig {
             default_rules: Some(KiCadConnectionRoutingRules {
@@ -370,7 +371,7 @@ mod tests {
 
     #[test]
     fn a_supply_is_widened_where_the_wider_track_keeps_its_clearances() {
-        let (segments, report) = widened();
+        let (segments, report) = widened("");
         // Wide up to the signal track, the class's width beside it (the
         // wider track would come 0.15 mm from it under a clearance of
         // 0.2), wide again after it: three segments, end to end.
@@ -385,5 +386,25 @@ mod tests {
         assert_eq!(report.nets, 1);
         assert!((report.length_mm - 16.0).abs() < 1.0e-9);
         assert!((report.wide_mm - 12.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_supply_keeps_its_class_width_at_the_spokes_of_another_nets_poured_pad() {
+        // A ground pour on the layer and a ground pad 0.7 mm beside the
+        // track at x = 6: within the spokes' reach of it (1 mm of gap and
+        // bridge, the half width, the clearance, 0.1 mm) the track stays
+        // at 0.2 mm, from x = 4 on.
+        let (segments, _) = widened(
+            r#"(footprint "g" (at 6 4) (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net "GND")))
+               (zone (net "GND") (layer "F.Cu") (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))"#,
+        );
+        let seen: Vec<(f64, f64, f64)> = segments
+            .iter()
+            .map(|segment| (segment.start[0], segment.end[0], segment.width))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![(2.0, 4.0, 0.4), (4.0, 12.0, 0.2), (12.0, 18.0, 0.4)]
+        );
     }
 }
