@@ -1581,7 +1581,7 @@ mod tests {
         );
         let board = fs::read_to_string(root.join("out.reuse-input/board.kicad_pcb"));
         fs::remove_dir_all(&root).ok();
-        let plan = planned.unwrap().ok().expect("a plan");
+        let plan = planned.unwrap().expect("a plan");
         let report = plan.config.incremental_reuse.as_ref().unwrap();
         assert_eq!(
             report.outline.as_deref(),
