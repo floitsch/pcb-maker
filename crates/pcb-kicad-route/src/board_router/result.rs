@@ -441,12 +441,12 @@ pub struct KiCadBoardRouterResult {
     /// them. Before trial 8 only stderr said so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_lines: Option<String>,
-    /// A layout left open that routed without lines at the pin rows: the
-    /// parts with pads whose straight exit the regular lattice of its
-    /// routes misses (`missed_row_parts`), which is where `pin_lines`
-    /// would add a line. Empty: the lattice with the lines is the lattice
-    /// without, the setting changes nothing on this board. Absent where
-    /// it was not asked (a complete board, lines on, route mode).
+    /// A layout that routed without lines at the pin rows: the parts at
+    /// whose rows `pin_lines` would change the lattice of the layout's own
+    /// router (`Router::pin_line_pads`). Empty: the lattice with the lines
+    /// is the lattice without, and the setting routes the same board at
+    /// that pitch. Absent in route mode and where the layout had the
+    /// lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_rows_missed: Option<Vec<String>>,
 }

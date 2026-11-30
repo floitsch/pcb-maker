@@ -2081,6 +2081,12 @@ fn layout_once(
     let layout_work = ledger.work;
     // The ladder below builds routers of its own (probes side by side,
     // seeds side by side): this one would only hold its memory meanwhile.
+    // Whether `pin_lines` would change the lattice the layout routed on,
+    // for the verdict's advice: asked of the router that routed.
+    let pin_rows_missed = race
+        .lines_why
+        .is_none()
+        .then(|| crate::board_router::parts_of(&routing.router.pin_line_pads()));
     drop(routing.router);
     crate::mem_profile::phase("layout ladder");
     eprintln!(
@@ -2091,6 +2097,9 @@ fn layout_once(
     crate::run_status::ladder_starts(ledger.work);
     let (mut routed, final_ladder_budget_seconds) =
         ladder::final_steps(&ctx, &mut ledger, routed, current, &judgement, &copper)?;
+    if routed.pin_lines.is_none() {
+        routed.pin_rows_missed = pin_rows_missed;
+    }
     crate::run_status::announce_phase("checks and report", None);
     if let Some(reuse) = reuse {
         reuse::write_evidence(&ctx.output_directory.join("result"), &mut routed, reuse)?;

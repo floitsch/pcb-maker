@@ -100,27 +100,25 @@ impl Router {
         (board, neck_of, class_rules.map(Arc::new))
     }
 
-    /// The pads (labels, "U19.12") at which lines at the pin rows
-    /// (`Config::pin_lines` on) would change the lattice this router
-    /// routes `board` on: none where the lattice with the lines is the
-    /// regular one. Asked of the board as the router sees it, with its
-    /// neck classes: a pad that leaves its row at the neck's width has
-    /// the slack a pad at the class's width lacks, so
-    /// `pin_lines::missed_exit_pads` on the board as given names rows
-    /// whose lines the router then does not add (machdyne/eis: U1 to U4
-    /// named, no line added, and the board routed with the setting was
-    /// byte-identical).
-    pub fn pin_line_pads(board: &Board, config: &Config) -> Vec<String> {
-        let (board, ..) = Self::with_neck_classes(board, config);
-        let grid = Grid::choose(&board, &config.pitches);
-        if grid.check_size().is_err()
-            || crate::pin_lines::warp(&board, &grid, crate::pin_lines::Lines::Exits)
+    /// The pads (labels, "U19.12") at whose rows lines at the pin rows
+    /// (`Config::pin_lines` on) would change this router's lattice: none
+    /// where it has them already, or where the lattice with the lines is
+    /// the one it has. Asked of the router's own board and lattice (the
+    /// board with its neck classes, the pitch it routes at): a pad that
+    /// leaves its row at the neck's width has the slack a pad at the
+    /// class's width lacks, so `pin_lines::missed_exit_pads` on the board
+    /// as lowered names rows whose lines the router then does not add
+    /// (machdyne/eis: no line added at the layout's pitch, and the board
+    /// laid out with the setting was byte-identical).
+    pub fn pin_line_pads(&self) -> Vec<String> {
+        if self.grid.warp.is_some()
+            || crate::pin_lines::warp(&self.board, &self.grid, crate::pin_lines::Lines::Exits)
                 .0
                 .is_none()
         {
             return Vec::new();
         }
-        crate::pin_lines::missed_exit_pads(&board, &config.pitches)
+        crate::pin_lines::missed_exit_pads(&self.board, &[self.grid.pitch])
     }
 
     /// `new`, or the error of a board the router's maps cannot hold
