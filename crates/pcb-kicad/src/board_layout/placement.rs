@@ -65,6 +65,7 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     // What sizing the outline left of the placement budget (a little at
     // least: without any, placement would not anneal at all).
     placer_config.work_seconds = Some((placement_budget - ledger.work).max(0.1 * placement_budget));
+    placer_config.work_seconds_taken = ledger.work.min(0.9 * placement_budget);
     // The pre-ranking ranks more of the placer's seeds than the race
     // could probe, only where the race runs: one router seed, no pin
     // swaps.

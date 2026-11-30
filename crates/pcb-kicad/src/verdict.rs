@@ -2587,10 +2587,13 @@ fn skeleton_budget_action(facts: &KiCadRunFacts) -> Option<String> {
         return None;
     }
     Some(format!(
-        "the placement ran without the race over skeletons (skeleton_race: {:.0} s of placement work a seed, under its min_work_seconds {:.0} s; every seed plain): a layout with total_seconds {:.0} or more (the default 1500) places by skeleton, another placement to try against these open connections",
+        "the placement ran without the race over skeletons (skeleton_race: {:.0} s of placement work a seed{}, under its min_work_seconds {:.0} s; every seed plain): {} places by skeleton, another placement to try against these open connections",
         race.work_seconds.unwrap_or(0.0),
+        race.taken_seconds.map_or(String::new(), |taken| format!(
+            " after the outline's sizing took {taken:.0} s of the placement's share"
+        )),
         race.min_work_seconds,
-        (race.min_work_seconds / crate::board_placer::PLACEMENT_SHARE).ceil()
+        race.budget_lever(),
     ))
 }
 
@@ -7250,11 +7253,28 @@ mod tests {
         assert_eq!(verdict.skeleton_race.as_deref(), Some("not run: ..."));
         assert!(
             verdict.next_actions.iter().any(|line| line.starts_with(
-                "the placement ran without the race over skeletons (skeleton_race: 200 s of placement work a seed, under its min_work_seconds 500 s; every seed plain): a layout with total_seconds 1250 or more"
+                "the placement ran without the race over skeletons (skeleton_race: 200 s of placement work a seed, under its min_work_seconds 500 s; every seed plain): a layout's total_seconds of 1250 or more"
             )),
             "{:?}",
             verdict.next_actions
         );
+        // The default budget whose placement share the outline's sizing
+        // cut below the least (trial 2026-11-30: the line named the
+        // default 1500 as the budget that places by skeleton).
+        facts.skeleton_race = Some(crate::board_placer::KiCadSkeletonRaceReport {
+            work_seconds: Some(454.0),
+            taken_seconds: Some(146.0),
+            ..race.clone()
+        });
+        let action = skeleton_budget_action(&facts).unwrap();
+        assert!(
+            action.starts_with(
+                "the placement ran without the race over skeletons (skeleton_race: 454 s of placement work a seed after the outline's sizing took 146 s of the placement's share, under its min_work_seconds 500 s; every seed plain): an outline given in constraints.json"
+            ) && action.contains("total_seconds of about 1615")
+                && !action.contains("1500"),
+            "{action}"
+        );
+        facts.skeleton_race = Some(race.clone());
         // Complete, or placed by skeleton: nothing to say.
         facts.native = Some(DrcTally::default());
         assert!(skeleton_budget_action(&facts).is_none());

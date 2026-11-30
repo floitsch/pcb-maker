@@ -354,6 +354,7 @@ pub(super) fn pick(
             KiCadSkeletonRaceReport::of(
                 config.skeleton_race.as_ref().expect("the race's settings"),
                 config.work_seconds,
+                config.work_seconds_taken,
                 &race.passive,
                 kept,
                 &seed_placements,

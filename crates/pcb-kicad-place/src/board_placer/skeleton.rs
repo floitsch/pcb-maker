@@ -191,6 +191,11 @@ pub struct KiCadSkeletonRaceReport {
     pub budget_ok: bool,
     pub work_seconds: Option<f64>,
     pub min_work_seconds: f64,
+    /// In a layout whose outline was sized from the parts: the work the
+    /// sizing took of the placement's budget before this placement
+    /// (`work_seconds` is the rest); absent where nothing was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_seconds: Option<f64>,
     /// Footprints the class rule calls passives, and those the skeleton
     /// left out (the rest a constraint names, or fixed).
     pub passives: usize,
@@ -244,16 +249,18 @@ impl KiCadSkeletonRaceReport {
         if !self.budget_ok {
             let work = self.work_seconds.unwrap_or(0.0);
             return format!(
-                "not run: each seed's placement had {work:.0} s of work, under min_work_seconds \
-                 ({:.0} s), so all {seeds} seeds placed plain, as with \"skeleton_race\": null \
-                 (its level fields are 0 for that reason); to place by skeleton give the \
-                 placement {:.0} s or more: a layout's total_seconds of {:.0} or more (the \
-                 placement takes {:.0} % of it; a place check takes its layout.json's), or \
-                 lower skeleton_race.min_work_seconds",
+                "not run: each seed's placement had {work:.0} s of work{}, under \
+                 min_work_seconds ({:.0} s), so all {seeds} seeds placed plain, as with \
+                 \"skeleton_race\": null (its level fields are 0 for that reason); to place by \
+                 skeleton give the placement {:.0} s or more: {}, or lower \
+                 skeleton_race.min_work_seconds",
+                self.taken_seconds.map_or(String::new(), |taken| format!(
+                    " (the outline's sizing took {taken:.0} s of the placement's {:.0} s)",
+                    work + taken
+                )),
                 self.min_work_seconds,
                 self.min_work_seconds,
-                (self.min_work_seconds / LAYOUT_PLACEMENT_SHARE).ceil(),
-                LAYOUT_PLACEMENT_SHARE * 100.0,
+                self.budget_lever(),
             );
         }
         let by_skeleton = seeds - self.seeds_plain;
@@ -309,9 +316,40 @@ impl KiCadSkeletonRaceReport {
 }
 
 impl KiCadSkeletonRaceReport {
+    /// A layout's `total_seconds` that gives a seed `min_work_seconds`
+    /// where the outline's sizing takes what it took here.
+    pub fn total_seconds_needed(&self) -> f64 {
+        ((self.min_work_seconds + self.taken_seconds.unwrap_or(0.0)) / LAYOUT_PLACEMENT_SHARE)
+            .ceil()
+    }
+
+    /// What gives the placement `min_work_seconds`: the layout's budget,
+    /// and where the outline's sizing took the difference, an outline
+    /// given in constraints.json (nothing is sized then).
+    pub fn budget_lever(&self) -> String {
+        match self.taken_seconds {
+            Some(taken) if self.work_seconds.unwrap_or(0.0) + taken >= self.min_work_seconds => {
+                format!(
+                    "an outline given in constraints.json (nothing is sized and the placement \
+                     keeps its whole share), or a layout's total_seconds of about {:.0} (the \
+                     placement takes {:.0} % of it, the sizing its part of that first)",
+                    self.total_seconds_needed(),
+                    LAYOUT_PLACEMENT_SHARE * 100.0
+                )
+            }
+            _ => format!(
+                "a layout's total_seconds of {:.0} or more (the placement takes {:.0} % of it; \
+                 a place check takes its layout.json's)",
+                self.total_seconds_needed(),
+                LAYOUT_PLACEMENT_SHARE * 100.0
+            ),
+        }
+    }
+
     pub(crate) fn of(
         race: &KiCadSkeletonRace,
         work_seconds: Option<f64>,
+        taken_seconds: f64,
         passive: &[bool],
         kept: &core::Placement,
         seeds: &[&core::Placement],
@@ -326,6 +364,7 @@ impl KiCadSkeletonRaceReport {
             budget_ok: budget_ok(work_seconds, race.min_work_seconds),
             work_seconds,
             min_work_seconds: race.min_work_seconds,
+            taken_seconds: (taken_seconds > 0.0).then_some(taken_seconds),
             passives: passive.iter().filter(|passive| **passive).count(),
             absent: report.absent,
             skeleton_parts: report.skeleton_parts,
@@ -671,6 +710,34 @@ mod tests {
             "{}",
             short.summary
         );
+        // The default budget on a board whose outline was sized from the
+        // parts (trial 2026-11-30, eis: 146 s of the 600): the default
+        // total_seconds is not the lever, the line does not claim it.
+        let sized = KiCadSkeletonRaceReport {
+            budget_ok: false,
+            work_seconds: Some(454.0),
+            taken_seconds: Some(146.0),
+            min_work_seconds: SKELETON_MIN_WORK_SECONDS,
+            ..KiCadSkeletonRaceReport::default()
+        }
+        .with_summary(13);
+        assert!(
+            sized.summary.starts_with(
+                "not run: each seed's placement had 454 s of work (the outline's sizing took \
+                 146 s of the placement's 600 s), under min_work_seconds (500 s)"
+            ),
+            "{}",
+            sized.summary
+        );
+        assert!(
+            sized.summary.contains(
+                "an outline given in constraints.json (nothing is sized and the placement \
+                 keeps its whole share), or a layout's total_seconds of about 1615"
+            ),
+            "{}",
+            sized.summary
+        );
+        assert!(!sized.summary.contains("1250"), "{}", sized.summary);
         // At the default budget: the kept seed's skeleton and levels.
         let ran = KiCadSkeletonRaceReport {
             budget_ok: true,
