@@ -929,11 +929,12 @@ whose via is a disc for two vias, and whose terminals are two *launches*: the
 first run starts from between the pads (turned up to ±90°, out to 4 mm)
 where stubs, a straight lead and the envelope keep every clearance. A
 launch whose straight stubs keep the clearances wins, and the link carries
-them. Where none does, a second search (`LaunchSearch::beside`) admits
+them. Where none does, a second search (`LaunchSearch::beside`) looks
+along the directions in which one pad lies behind the other: it admits
 stubs with one bend (pad, knee, then along the run to the stub's end:
-`bent_stubs`) and, in the directions along which one pad lies behind the
-other, moves the run's line sideways from the pads' middle and lets
-either net take either side: a ball behind another on a grid's edge
+`bent_stubs`), moves the run's line sideways from the pads' middle and
+lets either net take either side, the closest start first and with a
+bound on the bent stubs tried: a ball behind another on a grid's edge
 leaves through the gap beside the front ball, and the order that matches
 the link's other end is taken (`launch_on`). At a pair point with two
 links (a part the pair passes through), a link whose launch there leads
