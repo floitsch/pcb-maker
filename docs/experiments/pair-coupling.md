@@ -7,7 +7,7 @@ vias; 20 pairs by name) and asked for coupled pairs once: 3 of 20 coupled
 and 12 connections open, where the defaults complete the board. The
 designer routes every pair coupled.
 
-Binaries: main `2647b74a` and this branch (`pc-4`). Layouts are
+Binaries: main `2647b74a` and this branch (`3b0984f0`). Layouts are
 `layout-kicad-board` at the default 1500 s of work with
 `--placement-seed` 1, 101, 201; "route" is `route-kicad-board --strip` on
 the placement of the trial's complete run 1. `diff_pairs` alone means the
@@ -82,6 +82,12 @@ Three causes, two of them fixed here.
   end") and its nets route as ordinary nets.
 - The bend travels with the plan (`Launch::knees`, `LinkPlan::knees`) into
   the board's fixed copper and the written tracks (`candidates.rs`).
+- The second search is bounded: only the directions with one pad behind
+  the other, the closest starts first, the obstacles within its reach,
+  at most 400 starts whose stubs are tried bent. A first version without
+  the bounds spent more than 90 s of wall clock planning brickpico and
+  MSign (through-hole pair pads, no launch to find) in the forced-on
+  expansion run below, which the wall guard cut.
 
 No setting was added.
 
@@ -100,7 +106,7 @@ No setting was added.
 | coupled share of the pair nets' track, branch | 0.63 | 0.47 | 0.68 | | 0.69 |
 | new DRC errors, main | 0 | 1 | 0 | 1 | 0 |
 | new DRC errors, branch | 0 | 0 | 0 | 0 | 0 |
-| work, route mode (s) | | | | | 868 -> 322 |
+| work, route mode (s) | | | | | 868 -> 318 |
 
 "Partly" is by construction for the HDMI pairs: the link between the
 connector and the ESD array is 4 mm of two straight tracks 1 mm apart
@@ -129,3 +135,52 @@ board of these tiers has the pairs on by default (each log says
 `diff pairs: off (off: no custom diff_pair_gap or diff_pair_uncoupled
 rule holds for a net KiCad pairs)`), so the tiers see the change only
 with the pairs forced on, below.
+
+The branch's defaults on the trial board (no router config) gave 0, 0
+and 3 unconnected at the three seeds, against main's 0, 2 and 3: with the
+pairs off none of the changed code runs, so the seed-101 difference is
+this board's sensitivity to the machine's load, not the change.
+
+## Should named pairs couple by default?
+
+No. `PCB_ROUTER_DIFF_PAIRS=1` turns the pairs on wherever KiCad's name
+rule finds them, which is what a default would do:
+
+| tier, pairs forced on | defaults | main, on | branch, on |
+| --- | --- | --- | --- |
+| expansion, unconnected (46 boards, 24 with pairs) | 569 | 674 | 649 |
+| expansion, passes | 27 | 24 | 26 |
+| expansion, pairs coupled / links coupled of 76 | | 13 / 26 | 14 / 24 |
+| fingerprints, unconnected (jetson alone) | 20 (13) | 56 (48) | 48 (44) |
+| jetson, pairs coupled / links coupled of 55 | | 12 / 13 | 13 / 16 |
+| Sisu, unconnected / solder mask bridges | 7 / 7 | 8 / 8 | 4 / 28 |
+| short (layouts), unconnected | 3 | not run | 3 |
+| short, new errors / strict passes / first-route open terminals | 8 / 10 / 16 | not run | 11 / 9 / 28 |
+
+The branch is better than main with the pairs on (expansion: 6 boards
+better, 1 worse; jetson 48 -> 44) and still worse than leaving them off:
+80 more unconnected on the expansion tier, 31 more on jetson, one strict
+pass lost on the short tier. Sisu's mask bridges with the pairs on are on
+its LCD bus and ground, not on pair nets: another route of the board
+around another plan (the branch couples none of its 6 links, main one). What stands in the way:
+
+- A link that fails after the route (refused copper, a stub that does not
+  reach) hands its two nets to a fallback that routes them with everything
+  else in place; on a dense board that leaves them open. Jetson: 60 of 75
+  pairs fall back.
+- The reversal through a via above (cause 3).
+- The name rule finds pairs that are none (two names with one pad each
+  here; `V+`/`V-` rails elsewhere, which `diff_pair_exclusions` exists
+  for). "Both nets on the same two parts" would filter those, and was not
+  tried because the completion cost above decides the question first.
+
+So `diff_pairs` stays requested in a layout and by need in route mode.
+
+## Not verified
+
+- No full sweep, quick tier or designer tier (the nightly's).
+- The second search's bounds (400 bent tries, 12 knees, 2 mm) were set by
+  reasoning about the plan's cost, not tuned; the trial board's results
+  are the same with and without them.
+- The trial board is the only board with a 0.65 mm ball grid measured
+  with pairs on; no benchmark tier board has pairs on by default.
