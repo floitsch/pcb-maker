@@ -358,12 +358,15 @@ pub fn begin(
         .name("run-status".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(HEARTBEAT / 2);
+                // Looked at often enough that the file is never older
+                // than `HEARTBEAT` (looked at every half of it, it was up
+                // to 45 s old).
+                std::thread::sleep(HEARTBEAT / 6);
                 let alive = with(|status| {
                     if status.generation != generation || status.state != "running" {
                         return false;
                     }
-                    if status.last_write.elapsed() >= HEARTBEAT {
+                    if status.last_write.elapsed() >= HEARTBEAT - HEARTBEAT / 5 {
                         status.write();
                     }
                     true

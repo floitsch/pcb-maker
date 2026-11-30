@@ -432,8 +432,8 @@ mechanical brief means:
 
 - mounting holes and spacers (a round hole of 2 mm or more on a part with
   at most one net, or a footprint named for mounting);
-- parts whose courtyard (else pads) reaches more than 0.3 mm over the
-  board edge;
+- parts whose courtyard (without one: pads and fabrication outline)
+  reaches more than 0.3 mm over the board edge;
 - connectors, switches and controls, and indicators, told by the footprint
   ID and the symbol's library (`Connector_*`, `Button_Switch_*`,
   `LED_*`, a name with `Conn`, `Receptacle`, `Header`, `FFC`, ...), or by
@@ -458,7 +458,13 @@ in `layout.json`. `placer.free` alone does not release a part that has a
 `place` entry.
 `mechanical_from.not_held` lists what could be held and is not, with the
 reason: a mechanical part the kept constraints give no
-pose, a part of the donor that the schematic does not have. A board-only
+pose, a part of the donor that the schematic does not have, and a part
+with a connector's reference that no rule above holds (its footprint and
+symbol library name no connector and it is more than 2 mm from the edge:
+`J3 ... 2.30 mm from the board edge by its pads and fabrication outline
+(the footprint has no courtyard) ...: left free; --mechanical-hold J3
+holds it at this pose`). A footprint without a courtyard is measured by
+its pads and its fabrication outline. A board-only
 mounting hole (unnetted, non-plated) comes along locked even when the
 donor has it unlocked (`retained_board_objects`).
 
