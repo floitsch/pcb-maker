@@ -5,13 +5,21 @@
 use super::*;
 
 /// Whether a footprint's pads (own-frame centres) stand in rows of pins:
-/// at least four pads, three quarters of them in a row or column of three
-/// or more whose neighbours are at most 2.6 mm apart (a QFP's sides, a
-/// header's rows, a card slot). Pads at one position count once. A key
-/// switch's or a hot-swap socket's few pads, spread over its box, do not.
+/// a row or column of three or more whose neighbours are at most 2.6 mm
+/// apart counts, and either such rows hold three quarters of at least
+/// four pads (a QFP's sides, a header's rows, a card slot), or one of
+/// them has four pins or more (`CONTACT_ROW`: a card socket's or a
+/// shielded connector's contacts, whose shell's lugs and pegs stand
+/// around them). Pads at one position count once. A key switch's or a
+/// hot-swap socket's few pads, spread over its box, do not.
 pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
     const PITCH: f64 = 2.6;
     const TOLERANCE: f64 = 0.05;
+    // The census of docs/experiments/courtless-body.md: no key switch
+    // of the benchmark has four pads in a row, and of 713 footprints
+    // with such a row 18 hold a part of the designer's inside their
+    // pads' box on their side.
+    const CONTACT_ROW: usize = 4;
     let mut pads: Vec<[f64; 2]> = Vec::new();
     for center in centers {
         if !pads
@@ -21,10 +29,8 @@ pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
             pads.push(*center);
         }
     }
-    if pads.len() < 4 {
-        return false;
-    }
     let mut member = vec![false; pads.len()];
+    let mut longest = 0;
     for axis in 0..2 {
         // Lines of pads sharing the other coordinate (within the tolerance
         // of the line's first pad).
@@ -49,6 +55,7 @@ pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
                 };
                 if broken {
                     if end - start >= 3 {
+                        longest = longest.max(end - start);
                         for index in &line[start..end] {
                             member[*index] = true;
                         }
@@ -58,7 +65,22 @@ pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
             }
         }
     }
-    member.iter().filter(|member| **member).count() as f64 >= 0.75 * pads.len() as f64
+    longest >= CONTACT_ROW
+        || (pads.len() >= 4
+            && member.iter().filter(|member| **member).count() as f64 >= 0.75 * pads.len() as f64)
+}
+
+/// `pads_in_pin_rows` of a footprint's pads: without a courtyard it then
+/// blocks with the whole box of its pads (`tuning.solid_pin_rows`).
+pub fn footprint_pads_in_pin_rows(footprint: &Expr) -> bool {
+    let centers: Vec<[f64; 2]> = footprint
+        .children()
+        .iter()
+        .filter(|child| child.head() == Some("pad"))
+        .filter_map(|pad| form_at(pad).ok())
+        .map(|at| [at[0], at[1]])
+        .collect();
+    pads_in_pin_rows(&centers)
 }
 
 /// The courtyard (own frame) as horizontal strips, one per span between

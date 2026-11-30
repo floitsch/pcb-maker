@@ -1208,6 +1208,18 @@ fn pads_in_rows_of_pins_mean_a_body_fills_their_box() {
         .collect();
     quad.push([0.0, 0.0]);
     assert!(pads_in_pin_rows(&quad));
+    // A microSD socket (eis's J3): nine contacts in a row among fifteen
+    // pads, the others its shell's lugs and pegs.
+    let mut socket: Vec<[f64; 2]> = (0..9).map(|i| [1.1 * i as f64, 0.0]).collect();
+    socket.extend([
+        [-1.5, 1.0],
+        [10.5, 1.0],
+        [-1.5, 10.0],
+        [10.5, 14.0],
+        [0.0, 16.0],
+        [8.0, 16.5],
+    ]);
+    assert!(pads_in_pin_rows(&socket));
     // A key switch (ULK's PG1316: six pads over 14 mm), a hot-swap
     // socket, a two-pad part, a pad stacked on itself.
     assert!(!pads_in_pin_rows(&[

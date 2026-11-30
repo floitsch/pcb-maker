@@ -28,7 +28,7 @@ mod skeleton;
 mod tests;
 mod trace;
 
-pub use self::courtyards::courtyard_slabs;
+pub use self::courtyards::{courtyard_slabs, footprint_pads_in_pin_rows};
 pub use self::decoupling::{
     DecouplingPads, KiCadDecouplingAtIc, KiCadDecouplingPin, KiCadDecouplingSeat,
     decoupling_at_ic_line, decoupling_at_ics, measure_decoupling_seats,
