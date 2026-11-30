@@ -4,8 +4,11 @@
 //! parts keep the pose that board has them at, and which are placed anew.
 //!
 //! The request is a finished board plus a change (a part moved, a rule
-//! added). Three kinds of parts are placed anew, and every other part
-//! with a counterpart on the previous board keeps its pose:
+//! added), and the previous board is the state it starts from: its outline
+//! is the outline where the constraints give none (`take_previous_outline`),
+//! a part on `"edge": "any"` stays at the edge it lies at
+//! (`keep_previous_edges`). Three kinds of parts do not keep their pose,
+//! and every other part with a counterpart on the previous board does:
 //!
 //! - a part whose constraints the previous pose does not keep (by the
 //!   placer's one predicate, `pcb_placer::constraints::limit_kept`);
@@ -18,8 +21,12 @@
 //!   another footprint or side, an angle the constraints no longer allow,
 //!   or a part that carries board marks placed for another pose.
 //!
+//! Of those, a part that only lost its place (a held part now lies there,
+//! its footprint changed) moves to the nearest pose that is legal among
+//! the parts that stay (`settle`); the others are placed anew.
+//!
 //! The parts the request holds (`fixed`, `place`, locked ones) stay the
-//! request's. The kept parts are handed to the placer as held
+//! request's. The kept and the settled parts are handed to the placer as held
 //! (`KiCadBoardPlacerConfig::kept_poses`) in a copy of the project that
 //! has them at their previous poses, so the placer places only the rest,
 //! around them, with every rule it has. `reuse::try_reuse` then keeps the
@@ -54,8 +61,21 @@ pub struct KiCadIncrementalReuse {
     pub moved_to_previous: usize,
     /// Parts the request holds itself (`fixed`, `place`, locked).
     pub held_by_request: usize,
-    /// The parts placed anew, each with why.
+    /// The parts that did not keep their pose, each with why: moved to
+    /// the nearest free place (`moved_mm`) or placed anew.
     pub replaced: Vec<KiCadReplacedPart>,
+    /// Where the outline comes from when it is the previous board's (the
+    /// constraints give none), with its size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+    /// The parts on `"edge": "any"` that stay at the edge the previous
+    /// board has them at, with that edge.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub edges: BTreeMap<String, String>,
+    /// On the returned continued board: every part that is not where the
+    /// previous board has it, the farthest first, with why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved: Vec<KiCadMovedPart>,
     /// The work of the attempt (placement, checks and routes), charged to
     /// the layout's budget also where it fell back.
     pub work_seconds: f64,
@@ -157,6 +177,22 @@ pub(super) fn decide_between(
 pub struct KiCadReplacedPart {
     pub part: String,
     pub why: String,
+    /// How far the part was moved to the nearest pose that is legal among
+    /// the parts that stay; without it the placer placed the part anew.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_mm: Option<f64>,
+}
+
+/// A part of the continued board that is not where the previous board
+/// has it.
+#[derive(Clone, Debug, Serialize)]
+pub struct KiCadMovedPart {
+    pub part: String,
+    pub distance_mm: f64,
+    /// Its angle changed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub turned: bool,
+    pub why: String,
 }
 
 /// A planned attempt: the project to lay out and its settings.
@@ -202,12 +238,52 @@ pub(super) fn last_level(problem: &placer::Problem) -> placer::Relaxation {
     }
 }
 
+/// Per reference: the footprint's library name and layer, and its pose;
+/// a reference two footprints share names neither.
+type FootprintIdentity = (String, String);
+fn footprints_by_reference(
+    board: &Expr,
+) -> BTreeMap<String, (FootprintIdentity, Result<[f64; 3], String>)> {
+    let mut by_reference = BTreeMap::new();
+    let mut ambiguous = BTreeSet::new();
+    for footprint in board
+        .children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+    {
+        let Some(reference) = footprint_reference(footprint) else {
+            continue;
+        };
+        let identity = (
+            footprint
+                .children()
+                .get(1)
+                .and_then(Expr::atom)
+                .unwrap_or("")
+                .to_string(),
+            form_atom(footprint, "layer", 1).unwrap_or("").to_string(),
+        );
+        if by_reference
+            .insert(reference.clone(), (identity, form_at(footprint)))
+            .is_some()
+        {
+            ambiguous.insert(reference);
+        }
+    }
+    by_reference.retain(|reference, _| !ambiguous.contains(reference));
+    by_reference
+}
+
 /// What `decide` makes of the parts: per part of the lowered board, the
 /// previous pose it keeps (`kept`), and the parts placed anew with why.
 pub(super) struct Decision {
     pub kept: BTreeMap<usize, placer::Pose>,
     pub replaced: Vec<KiCadReplacedPart>,
     pub held_by_request: usize,
+    /// The parts that only lost their place (a held part lies there now,
+    /// the pose left the board, the footprint changed on the same side),
+    /// with the previous pose: `settle` moves them as little as resolves it.
+    pub displaced: BTreeMap<usize, placer::Pose>,
 }
 
 /// Decides which parts of `lowered` (the current board as the placer
@@ -218,41 +294,9 @@ pub(super) fn decide(
     current: &Expr,
     lowered: &crate::board_placer::LoweredPlacement,
 ) -> Decision {
-    // Per reference: the footprint's library name and layer, and its pose;
-    // a reference two footprints share names neither.
-    let footprints = |board: &Expr| {
-        let mut by_reference = BTreeMap::new();
-        let mut ambiguous = BTreeSet::new();
-        for footprint in board
-            .children()
-            .iter()
-            .filter(|item| item.head() == Some("footprint"))
-        {
-            let Some(reference) = footprint_reference(footprint) else {
-                continue;
-            };
-            let identity = (
-                footprint
-                    .children()
-                    .get(1)
-                    .and_then(Expr::atom)
-                    .unwrap_or("")
-                    .to_string(),
-                form_atom(footprint, "layer", 1).unwrap_or("").to_string(),
-            );
-            if by_reference
-                .insert(reference.clone(), (identity, form_at(footprint)))
-                .is_some()
-            {
-                ambiguous.insert(reference);
-            }
-        }
-        by_reference.retain(|reference, _| !ambiguous.contains(reference));
-        by_reference
-    };
     let identities = RouteReuseIdentities::of(previous, current);
-    let old = footprints(previous);
-    let new = footprints(current);
+    let old = footprints_by_reference(previous);
+    let new = footprints_by_reference(current);
     let problem = &lowered.problem;
     let count = lowered.references.len().min(problem.components.len());
     let with_marks: BTreeSet<usize> = lowered
@@ -262,6 +306,7 @@ pub(super) fn decide(
         .collect();
     let mut poses = problem.poses.clone();
     let mut kept = BTreeMap::new();
+    let mut displaced = BTreeMap::new();
     let mut replaced: BTreeMap<usize, String> = BTreeMap::new();
     // The held parts that are not where the previous board has them: what
     // the request moved (or added).
@@ -300,6 +345,9 @@ pub(super) fn decide(
                 index,
                 "another footprint or side than on the previous board".into(),
             );
+            if old_identity.1 == identity.1 && !with_marks.contains(&index) {
+                displaced.insert(index, pose);
+            }
             continue;
         }
         let angle_allowed = component
@@ -351,7 +399,7 @@ pub(super) fn decide(
     // Previous poses the request's holds displace, or that left the board.
     let mut tightest = problem.clone();
     last_level(problem).apply(&mut tightest);
-    let displaced: Vec<usize> = kept
+    let off: Vec<usize> = kept
         .keys()
         .copied()
         .filter(|&index| {
@@ -364,17 +412,17 @@ pub(super) fn decide(
             )
         })
         .collect();
-    for index in displaced {
+    for index in off {
         kept.remove(&index);
+        // Off the board or outside its region whoever its neighbours are;
+        // else the held part it now meets.
+        let fits =
+            placer::legal::is_legal(&tightest, &poses, index, poses[index], std::iter::empty());
         let by = changed_holds.iter().copied().find(|&hold| {
-            !placer::legal::is_legal(
-                &tightest,
-                &poses,
-                index,
-                poses[index],
-                std::iter::once(hold),
-            )
+            fits && placer::legal::conflict_kind(&tightest, &poses, index, poses[index], hold)
+                .is_some()
         });
+        displaced.insert(index, poses[index]);
         replaced.insert(
             index,
             match by {
@@ -403,6 +451,7 @@ pub(super) fn decide(
         }
         for (still_kept, other) in split {
             if kept.remove(&still_kept).is_some() {
+                displaced.remove(&still_kept);
                 replaced.insert(
                     still_kept,
                     format!(
@@ -420,11 +469,369 @@ pub(super) fn decide(
             .map(|(index, why)| KiCadReplacedPart {
                 part: lowered.references[index].clone(),
                 why,
+                moved_mm: None,
             })
             .collect(),
         held_by_request,
+        // A row's member moves with its row, by the placer.
+        displaced: displaced
+            .into_iter()
+            .filter(|(index, _)| {
+                !problem
+                    .constraints
+                    .followers
+                    .iter()
+                    .any(|follower| follower.part == *index || follower.leader == *index)
+            })
+            .collect(),
     }
 }
+
+/// The board's own outline: its top-level graphics on Edge.Cuts.
+fn is_edge_cut(item: &Expr) -> bool {
+    item.head().is_some_and(|head| head.starts_with("gr_"))
+        && form_atom(item, "layer", 1) == Some("Edge.Cuts")
+}
+
+/// The previous board's outline is the outline where the request gives
+/// none: an `outline` entry that leaves the size to the parts (an import's
+/// starter has `"outline": {}`), or no entry and a board without an
+/// outline. `board` then gets the previous board's Edge.Cuts graphics in
+/// place of its own and the constraints lose the entry (so nothing sizes
+/// the outline again). Returns whether it did.
+pub(super) fn take_previous_outline(
+    previous: &Expr,
+    board: &mut Expr,
+    constraints: &mut Option<KiCadConstraintsSource>,
+) -> bool {
+    let own = board.children().iter().any(is_edge_cut);
+    let given = match constraints {
+        Some(KiCadConstraintsSource::Inline(constraints)) => match &constraints.outline {
+            Some(outline) => {
+                !(outline.automatic()
+                    && outline.area_factor.is_none()
+                    && outline.aspect.is_none()
+                    && !outline.shrink
+                    && outline.cutouts.is_empty())
+            }
+            None => own,
+        },
+        // (Not read yet: the layout resolves a file before it plans.)
+        Some(_) => true,
+        None => own,
+    };
+    let cuts: Vec<Expr> = previous
+        .children()
+        .iter()
+        .filter(|item| is_edge_cut(item))
+        .cloned()
+        .collect();
+    if given || cuts.is_empty() {
+        return false;
+    }
+    let Expr::List(items) = board else {
+        return false;
+    };
+    let at = items.iter().position(is_edge_cut).unwrap_or(items.len());
+    items.retain(|item| !is_edge_cut(item));
+    let at = at.min(items.len());
+    items.splice(at..at, cuts);
+    if let Some(KiCadConstraintsSource::Inline(constraints)) = constraints {
+        constraints.outline = None;
+    }
+    true
+}
+
+/// `placer_config` without its entries on `"edge": "any"` (`None`: it has
+/// none).
+pub(super) fn without_any_edges(
+    placer_config: &KiCadBoardPlacerConfig,
+) -> Option<KiCadBoardPlacerConfig> {
+    let Some(KiCadConstraintsSource::Inline(constraints)) = &placer_config.constraints else {
+        return None;
+    };
+    if !constraints.edge.iter().any(|entry| entry.edge == "any") {
+        return None;
+    }
+    let mut free = placer_config.clone();
+    if let Some(KiCadConstraintsSource::Inline(constraints)) = &mut free.constraints {
+        constraints.edge.retain(|entry| entry.edge != "any");
+    }
+    Some(free)
+}
+
+/// A part on `"edge": "any"` that the previous board has (same footprint
+/// and side) stays at the edge it lies nearest to there: the entry gets
+/// that edge, so the placer's own choice (a placement without the entry,
+/// thrown away) cannot send a connector to another edge. `board` and
+/// `lowered` are the current board with the outline the layout will have,
+/// lowered without the entries on any edge (`without_any_edges`). Returns
+/// the edges given, by part.
+pub(super) fn keep_previous_edges(
+    previous: &Expr,
+    board: &Expr,
+    lowered: &crate::board_placer::LoweredPlacement,
+    placer_config: &mut KiCadBoardPlacerConfig,
+) -> BTreeMap<String, String> {
+    let mut chosen = BTreeMap::new();
+    let problem = &lowered.problem;
+    if problem.outline.len() < 3 {
+        return chosen;
+    }
+    let identities = RouteReuseIdentities::of(previous, board);
+    let old = footprints_by_reference(previous);
+    let new = footprints_by_reference(board);
+    let Some(KiCadConstraintsSource::Inline(constraints)) = &mut placer_config.constraints else {
+        return chosen;
+    };
+    for entry in constraints
+        .edge
+        .iter_mut()
+        .filter(|entry| entry.edge == "any" && entry.uuid.is_none())
+    {
+        let Some(index) = lowered
+            .references
+            .iter()
+            .position(|reference| *reference == entry.part)
+        else {
+            continue;
+        };
+        let (Some((identity, _)), Some((old_identity, Ok(at)))) = (
+            new.get(&entry.part),
+            identities
+                .previous_reference(&entry.part)
+                .and_then(|reference| old.get(reference)),
+        ) else {
+            continue;
+        };
+        if identity != old_identity {
+            continue;
+        }
+        let component = &problem.components[index];
+        let pose = placer::Pose {
+            position: [at[0], at[1]],
+            angle: at[2],
+        };
+        let edge = crate::board_placer::nearest_edge(
+            component.center(pose),
+            component.half_extent(pose.angle),
+            problem.bounds(),
+            &problem.constraints.sides,
+            0.0,
+        );
+        entry.edge = edge.to_string();
+        chosen.insert(entry.part.clone(), edge.to_string());
+    }
+    chosen
+}
+
+/// The pose nearest to `start` at which part `index` is legal among
+/// `others` (`problem` at the level `decide` judges collisions at): at
+/// `start` itself where that is legal, else on the placer's grid around
+/// it, at the start's angle where the part may still take it and at any
+/// angle it may take else (turned about its body's centre).
+fn nearest_legal(
+    problem: &placer::Problem,
+    poses: &[placer::Pose],
+    index: usize,
+    start: placer::Pose,
+    others: &[usize],
+) -> Option<placer::Pose> {
+    let component = &problem.components[index];
+    let legal = |pose: placer::Pose| {
+        placer::legal::is_legal(problem, poses, index, pose, others.iter().copied())
+    };
+    let same =
+        |angle: f64| ((angle - start.angle + 180.0).rem_euclid(360.0) - 180.0).abs() <= 1.0e-6;
+    let angles: Vec<f64> = if component.angle_options.iter().copied().any(same) {
+        vec![start.angle]
+    } else {
+        component.angle_options.clone()
+    };
+    let center = component.center(start);
+    let step = problem.grid.max(0.01);
+    let bounds = problem.bounds();
+    let reach = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
+    let rings = (reach / step).ceil() as i64;
+    let mut best: Option<(f64, placer::Pose)> = None;
+    for angle in angles {
+        let origin = component.position_for_center(center, angle);
+        let at = |dx: i64, dy: i64| placer::Pose {
+            position: [origin[0] + dx as f64 * step, origin[1] + dy as f64 * step],
+            angle,
+        };
+        if legal(at(0, 0)) {
+            return Some(at(0, 0));
+        }
+        // Rings of growing Chebyshev distance; a ring's nearest spot is
+        // its distance away, so the search ends once that passes the best.
+        for ring in 1..=rings {
+            if best.is_some_and(|(distance, _)| distance < ring as f64 * step) {
+                break;
+            }
+            let mut spots: Vec<(i64, i64)> = Vec::with_capacity(8 * ring as usize);
+            for along in -ring..=ring {
+                spots.extend([(along, -ring), (along, ring)]);
+                if along.abs() < ring {
+                    spots.extend([(-ring, along), (ring, along)]);
+                }
+            }
+            spots.sort_by_key(|(dx, dy)| (dx * dx + dy * dy, *dy, *dx));
+            for (dx, dy) in spots {
+                let distance = (dx as f64).hypot(dy as f64) * step;
+                if best.is_some_and(|(least, _)| least <= distance) {
+                    break;
+                }
+                if legal(at(dx, dy)) {
+                    best = Some((distance, at(dx, dy)));
+                    break;
+                }
+            }
+        }
+    }
+    best.map(|(_, pose)| pose)
+}
+
+/// Moves the parts that only lost their place (`Decision::displaced`) to
+/// the nearest pose that is legal among the parts that stay: the kept
+/// ones, the request's holds, the copper that stays (`lowered` has it as
+/// keep-outs for pads) and the parts settled before, the largest first.
+/// A part that finds no pose, or whose nearest pose misses a constraint,
+/// is left to the placer. Returns the poses, by part.
+pub(super) fn settle(
+    lowered: &crate::board_placer::LoweredPlacement,
+    decision: &Decision,
+) -> BTreeMap<usize, placer::Pose> {
+    let mut problem = lowered.problem.clone();
+    last_level(&lowered.problem).apply(&mut problem);
+    let count = lowered.references.len().min(problem.components.len());
+    let mut poses = problem.poses.clone();
+    for (&index, &pose) in &decision.kept {
+        poses[index] = pose;
+    }
+    // Every part but the ones without a pose yet.
+    let placed_anew: BTreeSet<usize> = (0..count)
+        .filter(|index| {
+            decision
+                .replaced
+                .iter()
+                .any(|part| part.part == lowered.references[*index])
+        })
+        .collect();
+    let mut others: Vec<usize> = (0..problem.components.len())
+        .filter(|index| !placed_anew.contains(index))
+        .collect();
+    let mut order: Vec<usize> = decision
+        .displaced
+        .keys()
+        .copied()
+        .filter(|index| placed_anew.contains(index) && !problem.components[*index].fixed)
+        .collect();
+    order.sort_by(|a, b| {
+        let area = |index: &usize| {
+            let size = problem.components[*index].body_size;
+            size[0] * size[1]
+        };
+        area(b).total_cmp(&area(a)).then(a.cmp(b))
+    });
+    let mut settled = BTreeMap::new();
+    for index in order {
+        if let Some(pose) =
+            nearest_legal(&problem, &poses, index, decision.displaced[&index], &others)
+        {
+            poses[index] = pose;
+            others.push(index);
+            settled.insert(index, pose);
+        }
+    }
+    // A settled pose that misses a constraint of the request is the
+    // placer's to find.
+    if !settled.is_empty() {
+        for status in report::constraints_at(lowered, &poses, None) {
+            if status.requirement_satisfied() {
+                continue;
+            }
+            if let Some(index) = (0..count).find(|index| lowered.references[*index] == status.part)
+            {
+                settled.remove(&index);
+            }
+        }
+    }
+    settled
+}
+
+/// The parts of `board` (the returned continued board) that are not where
+/// `previous` has them, the farthest first, each with why: the plan's
+/// reason for a part that did not keep its pose, the request for a part
+/// it holds.
+pub(super) fn moved_parts(
+    previous: &Expr,
+    board: &Expr,
+    report: &KiCadIncrementalReuse,
+) -> Vec<KiCadMovedPart> {
+    let identities = RouteReuseIdentities::of(previous, board);
+    let old = footprints_by_reference(previous);
+    let mut moved: Vec<KiCadMovedPart> = footprints_by_reference(board)
+        .into_iter()
+        .filter_map(|(reference, (_, at))| {
+            let at = at.ok()?;
+            let (_, before) = old.get(identities.previous_reference(&reference)?)?;
+            let before = before.as_ref().ok()?;
+            let distance_mm = (at[0] - before[0]).hypot(at[1] - before[1]);
+            let turned = ((at[2] - before[2] + 180.0).rem_euclid(360.0) - 180.0).abs() > 1.0e-6;
+            (distance_mm > 1.0e-6 || turned).then(|| KiCadMovedPart {
+                why: report
+                    .replaced
+                    .iter()
+                    .find(|part| part.part == reference)
+                    .map_or_else(
+                        || "the request holds it there".to_string(),
+                        |part| part.why.clone(),
+                    ),
+                part: reference,
+                distance_mm,
+                turned,
+            })
+        })
+        .collect();
+    moved.sort_by(|a, b| {
+        b.distance_mm
+            .total_cmp(&a.distance_mm)
+            .then_with(|| a.part.cmp(&b.part))
+    });
+    moved
+}
+
+/// The verdict's line on what a continued board changed against the
+/// previous one (`None`: every part is where it was): how many parts are
+/// elsewhere, the farthest first with distance and why.
+pub fn moved_line(report: &KiCadIncrementalReuse) -> Option<String> {
+    if report.status != "accepted" || report.moved.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = report
+        .moved
+        .iter()
+        .map(|part| {
+            format!(
+                "{} {:.1} mm{} ({})",
+                part.part,
+                part.distance_mm,
+                if part.turned { ", turned" } else { "" },
+                part.why
+            )
+        })
+        .collect();
+    Some(format!(
+        "{MOVED_LINE} {} part(s), every other part is where the previous board has it: {}",
+        report.moved.len(),
+        parts.join("; ")
+    ))
+}
+
+/// How `moved_line` starts. (`next_lines` gives it no rank of its own: it
+/// is printed among the first lines, where the verdict's own are.)
+const MOVED_LINE: &str = "--reuse-routes moved";
 
 /// The previous board's copper as the placer keeps the pads of the parts
 /// placed anew off it (`KiCadBoardPlacerConfig::kept_copper`): on the
@@ -578,6 +985,34 @@ pub(super) fn plan(
     router_config: &KiCadBoardRouterConfig,
     prior: &Path,
 ) -> Result<Result<Plan, KiCadIncrementalReuse>, String> {
+    let name = output_directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "layout".into());
+    let input = output_directory.with_file_name(format!("{name}.reuse-input"));
+    let planned = plan_in(
+        source_directory,
+        board_id,
+        &input,
+        config,
+        router_config,
+        prior,
+    );
+    if !matches!(planned, Ok(Ok(_))) {
+        let _ = fs::remove_dir_all(&input);
+    }
+    planned
+}
+
+/// `plan`, with the copy of the project it makes at `input`.
+fn plan_in(
+    source_directory: &Path,
+    board_id: &str,
+    input: &Path,
+    config: &KiCadBoardLayoutConfig,
+    router_config: &KiCadBoardRouterConfig,
+    prior: &Path,
+) -> Result<Result<Plan, KiCadIncrementalReuse>, String> {
     let skipped = |reason: String, decision: Option<&Decision>| KiCadIncrementalReuse {
         status: "skipped".into(),
         reason: Some(reason),
@@ -585,6 +1020,9 @@ pub(super) fn plan(
         moved_to_previous: 0,
         held_by_request: decision.map_or(0, |decision| decision.held_by_request),
         replaced: Vec::new(),
+        outline: None,
+        edges: BTreeMap::new(),
+        moved: Vec::new(),
         work_seconds: 0.0,
         decision: None,
         compared: None,
@@ -593,75 +1031,65 @@ pub(super) fn plan(
         .map_err(crate::exit::input_error)?
         .board;
     let board_settings = router_config.with_board_settings(source_directory, board_id)?;
-    let placer_config = layout_placer_config(config, board_settings.as_ref(), source_directory)?;
-    let prepared =
-        crate::board_placer::prepare_board(source_directory, board_id, &placer_config, None)?;
+    let mut placer_config =
+        layout_placer_config(config, board_settings.as_ref(), source_directory)?;
     let source_board = source_directory.join(format!("{board_id}.kicad_pcb"));
     let text = fs::read_to_string(&source_board)
         .map_err(|error| format!("failed to read {}: {error}", source_board.display()))?;
     let mut board = crate::canonical_order::parse_board(&text)?;
+    // The previous board is the state the request starts from: its outline
+    // where the request gives none, its edges for the parts on any edge.
+    let outline_taken =
+        take_previous_outline(&previous, &mut board, &mut placer_config.constraints);
+    // The copy of the project the attempt lays out.
+    if input.exists() {
+        fs::remove_dir_all(input)
+            .map_err(|error| format!("failed to clear {}: {error}", input.display()))?;
+    }
+    copy_directory_tree(source_directory, input)?;
+    let input_board = input.join(format!("{board_id}.kicad_pcb"));
+    let write = |board: &Expr| {
+        fs::write(&input_board, format!("{}\n", encode(board)))
+            .map_err(|error| format!("failed to write the reuse input board: {error}"))
+    };
+    let mut rewritten = outline_taken;
+    if outline_taken {
+        write(&board)?;
+    }
+    let edges = match without_any_edges(&placer_config) {
+        Some(free) => {
+            let free = crate::board_placer::prepare_board(input, board_id, &free, None)?;
+            keep_previous_edges(&previous, &free.pcb, &free.lowered, &mut placer_config)
+        }
+        None => BTreeMap::new(),
+    };
+    let prepared = crate::board_placer::prepare_board(input, board_id, &placer_config, None)?;
+    let outline = outline_taken.then(|| {
+        let bounds = prepared.lowered.problem.bounds();
+        format!(
+            "the previous board's, {:.1} x {:.1} mm (the constraints give none)",
+            bounds[2] - bounds[0],
+            bounds[3] - bounds[1]
+        )
+    });
     // (The board as the placer lowers it: a part the request's `back` or
     // `front` flips is on another side than before, and keeps no pose.)
-    let decision = decide(&previous, &prepared.pcb, &prepared.lowered);
+    let mut decision = decide(&previous, &prepared.pcb, &prepared.lowered);
     if decision.kept.is_empty() {
         return Ok(Err(skipped(
             "no part of the current board can keep its pose on the previous board".into(),
             Some(&decision),
         )));
     }
-    // The kept parts at their previous poses, in a copy of the project.
-    let mut moved_to_previous = 0;
-    {
-        let mut footprints = footprint_items(&mut board)?;
-        if footprints.len() > prepared.lowered.references.len() {
-            return Ok(Err(skipped(
-                "the board's footprints could not be matched to the placer's parts".into(),
-                Some(&decision),
-            )));
-        }
-        for (&index, &pose) in &decision.kept {
-            let Some(footprint) = footprints.get_mut(index) else {
-                continue;
-            };
-            if footprint_reference(footprint).as_deref()
-                != Some(prepared.lowered.references[index].as_str())
-            {
-                return Ok(Err(skipped(
-                    "the board's footprints could not be matched to the placer's parts".into(),
-                    Some(&decision),
-                )));
-            }
-            let at = form_at(footprint)?;
-            let current = placer::Pose {
-                position: [at[0], at[1]],
-                angle: at[2],
-            };
-            if !same_pose(current, pose) {
-                write_footprint_pose(footprint, pose)?;
-                moved_to_previous += 1;
-            }
-        }
+    if prepared.lowered.references.len() < footprint_items(&mut board)?.len() {
+        return Ok(Err(skipped(
+            "the board's footprints could not be matched to the placer's parts".into(),
+            Some(&decision),
+        )));
     }
-    let name = output_directory
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "layout".into());
-    let input = output_directory.with_file_name(format!("{name}.reuse-input"));
-    if input.exists() {
-        fs::remove_dir_all(&input)
-            .map_err(|error| format!("failed to clear {}: {error}", input.display()))?;
-    }
-    copy_directory_tree(source_directory, &input)?;
-    if moved_to_previous > 0 {
-        fs::write(
-            input.join(format!("{board_id}.kicad_pcb")),
-            format!("{}\n", encode(&board)),
-        )
-        .map_err(|error| format!("failed to write the reuse input board: {error}"))?;
-    }
-    // The copper that stays, which the pads of the parts placed anew
-    // keep off: judged with the board's pads where the request has them
-    // and without the parts placed anew.
+    // The copper that stays, which the pads of the parts that move keep
+    // off: judged with the board's pads where the request has them and
+    // without those parts.
     let replaced: BTreeSet<&str> = decision
         .replaced
         .iter()
@@ -744,9 +1172,74 @@ pub(super) fn plan(
         let clearance = placer_config.copper_clearance_mm.unwrap_or(0.2);
         config.placer.kept_copper = kept_copper(&previous, &pads, &zones, clearance);
     }
+    drop(replaced);
+    // The parts that only lost their place move the least that resolves
+    // it, among the parts and the copper that stay; the placer then holds
+    // them as it holds the kept ones.
+    let mut settled = BTreeMap::new();
+    if !decision.displaced.is_empty() {
+        let mut with_copper = placer_config.clone();
+        with_copper.kept_copper = config.placer.kept_copper.clone();
+        let lowered = lower_placement(&prepared.pcb, &with_copper);
+        // (The kept copper's keep-outs come after the board's parts.)
+        if let Ok(lowered) = lowered
+            && lowered.references.starts_with(&prepared.lowered.references)
+        {
+            settled = settle(&lowered, &decision);
+        }
+    }
+    for (index, pose) in &settled {
+        let reference = &prepared.lowered.references[*index];
+        let from = decision.displaced[index];
+        let distance =
+            (pose.position[0] - from.position[0]).hypot(pose.position[1] - from.position[1]);
+        if let Some(part) = decision
+            .replaced
+            .iter_mut()
+            .find(|part| part.part == *reference)
+        {
+            part.moved_mm = Some(distance);
+        }
+    }
+    // The kept parts at their previous poses and the settled ones at
+    // theirs, in the copy of the project.
+    let mut moved_to_previous = 0;
+    {
+        let mut footprints = footprint_items(&mut board)?;
+        for (&index, &pose) in decision.kept.iter().chain(&settled) {
+            let Some(footprint) = footprints.get_mut(index) else {
+                continue;
+            };
+            if footprint_reference(footprint).as_deref()
+                != Some(prepared.lowered.references[index].as_str())
+            {
+                return Ok(Err(skipped(
+                    "the board's footprints could not be matched to the placer's parts".into(),
+                    Some(&decision),
+                )));
+            }
+            let at = form_at(footprint)?;
+            let current = placer::Pose {
+                position: [at[0], at[1]],
+                angle: at[2],
+            };
+            if !same_pose(current, pose) {
+                write_footprint_pose(footprint, pose)?;
+                moved_to_previous += usize::from(decision.kept.contains_key(&index));
+                rewritten = true;
+            }
+        }
+    }
+    if rewritten {
+        write(&board)?;
+    }
+    if outline_taken || !edges.is_empty() {
+        config.placer.constraints = placer_config.constraints.clone();
+    }
     config.placer.kept_poses = decision
         .kept
         .keys()
+        .chain(settled.keys())
         .map(|index| prepared.lowered.references[*index].clone())
         .collect();
     config.incremental_reuse = Some(KiCadIncrementalReuse {
@@ -756,28 +1249,63 @@ pub(super) fn plan(
         moved_to_previous,
         held_by_request: decision.held_by_request,
         replaced: decision.replaced,
+        outline,
+        edges,
+        moved: Vec::new(),
         work_seconds: 0.0,
         decision: None,
         compared: None,
     });
-    Ok(Ok(Plan { input, config }))
+    Ok(Ok(Plan {
+        input: input.to_path_buf(),
+        config,
+    }))
 }
 
-/// The log line of a decision: what is kept and what is placed anew, the
-/// first parts with why.
+/// The log line of a decision: what is kept, what moves to the nearest
+/// free place and what is placed anew, the first parts with why; before
+/// it, what the previous board gave the request (outline, edges).
 pub(super) fn decision_line(report: &KiCadIncrementalReuse) -> String {
     let shown: Vec<String> = report
         .replaced
         .iter()
         .take(8)
-        .map(|part| format!("{} ({})", part.part, part.why))
+        .map(|part| match part.moved_mm {
+            Some(distance) => format!("{} ({}; moved {distance:.2} mm)", part.part, part.why),
+            None => format!("{} ({})", part.part, part.why),
+        })
         .collect();
+    let settled = report
+        .replaced
+        .iter()
+        .filter(|part| part.moved_mm.is_some())
+        .count();
+    let mut start = String::new();
+    if let Some(outline) = &report.outline {
+        start.push_str(&format!("layout: reuse: the outline is {outline}\n"));
+    }
+    if !report.edges.is_empty() {
+        start.push_str(&format!(
+            "layout: reuse: parts on any edge stay at the previous board's: {}\n",
+            report
+                .edges
+                .iter()
+                .map(|(part, edge)| format!("{part} {edge}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     format!(
-        "layout: reuse: {} part(s) keep their previous poses ({} of them moved back to them), {} held by the request, {} placed anew{}{}",
+        "{start}layout: reuse: {} part(s) keep their previous poses ({} of them moved back to them), {} held by the request, {}{} placed anew{}{}",
         report.kept_poses,
         report.moved_to_previous,
         report.held_by_request,
-        report.replaced.len(),
+        if settled > 0 {
+            format!("{settled} moved to the nearest free place, ")
+        } else {
+            String::new()
+        },
+        report.replaced.len() - settled,
         if shown.is_empty() {
             String::new()
         } else {
@@ -920,6 +1448,283 @@ mod tests {
         assert_eq!(why.len(), 2);
     }
 
+    /// The trial of 2026-11-30, finding 1: the import project (its own
+    /// draft outline, `"outline": {}`) continued a board of another size.
+    #[test]
+    fn the_previous_outline_is_the_outline_where_the_request_gives_none() {
+        let previous = parse(BOARD).unwrap();
+        let import = BOARD.replace("(end 30 20)", "(end 60 50)");
+        let taken = |board: &str, brief: &str| {
+            let mut board = parse(board).unwrap();
+            let mut constraints = config(brief).constraints;
+            let taken = take_previous_outline(&previous, &mut board, &mut constraints);
+            let Some(KiCadConstraintsSource::Inline(constraints)) = constraints else {
+                panic!("inline constraints");
+            };
+            (taken, encode(&board), constraints.outline.is_some())
+        };
+        // Sized from the parts: the previous board's, and nothing sizes it.
+        let (took, board, entry) = taken(&import, r#"{"version": 1, "outline": {}}"#);
+        assert!(took && !entry);
+        assert!(board.contains("(end 30 20)") && !board.contains("(end 60 50)"));
+        // A size, a factor or `shrink` is the request's.
+        for brief in [
+            r#"{"version": 1, "outline": {"width": 40, "height": 30}}"#,
+            r#"{"version": 1, "outline": {"area_factor": 3}}"#,
+            r#"{"version": 1, "outline": {"shrink": true}}"#,
+        ] {
+            let (took, board, entry) = taken(&import, brief);
+            assert!(!took && entry, "{brief}");
+            assert!(board.contains("(end 60 50)"));
+        }
+        // No entry: the board's own outline, or the previous one where it
+        // has none.
+        let (took, board, _) = taken(&import, r#"{"version": 1}"#);
+        assert!(!took && board.contains("(end 60 50)"));
+        let bare = BOARD.replace(
+            r#"(gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts"))"#,
+            "",
+        );
+        let (took, board, _) = taken(&bare, r#"{"version": 1}"#);
+        assert!(took && board.contains("(end 30 20)"));
+    }
+
+    /// Finding 2: J1 on `"edge": "any"` went from the bottom edge to the
+    /// top (`its previous angle 0 is not allowed now`), 78.8 mm.
+    #[test]
+    fn a_part_on_any_edge_stays_at_the_edge_the_previous_board_has_it_at() {
+        // The previous board has SW1 at the bottom edge; the input (an
+        // import) has it near the top left.
+        let previous = parse(&BOARD.replace("(at 25 15)", "(at 25 18.5)")).unwrap();
+        let current = parse(&BOARD.replace("(at 25 15)", "(at 3 3)")).unwrap();
+        let mut placer = config(
+            r#"{"version": 1, "edge": [{"part": "SW1", "edge": "any"},
+                                        {"part": "C9", "edge": "any"}]}"#,
+        );
+        let free = without_any_edges(&placer).unwrap();
+        let lowered = lower_placement(&current, &free).unwrap();
+        let edges = keep_previous_edges(&previous, &current, &lowered, &mut placer);
+        // (C9 is on neither board: its entry stays the placer's to choose.)
+        assert_eq!(edges, BTreeMap::from([("SW1".into(), "bottom".into())]));
+        let Some(KiCadConstraintsSource::Inline(constraints)) = &placer.constraints else {
+            panic!("inline constraints");
+        };
+        assert_eq!(constraints.edge[0].edge, "bottom");
+        assert_eq!(constraints.edge[1].edge, "any");
+        assert!(without_any_edges(&config(r#"{"version": 1}"#)).is_none());
+    }
+
+    /// The change request as the cookbook writes it, with the import's
+    /// project: the plan's project has the previous board's outline and
+    /// poses, and the constraints the layout runs with size no outline
+    /// and choose no edge.
+    #[test]
+    fn a_plan_starts_from_the_previous_board_whatever_project_the_request_gives() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "pcb-maker-reuse-plan-{}-{nonce}",
+            std::process::id()
+        ));
+        let source = root.join("import");
+        fs::create_dir_all(&source).unwrap();
+        // The previous board: SW1 at the bottom edge. The import: its own
+        // outline, the parts where a netlist put them.
+        let previous = root.join("previous.kicad_pcb");
+        fs::write(&previous, BOARD.replace("(at 25 15)", "(at 25 18.5)")).unwrap();
+        fs::write(
+            source.join("board.kicad_pcb"),
+            BOARD
+                .replace("(end 30 20)", "(end 60 50)")
+                .replace("(at 25 15)", "(at 40 6)")
+                .replace("(at 12 10)", "(at 33 33)"),
+        )
+        .unwrap();
+        let config = KiCadBoardLayoutConfig {
+            placer: config(
+                r#"{"version": 1, "move_all": true, "outline": {},
+                    "edge": [{"part": "SW1", "edge": "any"}],
+                    "place": [{"part": "C2", "x": 21, "y": 10, "origin": "absolute"}]}"#,
+            ),
+            reuse_routes: Some(previous.clone()),
+            ..KiCadBoardLayoutConfig::default()
+        };
+        let router = KiCadBoardRouterConfig {
+            default_rules: Some(crate::KiCadConnectionRoutingRules {
+                trace_width_mm: 0.2,
+                clearance_mm: 0.2,
+                via_size_mm: 0.6,
+                via_drill_mm: 0.3,
+            }),
+            ..KiCadBoardRouterConfig::default()
+        };
+        let planned = plan(
+            &source,
+            "board",
+            &root.join("out"),
+            &config,
+            &router,
+            &previous,
+        );
+        let board = fs::read_to_string(root.join("out.reuse-input/board.kicad_pcb"));
+        fs::remove_dir_all(&root).ok();
+        let plan = planned.unwrap().ok().expect("a plan");
+        let report = plan.config.incremental_reuse.as_ref().unwrap();
+        assert_eq!(
+            report.outline.as_deref(),
+            Some("the previous board's, 30.0 x 20.0 mm (the constraints give none)")
+        );
+        assert_eq!(
+            report.edges,
+            BTreeMap::from([("SW1".into(), "bottom".into())])
+        );
+        assert_eq!(
+            (
+                report.kept_poses,
+                report.moved_to_previous,
+                report.held_by_request
+            ),
+            (5, 2, 1)
+        );
+        assert!(report.replaced.is_empty(), "{:?}", report.replaced);
+        let board = board.unwrap();
+        assert!(board.contains("(end 30 20)") && !board.contains("(end 60 50)"));
+        let poses = footprints_by_reference(&parse(&board).unwrap());
+        assert_eq!(poses["SW1"].1, Ok([25.0, 18.5, 0.0]));
+        assert_eq!(poses["C1"].1, Ok([12.0, 10.0, 0.0]));
+        let Some(KiCadConstraintsSource::Inline(constraints)) = &plan.config.placer.constraints
+        else {
+            panic!("inline constraints");
+        };
+        assert!(constraints.outline.is_none());
+        assert_eq!(constraints.edge[0].edge, "bottom");
+        assert_eq!(
+            plan.config.placer.kept_poses,
+            ["U1", "C1", "C3", "C4", "SW1"]
+        );
+    }
+
+    /// Finding 1's line: 13 parts off the import's outline were each
+    /// `(J2 is now where it was)`, up to 60 mm from J2.
+    #[test]
+    fn a_pose_off_the_board_is_not_blamed_on_a_held_part() {
+        // (The input has the parts on its board: the placer holds a part
+        // that lies off the board where it is.)
+        let current = BOARD
+            .replace("(end 30 20)", "(end 19 20)")
+            .replace("(at 20 10)", "(at 12 5)")
+            .replace("(at 25 15)", "(at 16 16)");
+        let brief = r#"{"version": 1,
+            "place": [{"part": "SW1", "x": 3, "y": 3, "origin": "absolute"}]}"#;
+        let (kept, replaced) = decided(BOARD, &current, brief);
+        assert_eq!(kept, ["U1", "C1", "C3", "C4"]);
+        assert_eq!(
+            replaced,
+            [(
+                "C2".to_string(),
+                "its previous pose is off the board or outside its region now".to_string()
+            )]
+        );
+    }
+
+    /// Finding 2: mounting hole H3 moved 67 mm because J2, moved 4 mm,
+    /// came to lie on it; a resistor with another footprint moved 6.8 mm.
+    #[test]
+    fn a_part_that_lost_its_place_moves_the_least_that_resolves_it() {
+        let brief = r#"{"version": 1,
+            "place": [{"part": "SW1", "x": 20, "y": 10, "origin": "absolute"}]}"#;
+        let current = BOARD.replace(
+            r#"(footprint "cap" (layer "F.Cu") (at 7 15)"#,
+            r#"(footprint "cap_0603" (layer "F.Cu") (at 7 15)"#,
+        );
+        let previous = parse(BOARD).unwrap();
+        let current = parse(&current).unwrap();
+        let lowered = lower_placement(&current, &config(brief)).unwrap();
+        let decision = decide(&previous, &current, &lowered);
+        let index = |name: &str| lowered.references.iter().position(|r| r == name).unwrap();
+        let (c2, c4) = (index("C2"), index("C4"));
+        assert_eq!(
+            decision.displaced.keys().copied().collect::<Vec<_>>(),
+            [c2, c4]
+        );
+        let settled = settle(&lowered, &decision);
+        // C4 (another footprint, the same pads) is legal where it was.
+        assert_eq!(settled[&c4].position, [7.0, 15.0]);
+        // C2 goes beside SW1, no farther than their bodies need, and is
+        // legal there among all the others.
+        let moved = (settled[&c2].position[0] - 20.0).hypot(settled[&c2].position[1] - 10.0);
+        assert!(moved > 0.5 && moved < 2.5, "{:?}", settled[&c2]);
+        let mut tightest = lowered.problem.clone();
+        last_level(&lowered.problem).apply(&mut tightest);
+        let mut poses = tightest.poses.clone();
+        poses[c2] = settled[&c2];
+        assert!(placer::legal::is_legal(
+            &tightest,
+            &poses,
+            c2,
+            poses[c2],
+            (0..poses.len()).filter(|other| *other != c2),
+        ));
+        // No pose a grid step nearer to where it was is legal.
+        let step = tightest.grid;
+        let nearer = (-30..=30)
+            .flat_map(|dx| (-30..=30).map(move |dy| (dx as f64 * step, dy as f64 * step)))
+            .filter(|(dx, dy)| dx.hypot(*dy) < moved - 1.0e-9)
+            .any(|(dx, dy)| {
+                let pose = placer::Pose {
+                    position: [20.0 + dx, 10.0 + dy],
+                    angle: 0.0,
+                };
+                placer::legal::is_legal(
+                    &tightest,
+                    &poses,
+                    c2,
+                    pose,
+                    (0..poses.len()).filter(|other| *other != c2),
+                )
+            });
+        assert!(!nearer);
+    }
+
+    #[test]
+    fn the_parts_that_moved_are_named_the_farthest_first_with_why() {
+        let previous = parse(BOARD).unwrap();
+        let board = parse(&BOARD.replace("(at 25 15)", "(at 20 10)").replace(
+            "(at 20 10)\n        (property \"Reference\" \"C2\")",
+            "(at 21.5 10 90)\n        (property \"Reference\" \"C2\")",
+        ))
+        .unwrap();
+        let mut report = KiCadIncrementalReuse {
+            status: "accepted".into(),
+            reason: None,
+            kept_poses: 4,
+            moved_to_previous: 0,
+            held_by_request: 1,
+            replaced: vec![KiCadReplacedPart {
+                part: "C2".into(),
+                why: "SW1 is now where it was".into(),
+                moved_mm: Some(1.5),
+            }],
+            outline: None,
+            edges: BTreeMap::new(),
+            moved: Vec::new(),
+            work_seconds: 0.0,
+            decision: None,
+            compared: None,
+        };
+        assert_eq!(moved_line(&report), None);
+        report.moved = moved_parts(&previous, &board, &report);
+        assert_eq!(
+            moved_line(&report).unwrap(),
+            "--reuse-routes moved 2 part(s), every other part is where the previous board has it: SW1 7.1 mm (the request holds it there); C2 1.5 mm, turned (SW1 is now where it was)"
+        );
+        // A board laid out from nothing has no such line.
+        report.status = "fallback".into();
+        assert_eq!(moved_line(&report), None);
+    }
+
     #[test]
     fn kept_copper_keeps_the_pads_of_parts_placed_anew_off_other_nets_tracks() {
         // A track of another net and a via where the cap would otherwise
@@ -1005,7 +1810,11 @@ mod tests {
             replaced: vec![KiCadReplacedPart {
                 part: "Y1".into(),
                 why: "its previous pose misses `near` to U3 (4.100 mm)".into(),
+                moved_mm: None,
             }],
+            outline: None,
+            edges: BTreeMap::new(),
+            moved: Vec::new(),
             work_seconds: 0.0,
             decision: None,
             compared: None,
@@ -1013,6 +1822,43 @@ mod tests {
         assert_eq!(
             decision_line(&report),
             "layout: reuse: 75 part(s) keep their previous poses (0 of them moved back to them), 21 held by the request, 1 placed anew: Y1 (its previous pose misses `near` to U3 (4.100 mm))"
+        );
+    }
+
+    #[test]
+    fn the_decision_says_what_the_previous_board_gave_and_what_moved_the_least() {
+        let report = KiCadIncrementalReuse {
+            status: "planned".into(),
+            reason: None,
+            kept_poses: 117,
+            moved_to_previous: 117,
+            held_by_request: 1,
+            replaced: vec![
+                KiCadReplacedPart {
+                    part: "H3".into(),
+                    why: "J2 is now where it was".into(),
+                    moved_mm: Some(1.3),
+                },
+                KiCadReplacedPart {
+                    part: "U9".into(),
+                    why: "not on the previous board".into(),
+                    moved_mm: None,
+                },
+            ],
+            outline: Some(
+                "the previous board's, 84.5 x 56.5 mm (the constraints give none)".into(),
+            ),
+            edges: BTreeMap::from([("J1".into(), "bottom".into()), ("J5".into(), "left".into())]),
+            moved: Vec::new(),
+            work_seconds: 0.0,
+            decision: None,
+            compared: None,
+        };
+        assert_eq!(
+            decision_line(&report),
+            "layout: reuse: the outline is the previous board's, 84.5 x 56.5 mm (the constraints give none)\n\
+             layout: reuse: parts on any edge stay at the previous board's: J1 bottom, J5 left\n\
+             layout: reuse: 117 part(s) keep their previous poses (117 of them moved back to them), 1 held by the request, 1 moved to the nearest free place, 1 placed anew: H3 (J2 is now where it was; moved 1.30 mm); U9 (not on the previous board)"
         );
     }
 

@@ -34,6 +34,7 @@ pub use self::decoupling::{
     decoupling_at_ic_line, decoupling_at_ics, measure_decoupling_seats,
     measure_decoupling_seats_at,
 };
+pub use self::edges::nearest_edge;
 pub use self::exits::closed_pad_reason;
 pub use self::exits::pad_exits_settings;
 pub use self::exits::propose_rule_area_pad_move;
