@@ -2605,3 +2605,145 @@ fn the_fallbacks_work_adds_to_the_stub_repairs() {
         "{after_repair} {alone}"
     );
 }
+
+/// Rules of a fine ball grid: 0.1 mm tracks and clearance.
+fn fine_config() -> KiCadBoardRouterConfig {
+    KiCadBoardRouterConfig {
+        default_rules: Some(KiCadConnectionRoutingRules {
+            trace_width_mm: 0.1,
+            clearance_mm: 0.1,
+            via_size_mm: 0.4,
+            via_drill_mm: 0.2,
+        }),
+        ..KiCadBoardRouterConfig::default()
+    }
+}
+
+/// A pair on two balls of a grid, one behind the other from the grid's
+/// edge (0.65 mm pitch, 0.3 mm balls): no straight stub leaves the ball
+/// behind, so the link carries a stub with one bend through the gap beside
+/// the front ball, the run's line beside the pads' middle.
+#[test]
+fn a_ball_behind_another_leaves_by_a_bent_stub_through_the_gap() {
+    let mut balls = String::new();
+    for row in 0..3 {
+        for column in 0..3 {
+            let net = match (row, column) {
+                (0, 1) => "/D+".to_string(),
+                (1, 1) => "/D-".to_string(),
+                _ => format!("/B{row}{column}"),
+            };
+            balls.push_str(&format!(
+                "    (pad \"{row}{column}\" smd circle (at {} {}) (size 0.3 0.3) (layers \"F.Cu\") (net \"{net}\"))\n",
+                column as f64 * 0.65 - 0.65,
+                row as f64 * 0.65 - 0.65,
+            ));
+        }
+    }
+    let board_text = format!(
+        r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6)) (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))
+  (footprint "test" (layer "F.Cu") (at 20 20)
+    (property "Reference" "U1" (at 0 -2) (layer "F.SilkS"))
+{balls})
+  (footprint "test" (layer "F.Cu") (at 20 8)
+    (property "Reference" "J1" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd rect (at -0.25 0) (size 0.3 1) (layers "F.Cu") (net "/D+"))
+    (pad "2" smd rect (at 0.25 0) (size 0.3 1) (layers "F.Cu") (net "/D-"))))
+"#
+    );
+    let pcb = parse(&board_text).unwrap();
+    let config = fine_config();
+    let mut board = lower(&pcb, &config, true).unwrap().board;
+    plan_pairs(&mut board, &config);
+    let plan = plan_of(&board).unwrap();
+    assert_eq!(plan.links.len(), 1, "{:?}", plan.entries);
+    let link = &plan.links[0];
+    let end = (0..2)
+        .find(|&end| link.pads[end][0][1] > 15.0)
+        .expect("an end at the grid");
+    assert!(link.fixed[end], "the link carries the grid end's stubs");
+    // The front ball's stub is straight; the one behind bends into the
+    // gap beside the front ball (0.325 mm from its column) and runs out
+    // along the run.
+    assert!(link.knees[end][0].is_none());
+    let knee = link.knees[end][1].expect("a bend in the stub of the ball behind");
+    let stub_end = link.ends[end][1];
+    assert!(
+        knee[1] > 19.35 && stub_end[1] < 19.35,
+        "{knee:?} {stub_end:?}"
+    );
+    // Where its second piece passes the front row (y 19.35): 0.3 to
+    // 0.35 mm from the front ball's column, clear of both balls.
+    let along = (19.35 - knee[1]) / (stub_end[1] - knee[1]);
+    let x = knee[0] + along * (stub_end[0] - knee[0]);
+    assert!(
+        (0.3 - 1.0e-6..=0.35 + 1.0e-6).contains(&(x - 20.0).abs()),
+        "{knee:?} {stub_end:?}"
+    );
+    // The pads' order matches the connector's: no crossed end.
+    assert!(!link.crossed);
+}
+
+/// A part a pair passes through on one pad row (its other pads behind
+/// the row): the link toward the part behind it would leave on the row's
+/// open side and turn back round the part, across the other link. It
+/// makes no run; the link on the open side is planned.
+#[test]
+fn a_launch_does_not_lead_away_from_its_links_other_end() {
+    // U1's row: the pair in its middle, other nets' pads at its pitch to
+    // either side further than a launch reaches; three pads behind it.
+    let mut row = String::new();
+    for index in -10i32..=11 {
+        let net = match index {
+            0 => "/D+".to_string(),
+            1 => "/D-".to_string(),
+            _ => format!("/X{}", index + 10),
+        };
+        row.push_str(&format!(
+            "    (pad \"{}\" smd rect (at 0 {}) (size 1.4 0.3) (layers \"F.Cu\") (net \"{net}\"))\n",
+            index + 11,
+            f64::from(index) * 0.5,
+        ));
+    }
+    let board_text = format!(
+        r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6)) (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.05) (type default)) (layer "Edge.Cuts"))
+  (footprint "test" (layer "F.Cu") (at 20 15)
+    (property "Reference" "U1" (at 0 -2) (layer "F.SilkS"))
+{row}    (pad "31" smd rect (at -1.85 -1) (size 1.4 0.3) (layers "F.Cu") (net "/V"))
+    (pad "32" smd rect (at -1.85 0.25) (size 1.4 0.3) (layers "F.Cu") (net "/V"))
+    (pad "33" smd rect (at -1.85 1.5) (size 1.4 0.3) (layers "F.Cu") (net "/V")))
+  (footprint "test" (layer "F.Cu") (at 30 15)
+    (property "Reference" "U2" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 0.3) (layers "F.Cu") (net "/D+"))
+    (pad "2" smd rect (at 0 0.5) (size 1 0.3) (layers "F.Cu") (net "/D-")))
+  (footprint "test" (layer "F.Cu") (at 12 15)
+    (property "Reference" "J1" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 0.3) (layers "F.Cu") (net "/D+"))
+    (pad "2" smd rect (at 0 0.5) (size 1 0.3) (layers "F.Cu") (net "/D-"))))
+"#
+    );
+    let pcb = parse(&board_text).unwrap();
+    let config = fine_config();
+    let mut board = lower(&pcb, &config, true).unwrap().board;
+    plan_pairs(&mut board, &config);
+    let plan = plan_of(&board).unwrap();
+    let entry = &plan.entries[0];
+    assert_eq!(entry.links, 2, "{entry:?}");
+    assert!(
+        entry
+            .why
+            .iter()
+            .any(|why| why.contains("toward the link's other end")),
+        "{entry:?}"
+    );
+    // The planned link joins U1 and U2 (x 20 and 30).
+    assert_eq!(plan.links.len(), 1);
+    let xs: Vec<f64> = plan.links[0].pads.iter().map(|pads| pads[0][0]).collect();
+    assert!(xs.iter().all(|&x| x > 15.0), "{xs:?}");
+}

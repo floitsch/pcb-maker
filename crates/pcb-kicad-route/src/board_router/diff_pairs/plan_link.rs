@@ -176,6 +176,7 @@ pub(super) fn plan_link(
         plated_gap,
         fixed,
         stubs: [launch_a.stubs, launch_b.stubs],
+        knees: [launch_a.knees, launch_b.knees],
         crossovers: [launch_a.crossover, launch_b.crossover],
         runs: runs.map(|end| end.map(|run| run.expect("a run terminal per end and net"))),
     });
@@ -194,19 +195,20 @@ fn choose_launches(
     ends: &[(core::Terminal, core::Terminal); 2],
 ) -> Result<Chosen, String> {
     let pair = site.pair;
-    let launch_at = |end: usize, want_fixed: bool, lead_kind: Lead| {
+    let launch_on_side = |end: usize, want_fixed: bool, lead_kind: Lead, only_side: Option<f64>| {
         let middle = scale(add(ends[1 - end].0.anchor, ends[1 - end].1.anchor), 0.5);
-        launch(
+        launch_on(
             board,
             pair,
             &site.envelope,
-            &ends[end].0,
-            &ends[end].1,
+            (&ends[end].0, &ends[end].1),
             middle,
-            want_fixed,
-            lead_kind,
+            (want_fixed, lead_kind, only_side),
             &site.neighbours,
         )
+    };
+    let launch_at = |end: usize, want_fixed: bool, lead_kind: Lead| {
+        launch_on_side(end, want_fixed, lead_kind, None)
     };
     // Launches whose stubs the link carries where there are such, else
     // (or where those leave no run) the closest.
@@ -226,7 +228,10 @@ fn choose_launches(
     }
     let close = too_close(&launches);
     let [Some(mut launch_a), Some(mut launch_b)] = launches else {
-        return Err(format!("link {}: no launch clear of the pads", link + 1));
+        return Err(format!(
+            "link {}: no launch clear of the pads toward the link's other end",
+            link + 1
+        ));
     };
     if close {
         return Err(format!(
@@ -241,7 +246,33 @@ fn choose_launches(
     // of that direction. Where it is not (crossed), the stubs cross
     // at one end, which the router routes (with a via): the second
     // end, unless only the second end's stubs are straight.
-    let crossed = launch_b.side == launch_a.side;
+    let mut crossed = launch_b.side == launch_a.side;
+    // An end whose pads lie one behind the other along its run takes the
+    // nets on either side (`LaunchSearch::beside`): the other order there
+    // uncrosses the link.
+    if crossed {
+        for end in [1, 0] {
+            let (here, other) = if end == 1 {
+                (&launch_b, &launch_a)
+            } else {
+                (&launch_a, &launch_b)
+            };
+            let Some(found) =
+                launch_on_side(end, true, Lead::Straight, Some(-here.side)).filter(|found| {
+                    found.fixed && core::geometry::distance(found.at, other.at) >= MINIMUM_RUN
+                })
+            else {
+                continue;
+            };
+            if end == 1 {
+                launch_b = found;
+            } else {
+                launch_a = found;
+            }
+            crossed = false;
+            break;
+        }
+    }
     let mut side = if crossed && !launch_a.fixed && launch_b.fixed {
         -launch_b.side
     } else {
@@ -401,17 +432,24 @@ impl LinkBuild {
         // terminal with the run's ends.
         if found.fixed {
             for (polarity, net) in [pair.positive, pair.negative].into_iter().enumerate() {
-                board.obstacles.push(net_copper(
-                    core::Shape::Capsule {
-                        start: found.stubs[polarity],
-                        end: self.stub_ends[end][polarity],
-                        radius: pair.width / 2.0,
-                    },
-                    found.stub_layer(),
-                    core::ObstacleKind::Copper,
-                    net,
-                    format!("pair stub {}{}", link + 1, ["a", "b"][end]),
-                ));
+                let stub_end = self.stub_ends[end][polarity];
+                let pieces = match found.knees[polarity] {
+                    Some(knee) => vec![(found.stubs[polarity], knee), (knee, stub_end)],
+                    None => vec![(found.stubs[polarity], stub_end)],
+                };
+                for (start, end_of_piece) in pieces {
+                    board.obstacles.push(net_copper(
+                        core::Shape::Capsule {
+                            start,
+                            end: end_of_piece,
+                            radius: pair.width / 2.0,
+                        },
+                        found.stub_layer(),
+                        core::ObstacleKind::Copper,
+                        net,
+                        format!("pair stub {}{}", link + 1, ["a", "b"][end]),
+                    ));
+                }
             }
         }
         // A crossover's copper: of the pair's nets (other nets keep

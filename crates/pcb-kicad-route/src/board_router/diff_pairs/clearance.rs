@@ -123,35 +123,56 @@ pub(super) fn stubs_clear(
     ends: [Point; 2],
     layer: core::LayerMask,
 ) -> bool {
-    let half = pair.width / 2.0;
     if core::geometry::segment_segment_distance(pads[0], ends[0], pads[1], ends[1])
         < pair.width + pair.gap.min(pair.clearance) - EPSILON
     {
         return false;
     }
     let nets = [pair.positive, pair.negative];
-    tested(2 * (near.len() + board.outline.len()));
     (0..2).all(|polarity| {
-        let (pad, end) = (pads[polarity], ends[polarity]);
-        let own = nets[polarity];
-        core::geometry::polygon_edges(&board.outline).all(|(a, b)| {
-            core::geometry::segment_segment_distance(pad, end, a, b) >= half + board.edge_clearance
-        }) && near.iter().all(|&index| {
-            let obstacle = &board.obstacles[index];
-            if obstacle.layers & layer == 0 || obstacle.net == Some(own) {
-                return true;
-            }
-            // A pad inside a mask opening leaves it by its stub (the
-            // router's `stub_is_clear`, `verify`).
-            if obstacle.kind == core::ObstacleKind::Keepout
-                && obstacle.label.starts_with("solder mask opening")
-                && obstacle.shape.contains(pad)
-            {
-                return true;
-            }
-            let keep = pair_keep_from(board, obstacle, pair);
-            obstacle.shape.distance_to_segment(pad, end) >= half + keep - EPSILON
-        })
+        stub_piece_clear(
+            board,
+            near,
+            pair,
+            nets[polarity],
+            pads[polarity],
+            (pads[polarity], ends[polarity]),
+            layer,
+        )
+    })
+}
+
+/// Whether one straight piece `from`-`to` of a stub of the pair's net `own`
+/// that leaves its pad at `pad` keeps the board's edge clearance and its
+/// clearance from every obstacle of another net on `layer`.
+pub(super) fn stub_piece_clear(
+    board: &core::Board,
+    near: &[usize],
+    pair: &Pair,
+    own: core::NetId,
+    pad: Point,
+    (from, to): (Point, Point),
+    layer: core::LayerMask,
+) -> bool {
+    let half = pair.width / 2.0;
+    tested(near.len() + board.outline.len());
+    core::geometry::polygon_edges(&board.outline).all(|(a, b)| {
+        core::geometry::segment_segment_distance(from, to, a, b) >= half + board.edge_clearance
+    }) && near.iter().all(|&index| {
+        let obstacle = &board.obstacles[index];
+        if obstacle.layers & layer == 0 || obstacle.net == Some(own) {
+            return true;
+        }
+        // A pad inside a mask opening leaves it by its stub (the
+        // router's `stub_is_clear`, `verify`).
+        if obstacle.kind == core::ObstacleKind::Keepout
+            && obstacle.label.starts_with("solder mask opening")
+            && obstacle.shape.contains(pad)
+        {
+            return true;
+        }
+        let keep = pair_keep_from(board, obstacle, pair);
+        obstacle.shape.distance_to_segment(from, to) >= half + keep - EPSILON
     })
 }
 
