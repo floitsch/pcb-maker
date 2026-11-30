@@ -625,11 +625,19 @@ pub(super) fn keep_previous_edges(
     chosen
 }
 
+/// How far `settle` looks for a part's nearest legal pose, mm (a part with
+/// a longer body: twice its longer side). The search is a walk over the
+/// placer's grid, every spot judged against every part and kept track; a
+/// part that finds nothing this near has lost its neighbourhood, not its
+/// place.
+const SETTLE_REACH_MM: f64 = 10.0;
+
 /// The pose nearest to `start` at which part `index` is legal among
 /// `others` (`problem` at the level `decide` judges collisions at): at
 /// `start` itself where that is legal, else on the placer's grid around
-/// it, at the start's angle where the part may still take it and at any
-/// angle it may take else (turned about its body's centre).
+/// it within `SETTLE_REACH_MM`, at the start's angle where the part may
+/// still take it and at any angle it may take else (turned about its
+/// body's centre).
 fn nearest_legal(
     problem: &placer::Problem,
     poses: &[placer::Pose],
@@ -651,7 +659,11 @@ fn nearest_legal(
     let center = component.center(start);
     let step = problem.grid.max(0.01);
     let bounds = problem.bounds();
-    let reach = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
+    // No farther than `SETTLE_REACH_MM` or twice the body's longer side:
+    // beyond that the part is placed anew, by the placer and its rules.
+    let reach = (bounds[2] - bounds[0])
+        .hypot(bounds[3] - bounds[1])
+        .min(SETTLE_REACH_MM.max(2.0 * component.body_size[0].max(component.body_size[1])));
     let rings = (reach / step).ceil() as i64;
     let mut best: Option<(f64, placer::Pose)> = None;
     for angle in angles {
@@ -1180,9 +1192,8 @@ fn plan_in(
     if !decision.displaced.is_empty() {
         let mut with_copper = placer_config.clone();
         with_copper.kept_copper = config.placer.kept_copper.clone();
-        let lowered = lower_placement(&prepared.pcb, &with_copper);
         // (The kept copper's keep-outs come after the board's parts.)
-        if let Ok(lowered) = lowered
+        if let Ok(lowered) = lower_placement(&prepared.pcb, &with_copper)
             && lowered.references.starts_with(&prepared.lowered.references)
         {
             settled = settle(&lowered, &decision);

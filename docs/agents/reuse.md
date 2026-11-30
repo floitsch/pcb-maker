@@ -56,9 +56,10 @@ the request starts from, and the request changes what it names.
   board now, its footprint changed on the same side) moves the least
   distance that makes it legal among the parts and the copper that stay,
   at the placer's tightest spacing (the level its collision was judged
-  at), at its previous angle where it may still take it; it stays where
-  it was when that is legal (a footprint of the same size). A part whose
-  nearest pose misses a constraint, a member of a row, and the other
+  at), at its previous angle where it may still take it, within 10 mm
+  (twice its longer side for a longer part); it stays where it was when
+  that is legal (a footprint of the same size). A part that finds no such
+  pose or whose nearest pose misses a constraint, a member of a row, and the other
   parts (a constraint missed, an angle no longer allowed, a part the
   previous board lacks) are placed anew by the placer around the kept
   ones, with all its rules, and off the copper that stays: the previous
