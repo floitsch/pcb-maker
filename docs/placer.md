@@ -181,13 +181,16 @@ change the board before it is lowered.
   (`tuning.solid_pin_rows`, on; `pads_in_pin_rows`). A row is three or
   more pads at most 2.6 mm apart; the pads stand in rows where rows hold
   three quarters of them (a QFP, an SOIC, a header) or where one row has
-  four pads or more (a card socket's or a shielded connector's contacts,
-  with its shell's lugs and pegs around them). A key switch or a
+  four pads or more and the footprint draws a part, any line on a
+  fabrication, silkscreen or drawing layer (a card socket's or a
+  shielded connector's contacts, with its shell's lugs and pegs around
+  them; a castellated joint between boards is pads alone and has no
+  part). A key switch or a
   hot-swap socket has neither, and its key's diode may sit between its
   pads. Designers' boards say the same
   ([experiments/courtless-body.md](experiments/courtless-body.md)): of
-  713 courtless footprints with a row of four, 18 hold another part
-  inside their pads' box on their side; 348 key switches hold one, and
+  654 courtless footprints with a body by this rule, 18 hold another
+  part inside their pads' box on their side; 348 key switches hold one, and
   none of those has such a row. A fabrication or silkscreen outline is not used
   as the body: a third of the key switches that draw one hold a part
   inside it. A footprint of pads only that frames other parts (a

@@ -893,7 +893,7 @@ fn body_shape(
     let solid = courtless
         && context.config.tuning.solid_pin_rows
         && !parts.pad_only_hollow
-        && pads_in_pin_rows(parts.pin_centers);
+        && pads_in_pin_rows(parts.pin_centers, draws_part(footprint));
     let perimeter_contact_boxes = (solid
         && super::perimeter::perimeter_contacts(context, footprint, parts.own_pads))
     .then(|| {

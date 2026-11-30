@@ -1192,22 +1192,28 @@ fn pads_in_rows_of_pins_mean_a_body_fills_their_box() {
             .collect()
     };
     // A 2 x 3 header, an SOIC-8, a card slot's two rows.
-    assert!(pads_in_pin_rows(&grid(&[-2.54, 0.0, 2.54], &[-1.27, 1.27])));
-    assert!(pads_in_pin_rows(&grid(
-        &[-2.7, 2.7],
-        &[-1.905, -0.635, 0.635, 1.905]
-    )));
-    assert!(pads_in_pin_rows(&grid(
-        &(0..31).map(|i| i as f64 * 2.54).collect::<Vec<_>>(),
-        &[-5.08, 0.0]
-    )));
+    assert!(pads_in_pin_rows(
+        &grid(&[-2.54, 0.0, 2.54], &[-1.27, 1.27]),
+        false
+    ));
+    assert!(pads_in_pin_rows(
+        &grid(&[-2.7, 2.7], &[-1.905, -0.635, 0.635, 1.905]),
+        false
+    ));
+    assert!(pads_in_pin_rows(
+        &grid(
+            &(0..31).map(|i| i as f64 * 2.54).collect::<Vec<_>>(),
+            &[-5.08, 0.0]
+        ),
+        false
+    ));
     // A QFP's four sides of 0.5 mm pitch with an exposed pad.
     let mut quad: Vec<[f64; 2]> = (0..8)
         .map(|i| -1.75 + 0.5 * i as f64)
         .flat_map(|t| [[-4.0, t], [4.0, t], [t, -4.0], [t, 4.0]])
         .collect();
     quad.push([0.0, 0.0]);
-    assert!(pads_in_pin_rows(&quad));
+    assert!(pads_in_pin_rows(&quad, false));
     // A microSD socket (eis's J3): nine contacts in a row among fifteen
     // pads, the others its shell's lugs and pegs.
     let mut socket: Vec<[f64; 2]> = (0..9).map(|i| [1.1 * i as f64, 0.0]).collect();
@@ -1219,33 +1225,39 @@ fn pads_in_rows_of_pins_mean_a_body_fills_their_box() {
         [0.0, 16.0],
         [8.0, 16.5],
     ]);
-    assert!(pads_in_pin_rows(&socket));
+    assert!(pads_in_pin_rows(&socket, true));
+    // The same pads without a line drawn (a joint between boards).
+    assert!(!pads_in_pin_rows(&socket, false));
     // A key switch (ULK's PG1316: six pads over 14 mm), a hot-swap
     // socket, a two-pad part, a pad stacked on itself.
-    assert!(!pads_in_pin_rows(&[
-        [-6.35, -6.0],
-        [-6.35, 6.0],
-        [-2.5, 2.65],
-        [2.5, 2.65],
-        [6.35, -6.0],
-        [6.35, 6.0]
-    ]));
-    assert!(!pads_in_pin_rows(&[
-        [-7.56, -2.54],
-        [-5.08, 0.0],
-        [-3.81, -2.54],
-        [0.0, 0.0],
-        [2.54, -5.08],
-        [5.08, 0.0],
-        [6.29, -5.08]
-    ]));
-    assert!(!pads_in_pin_rows(&[[-0.5, 0.0], [0.5, 0.0]]));
-    assert!(!pads_in_pin_rows(&[
-        [0.0, 0.0],
-        [0.0, 0.0],
-        [1.0, 0.0],
-        [1.0, 0.0]
-    ]));
+    assert!(!pads_in_pin_rows(
+        &[
+            [-6.35, -6.0],
+            [-6.35, 6.0],
+            [-2.5, 2.65],
+            [2.5, 2.65],
+            [6.35, -6.0],
+            [6.35, 6.0]
+        ],
+        true
+    ));
+    assert!(!pads_in_pin_rows(
+        &[
+            [-7.56, -2.54],
+            [-5.08, 0.0],
+            [-3.81, -2.54],
+            [0.0, 0.0],
+            [2.54, -5.08],
+            [5.08, 0.0],
+            [6.29, -5.08]
+        ],
+        true
+    ));
+    assert!(!pads_in_pin_rows(&[[-0.5, 0.0], [0.5, 0.0]], true));
+    assert!(!pads_in_pin_rows(
+        &[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]],
+        true
+    ));
 }
 
 #[test]

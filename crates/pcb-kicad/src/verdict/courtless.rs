@@ -3,8 +3,9 @@
 //! Parts a layout put inside a footprint that has no courtyard and no
 //! rows of pins. The placer gives a footprint without a courtyard the
 //! box of its pads as its body where its pads stand in rows of pins or
-//! hold a row of four contacts (a QFP, a header, a card socket, a
-//! shielded connector; `footprint_pads_in_pin_rows`); any other keeps
+//! hold a row of four contacts and a part is drawn (a QFP, a header, a
+//! card socket, a shielded connector; `footprint_pads_in_pin_rows`);
+//! any other keeps
 //! other parts off its copper and holes only (a keyboard's hotswap
 //! socket has its key's diode between its pads on purpose), so nothing
 //! reserves the room under a battery clip or a shield frame drawn
@@ -126,7 +127,7 @@ pub(super) fn action(inside: &[(String, String)]) -> Option<String> {
         String::new()
     };
     Some(format!(
-        "{LINE}{}{more}. A footprint without a courtyard whose pads stand in no rows of pins keeps other parts off its copper and holes only, so nothing reserved the room between its pads (with rows of pins or a row of four contacts its pads' box is its body). Where a body covers that room (a battery holder, a shield), draw a courtyard in the footprint, or keep the parts out with a keepout or an apart entry in constraints.json; where parts under it are meant (a key switch's diode), there is nothing to do",
+        "{LINE}{}{more}. A footprint without a courtyard whose pads stand in no rows of pins keeps other parts off its copper and holes only, so nothing reserved the room between its pads (with rows of pins, or a row of four contacts and a drawn outline, its pads' box is its body). Where a body covers that room (a battery holder, a shield), draw a courtyard in the footprint, or keep the parts out with a keepout or an apart entry in constraints.json; where parts under it are meant (a key switch's diode), there is nothing to do",
         shown.join(", ")
     ))
 }
@@ -176,7 +177,8 @@ mod tests {
         let courtyard = r#"(fp_rect (start -9 -7) (end 9 7) (layer "F.CrtYd"))"#;
         assert!(parts_inside(&board(courtyard)).is_empty());
         // Nor with a row of four contacts: its pads' box is its body.
-        let contacts = r#"(pad "5" smd rect (at -1.65 -6) (size 0.6 1) (layers "F.Cu"))
+        let contacts = r#"(fp_line (start -9 -7) (end 9 -7) (layer "F.SilkS"))
+              (pad "5" smd rect (at -1.65 -6) (size 0.6 1) (layers "F.Cu"))
               (pad "6" smd rect (at -0.55 -6) (size 0.6 1) (layers "F.Cu"))
               (pad "7" smd rect (at 0.55 -6) (size 0.6 1) (layers "F.Cu"))
               (pad "8" smd rect (at 1.65 -6) (size 0.6 1) (layers "F.Cu"))"#;

@@ -123,14 +123,25 @@ def rows_of_pins(centers):
     return len(pads), sum(member), longest
 
 
+def main_rule(pads, rows, longest, drawn):
+    return pads >= 4 and rows >= 0.75 * pads
+
+
 RULES = [
-    ("three quarters in rows (main)", lambda pads, rows, longest: pads >= 4 and rows >= 0.75 * pads),
-    ("half in rows", lambda pads, rows, longest: pads >= 4 and rows >= 0.5 * pads),
-    ("three quarters in rows, or a row of 3", lambda pads, rows, longest: longest >= 3),
-    ("three quarters in rows, or a row of 4", lambda pads, rows, longest: longest >= 4 or (pads >= 4 and rows >= 0.75 * pads)),
-    ("three quarters in rows, or a row of 5", lambda pads, rows, longest: longest >= 5 or (pads >= 4 and rows >= 0.75 * pads)),
-    ("every footprint of 4 pads or more", lambda pads, rows, longest: pads >= 4),
+    ("three quarters in rows (main)", main_rule),
+    ("half in rows", lambda pads, rows, longest, drawn: pads >= 4 and rows >= 0.5 * pads),
+    ("main, or a row of 3", lambda pads, rows, longest, drawn: longest >= 3),
+    ("main, or a row of 4", lambda pads, rows, longest, drawn: longest >= 4 or main_rule(pads, rows, longest, drawn)),
+    ("main, or a row of 4 where a part is drawn (the rule)",
+     lambda pads, rows, longest, drawn: (drawn and longest >= 4) or main_rule(pads, rows, longest, drawn)),
+    ("main, or a row of 5", lambda pads, rows, longest, drawn: longest >= 5 or main_rule(pads, rows, longest, drawn)),
+    ("every footprint of 4 pads or more", lambda pads, rows, longest, drawn: pads >= 4),
 ]
+
+
+def drawn(host):
+    """`draws_part`: a graphic on a fabrication, silkscreen, drawing or user layer."""
+    return any(layer.endswith((".Fab", ".SilkS", ".User")) or layer.startswith("User.") for layer in host["layers"])
 
 
 def rules(hosts):
@@ -139,7 +150,7 @@ def rules(hosts):
     for name, rule in RULES:
         solid = switches = holding = parts = switch_holding = 0
         for host in hosts:
-            if not rule(*rows_of_pins(host["pad_centers"])):
+            if not rule(*rows_of_pins(host["pad_centers"]), drawn(host)):
                 continue
             box = host["pad_box"]
             guests = [g for g in host["guests"] if inside(box, g) and area(g["box"]) < area(box) and same_side(host, g)]

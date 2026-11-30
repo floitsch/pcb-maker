@@ -401,8 +401,9 @@ pub struct KiCadPlacerTuning {
     pub keep_copies: bool,
     /// A footprint without a courtyard whose pads stand in rows of pins
     /// (three or more at most 2.6 mm apart, holding three quarters of its
-    /// pads or one of them four pads long: a QFP, an SOIC, a header, a
-    /// card socket, a shielded connector) blocks with the whole box of its
+    /// pads, or one of them four pads long where the footprint draws a
+    /// part: a QFP, an SOIC, a header, a card socket, a shielded
+    /// connector) blocks with the whole box of its
     /// pads, as a body there would; other courtyard-less footprints (a
     /// key switch, a hot-swap socket) block with their pads alone. On:
     /// hackrf's header and SOIC sat inside a turned LQFP-144's pad ring,

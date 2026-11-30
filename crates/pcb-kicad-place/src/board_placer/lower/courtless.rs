@@ -185,7 +185,7 @@ mod tests {
                     through,
                     pads: pads.len(),
                     netted: pads.iter().filter(|pad| pad.3.is_some()).count(),
-                    pin_rows: pads_in_pin_rows(&centers),
+                    pin_rows: pads_in_pin_rows(&centers, draws_part(footprint)),
                     centers,
                     pad_box: pads.iter().fold(None, |all, pad| union(all, pad.0)),
                     part_box: part_box(footprint).ok().flatten(),

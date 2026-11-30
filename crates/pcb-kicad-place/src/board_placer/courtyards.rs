@@ -8,17 +8,21 @@ use super::*;
 /// a row or column of three or more whose neighbours are at most 2.6 mm
 /// apart counts, and either such rows hold three quarters of at least
 /// four pads (a QFP's sides, a header's rows, a card slot), or one of
-/// them has four pins or more (`CONTACT_ROW`: a card socket's or a
-/// shielded connector's contacts, whose shell's lugs and pegs stand
-/// around them). Pads at one position count once. A key switch's or a
-/// hot-swap socket's few pads, spread over its box, do not.
-pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
+/// them has four pins or more and the footprint draws a part (`drawn`,
+/// `draws_part`: a card socket's or a shielded connector's contacts,
+/// whose shell's lugs and pegs stand around them). Pads at one position
+/// count once. A key switch's or a hot-swap socket's few pads, spread
+/// over its box, do not.
+pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]], drawn: bool) -> bool {
     const PITCH: f64 = 2.6;
     const TOLERANCE: f64 = 0.05;
     // The census of docs/experiments/courtless-body.md: none of the
     // benchmark's 348 key switches with a part between their pads has
     // four pads in a row, and of 713 footprints with such a row 18 hold
     // a part of the designer's inside their pads' box on their side.
+    // The one such footprint that draws nothing is a castellated joint
+    // between boards (PolyKybd's AtomConnectCS: pads, no part): a
+    // mouse bite's hole lies in its pads' box's corner.
     const CONTACT_ROW: usize = 4;
     let mut pads: Vec<[f64; 2]> = Vec::new();
     for center in centers {
@@ -65,9 +69,26 @@ pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
             }
         }
     }
-    longest >= CONTACT_ROW
+    (drawn && longest >= CONTACT_ROW)
         || (pads.len() >= 4
             && member.iter().filter(|member| **member).count() as f64 >= 0.75 * pads.len() as f64)
+}
+
+/// Whether a footprint draws a part: a line, circle or polygon on a
+/// fabrication, silkscreen, drawing or user layer. One of pads and texts
+/// alone (a joint between boards, a test pattern) has no part on it.
+pub(super) fn draws_part(footprint: &Expr) -> bool {
+    footprint.children().iter().any(|child| {
+        matches!(
+            child.head(),
+            Some("fp_line" | "fp_rect" | "fp_arc" | "fp_circle" | "fp_poly")
+        ) && form_atom(child, "layer", 1).is_some_and(|layer| {
+            layer.ends_with(".Fab")
+                || layer.ends_with(".SilkS")
+                || layer.ends_with(".User")
+                || layer.starts_with("User.")
+        })
+    })
 }
 
 /// `pads_in_pin_rows` of a footprint's pads: without a courtyard it then
@@ -80,7 +101,7 @@ pub fn footprint_pads_in_pin_rows(footprint: &Expr) -> bool {
         .filter_map(|pad| form_at(pad).ok())
         .map(|at| [at[0], at[1]])
         .collect();
-    pads_in_pin_rows(&centers)
+    pads_in_pin_rows(&centers, draws_part(footprint))
 }
 
 /// The courtyard (own frame) as horizontal strips, one per span between
