@@ -10,6 +10,10 @@ use pcb_router as core;
 /// Launches closer than this make no coupled run: the pads' stubs are the
 /// whole connection.
 const MINIMUM_RUN: f64 = 1.0;
+/// A launch leads away from its link's other end where the cosine between
+/// its direction and the line to the other launch is below this (more than
+/// 120 degrees apart).
+const AWAY_COSINE: f64 = -0.5;
 
 /// A pair whose links are planned (`plan_pairs`): its index, its links'
 /// class and that class's rule (the envelope), and the other pairs'
@@ -228,10 +232,7 @@ fn choose_launches(
     }
     let close = too_close(&launches);
     let [Some(mut launch_a), Some(mut launch_b)] = launches else {
-        return Err(format!(
-            "link {}: no launch clear of the pads toward the link's other end",
-            link + 1
-        ));
+        return Err(format!("link {}: no launch clear of the pads", link + 1));
     };
     if close {
         return Err(format!(
@@ -305,6 +306,27 @@ fn choose_launches(
                 link + 1
             ));
         }
+    }
+    // At a pair point with another link too (a part the pair passes
+    // through), a launch that leads away from this link's other end: on
+    // one pad row both links leave on the row's open side, and this one's
+    // run turns back round its own part, across the other link.
+    let passes_through = |end: usize| {
+        pair.links
+            .iter()
+            .filter(|&&(a, b)| a == points[end] || b == points[end])
+            .count()
+            >= 2
+    };
+    let leads_away =
+        |from: &Launch, to: &Launch| dot(from.outward, unit(sub(to.at, from.at))) < AWAY_COSINE;
+    if (passes_through(0) && leads_away(&launch_a, &launch_b))
+        || (passes_through(1) && leads_away(&launch_b, &launch_a))
+    {
+        return Err(format!(
+            "link {}: a launch leads away from the link's other end",
+            link + 1
+        ));
     }
     // At a pair point across a pin the pin must keep a way out past
     // the stubs and the run's lead (`walled_pin`).

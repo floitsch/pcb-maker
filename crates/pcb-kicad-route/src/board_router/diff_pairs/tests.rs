@@ -2739,7 +2739,7 @@ fn a_launch_does_not_lead_away_from_its_links_other_end() {
         entry
             .why
             .iter()
-            .any(|why| why.contains("toward the link's other end")),
+            .any(|why| why.contains("leads away from the link's other end")),
         "{entry:?}"
     );
     // The planned link joins U1 and U2 (x 20 and 30).

@@ -20,10 +20,6 @@ const LAUNCH_ANGLES: [f64; 13] = [
 /// as the run leaves (the cosine of the pads' line to the run's normal
 /// below `BEHIND`).
 const BESIDE_REACH: f64 = 2.0;
-/// A direction leads away from the link's other end where its cosine with
-/// the line there is below this (more than about 100 degrees apart): no launch
-/// along it (`LaunchSearch::leads_away`).
-const AWAY_COSINE: f64 = -0.2;
 const BEHIND: f64 = 0.55;
 /// What a launch turned a right angle from the pads' normal costs, in
 /// millimetres of stub.
@@ -354,8 +350,6 @@ struct LaunchSearch<'a> {
     bent: bool,
     /// Only launches with the positive net on this side.
     only_side: Option<f64>,
-    /// The direction from between the pads to the link's other end.
-    toward: Option<Point>,
 }
 
 impl<'a> LaunchSearch<'a> {
@@ -440,8 +434,6 @@ impl<'a> LaunchSearch<'a> {
             shift: 0.0,
             bent: false,
             only_side: None,
-            toward: (core::geometry::distance(toward, middle) > EPSILON)
-                .then(|| unit(sub(toward, middle))),
         })
     }
 
@@ -471,15 +463,6 @@ impl<'a> LaunchSearch<'a> {
         self.shift = 0.0;
         self.bent = false;
         self.steps = (LAUNCH_REACH / LAUNCH_STEP) as usize;
-    }
-
-    /// Whether a run along `outward` leads away from the link's other end:
-    /// it would turn back round its own part (at a part a pair passes
-    /// through on one pad row, both links then leave on the same side, the
-    /// second across the first).
-    fn leads_away(&self, outward: Point) -> bool {
-        self.toward
-            .is_some_and(|toward| dot(outward, toward) < AWAY_COSINE)
     }
 
     /// The sides the positive net may take of a run along `outward`: the
@@ -512,9 +495,6 @@ impl<'a> LaunchSearch<'a> {
         best_fixed: &mut Option<(f64, Launch)>,
     ) {
         let outward = turned(self.normal, angle);
-        if self.leads_away(outward) {
-            return;
-        }
         for side in self.sides(outward) {
             self.along_on(angle, (outward, side), best, best_fixed);
         }

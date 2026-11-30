@@ -929,8 +929,20 @@ whose via is a disc for two vias, and whose terminals are two *launches*: the
 first run starts from between the pads (turned up to ±90°, out to 4 mm)
 where stubs, a straight lead and the envelope keep every clearance. A
 launch whose straight stubs keep the clearances wins, and the link carries
-them. `plan_pairs` adds the links after each lowering; the router routes the
-other stubs as ordinary connections. Links are negotiated with everything
+them. Where none does, a second search (`LaunchSearch::beside`) admits
+stubs with one bend (pad, knee, then along the run to the stub's end:
+`bent_stubs`) and, in the directions along which one pad lies behind the
+other, moves the run's line sideways from the pads' middle and lets
+either net take either side: a ball behind another on a grid's edge
+leaves through the gap beside the front ball, and the order that matches
+the link's other end is taken (`launch_on`). At a pair point with two
+links (a part the pair passes through), a link whose launch there leads
+away from its other end (more than 120 degrees off the line to the other
+launch, `AWAY_COSINE`) makes no run and its nets route as ordinary nets:
+on one pad row both links leave on the row's open side, the second
+across the first. `plan_pairs` adds
+the links after each lowering; the router routes the other stubs as
+ordinary connections. Links are negotiated with everything
 else, because pre-routed coupled runs took room the board needed; the hard
 repair routes them first, even on a hopeless attempt, because a link left
 open costs its pair a whole fallback.
