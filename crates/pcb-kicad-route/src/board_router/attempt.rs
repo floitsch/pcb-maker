@@ -612,18 +612,8 @@ pub(super) fn write_attempt(
     // The supplies without a width of their own, widened where the wider
     // track keeps every clearance.
     let widening = std::time::Instant::now();
-    let widened = supply_widen::widen_supplies(board, &mut result.routes, config, &tuned);
-    if widened.nets > 0 {
-        eprintln!(
-            "supply widths: {:.0} of {:.0} mm of {} nets' track widened ({:.0} mm at narrow or walled pads and at thermal spokes not tried), {} checks, {:.2}s",
-            widened.wide_mm,
-            widened.length_mm,
-            widened.nets,
-            widened.kept_mm,
-            widened.checks,
-            widening.elapsed().as_secs_f64()
-        );
-    }
+    supply_widen::widen_supplies(board, &mut result.routes, config, &tuned)
+        .log(widening.elapsed().as_secs_f64());
     let nets = emit_routes_preserving_tuning(
         &mut pcb,
         board,

@@ -30,7 +30,7 @@ const ROUNDS: usize = 6;
 
 /// What `widen_supplies` did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Widened {
+pub struct Widened {
     pub nets: usize,
     /// The nets' track at their class's width before, and of it what took
     /// the supply width.
@@ -40,6 +40,18 @@ pub(super) struct Widened {
     /// corridor, at the thermal spokes of another net's pad.
     pub kept_mm: f64,
     pub checks: usize,
+}
+
+impl Widened {
+    /// The run's log line (none where the board has no such net).
+    pub fn log(&self, seconds: f64) {
+        if self.nets > 0 {
+            eprintln!(
+                "supply widths: {:.0} of {:.0} mm of {} nets' track widened ({:.0} mm at narrow or walled pads and at thermal spokes not tried), {} checks, {seconds:.2}s",
+                self.wide_mm, self.length_mm, self.nets, self.kept_mm, self.checks,
+            );
+        }
+    }
 }
 
 /// A piece of a supply's track: where it came from and what it was.
@@ -63,7 +75,7 @@ struct Piece {
 /// footprint's copper walls in or within the thermal spokes' reach of a
 /// pad that joins another net's pour, the necks the router made, and the
 /// nets of `keep` (length-tuned copper).
-pub(super) fn widen_supplies(
+pub fn widen_supplies(
     board: &core::Board,
     routes: &mut [core::NetRoute],
     config: &KiCadBoardRouterConfig,

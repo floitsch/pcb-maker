@@ -107,6 +107,24 @@ pub(super) fn write_kept_board(
         layer_names,
         &coupled,
     );
+    // The supplies without a width of their own, widened on the copper
+    // written as route mode widens an attempt's (`widen_supplies`); the
+    // layout's own routes stay as routed.
+    let widening = std::time::Instant::now();
+    let mut written_result = result.clone();
+    let tuned: BTreeSet<&str> = lengths
+        .iter()
+        .map(|length| length.net.as_str())
+        .chain(coupled.iter().map(String::as_str))
+        .collect();
+    crate::board_router::widen_supplies(
+        &kept.board,
+        &mut written_result.routes,
+        router_config,
+        &tuned,
+    )
+    .log(widening.elapsed().as_secs_f64());
+    let result = &written_result;
     let nets = emit_routes(&mut kept.pcb, &kept.board, result, layer_names, false)?;
     let prepared_escapes = crate::board_router::emit_layout_row_escapes(
         &mut kept.pcb,
