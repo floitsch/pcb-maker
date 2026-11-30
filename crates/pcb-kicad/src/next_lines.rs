@@ -169,6 +169,8 @@ fn rank(line: &str) -> Rank {
         || line.contains(" silkscreen fields have no spot ")
         || line.starts_with("parts lie on ")
         || line.starts_with("classes went on layers ")
+        || line.starts_with(crate::verdict::PAIRS_LINE)
+        || line.starts_with(crate::verdict::COURTLESS_LINE)
     {
         return Rank::Quality;
     }

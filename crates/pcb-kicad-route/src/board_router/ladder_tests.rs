@@ -267,6 +267,7 @@ fn report(open: usize, work: f64, pitch: f64) -> KiCadBoardRouterResult {
         negotiation_stop: String::new(),
         attempts: Vec::new(),
         pin_lines: None,
+        pin_rows_missed: None,
     }
 }
 

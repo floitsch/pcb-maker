@@ -203,7 +203,12 @@ The report lists what needs a look:
   `footprints_from_candidate` name it with the option to add). Then
   import again into the same directory: the board is written anew,
   `constraints.json` and `layout.json` are kept (the report still names
-  both, and lists them in `kept`);
+  both, and lists them in `kept`). The kept `constraints.json` was written
+  for the parts the first import found: what the starter of this import
+  has that the kept file lacks is in `kept_lacks` and on stderr (`edge:
+  {"edge":"any","flush":true,"opening_outwards":true,"part":"J5"}`: an
+  edge connector that was among the missing parts). Add those entries,
+  or delete `constraints.json` before importing again;
 - `substituted`: footprints found in another library, under KiCad 9's
   name (`DSUB-25_Female` is now `DSUB-25_Socket`), under KiCad 10's (a
   vendor prefix: where the library lacks the name, its one footprint
@@ -296,6 +301,16 @@ The report lists what needs a look:
   An import that changes nothing the schematic says has none; one that
   has is a footprint the libraries chose with other pads, or an import
   defect.
+- `blocking` (absent when nothing blocks): what the import already knows
+  about the layout to come, the source project's own defects included
+  (`all_in_source_project`). `completion`: symbol pins on a named net that
+  their footprint has no pad for, by part (`J1: symbol pins S2, S3, S4
+  (GND) have no pad in <footprint> (its pads: ...)`): the board lacks
+  those connections, no layout of it is `complete`, and **the import
+  exits 1**. `reuse`: the other parity findings that will keep
+  `--reuse-routes` from continuing a board laid out from this project (a
+  layout can still be complete; exit 0). `fix` says what to change. Both
+  are on stderr.
 
 **A board to take footprints from: `--footprints-from <board.kicad_pcb>`.**
 Designers keep footprints in personal libraries that do not travel with
@@ -307,6 +322,15 @@ grew, a hotswap socket redrawn). When you have a board with these parts
 pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-id> --footprints-from old/<name>.kicad_pcb
 ```
 
+- **The schematic decides, the board supplies.** A footprint the schematic
+  names and a library has under that name is used, also where the board's
+  part of that symbol has another one (a part changed in the schematic
+  after the board was made): `schematic_footprints_kept` lists these
+  (`R6: lib:R_0603 (the schematic's, from the library; the board's R6 has
+  lib:R_0402)`). Only where no library has the schematic's footprint does
+  the board's stand in under its own name; then the copied schematic is
+  set to it, and `schematic_footprints_overridden` and stderr say so
+  (`R7: lib:A -> lib:B (no library has lib:A)`).
 - The importer assigns each footprint on that board to at most one symbol.
   A path unique in both files follows the symbol even after renumbering.
   When a path repeats, the importer matches unique references within that
@@ -413,8 +437,8 @@ mechanical brief means:
 
 - mounting holes and spacers (a round hole of 2 mm or more on a part with
   at most one net, or a footprint named for mounting);
-- parts whose courtyard (else pads) reaches more than 0.3 mm over the
-  board edge;
+- parts whose courtyard (without one: pads and fabrication outline)
+  reaches more than 0.3 mm over the board edge;
 - connectors, switches and controls, and indicators, told by the footprint
   ID and the symbol's library (`Connector_*`, `Button_Switch_*`,
   `LED_*`, a name with `Conn`, `Receptacle`, `Header`, `FFC`, ...), or by
@@ -439,7 +463,13 @@ in `layout.json`. `placer.free` alone does not release a part that has a
 `place` entry.
 `mechanical_from.not_held` lists what could be held and is not, with the
 reason: a mechanical part the kept constraints give no
-pose, a part of the donor that the schematic does not have. A board-only
+pose, a part of the donor that the schematic does not have, and a part
+with a connector's reference that no rule above holds (its footprint and
+symbol library name no connector and it is more than 2 mm from the edge:
+`J3 ... 2.30 mm from the board edge by its pads and fabrication outline
+(the footprint has no courtyard) ...: left free; --mechanical-hold J3
+holds it at this pose`). A footprint without a courtyard is measured by
+its pads and its fabrication outline. A board-only
 mounting hole (unnetted, non-plated) comes along locked even when the
 donor has it unlocked (`retained_board_objects`).
 

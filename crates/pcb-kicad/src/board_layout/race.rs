@@ -707,6 +707,10 @@ fn first_route_from_probe(
             "layout: the first route negotiates on for at most {seconds:.0} s of work ({left:.0} s left before the deadline)"
         );
     }
+    crate::run_status::step(
+        &format!("the first route negotiates on for at most {seconds:.0} s of work"),
+        None,
+    );
     let before = router.expansions();
     crate::mem_profile::phase("first route");
     let result = router.resume_polished(seconds, false);

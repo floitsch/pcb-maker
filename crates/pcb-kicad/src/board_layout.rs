@@ -824,6 +824,11 @@ fn size_outline(
             outline.area_factor = Some(factor);
         }
         let directory = sizing.join(format!("{factor}"));
+        let size = trials.len() + 1;
+        crate::run_status::step(
+            &format!("size {size}: the outline at {factor} times the parts' area: placing"),
+            Some(*work),
+        );
         let placement = place_kicad_board(source_directory, board_id, &directory, &config)?;
         *work += placement.work_seconds;
         *pool_excess += (placement.pool_work_seconds - placement.work_seconds).max(0.0);
@@ -847,6 +852,12 @@ fn size_outline(
                 connect,
             )?;
             *work += plan_work;
+            crate::run_status::step(
+                &format!(
+                    "size {size}: the outline at {factor} times the parts' area: placed, routing a probe"
+                ),
+                Some(*work),
+            );
             let mut quick = quick.clone();
             quick.deadline_work = Some((work_deadline - *work - *pool_excess).max(0.0));
             let mut router = core::router::Router::new(&board, &quick);
@@ -2070,6 +2081,12 @@ fn layout_once(
     let layout_work = ledger.work;
     // The ladder below builds routers of its own (probes side by side,
     // seeds side by side): this one would only hold its memory meanwhile.
+    // Whether `pin_lines` would change the lattice the layout routed on,
+    // for the verdict's advice: asked of the router that routed.
+    let pin_rows_missed = race
+        .lines_why
+        .is_none()
+        .then(|| crate::board_router::parts_of(&routing.router.pin_line_pads()));
     drop(routing.router);
     crate::mem_profile::phase("layout ladder");
     eprintln!(
@@ -2080,6 +2097,9 @@ fn layout_once(
     crate::run_status::ladder_starts(ledger.work);
     let (mut routed, final_ladder_budget_seconds) =
         ladder::final_steps(&ctx, &mut ledger, routed, current, &judgement, &copper)?;
+    if routed.pin_lines.is_none() {
+        routed.pin_rows_missed = pin_rows_missed;
+    }
     crate::run_status::announce_phase("checks and report", None);
     if let Some(reuse) = reuse {
         reuse::write_evidence(&ctx.output_directory.join("result"), &mut routed, reuse)?;

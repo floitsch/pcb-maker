@@ -599,6 +599,7 @@ impl Router {
         }
         // Eight step checks are about one expansion's work.
         self.scratch.expansions += checks.div_ceil(8);
+        super::note_live_expansions(checks.div_ceil(8));
         if self.config.verbose {
             eprintln!(
                 "straightening: {} nets, {} runs, bends {} -> {}, stair-steps {} -> {}, {} nets kept out for stranding pour pads, {} for starving thermals, {checks} steps checked",

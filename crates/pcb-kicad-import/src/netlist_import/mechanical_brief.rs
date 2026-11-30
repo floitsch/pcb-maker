@@ -125,10 +125,40 @@ fn mounting(part: &Expr, footprint_id: &str) -> Option<String> {
     (named && !pads.is_empty()).then(|| "a mounting part by its footprint name".to_string())
 }
 
-/// How far the part's box (courtyard, else pads) is from the outline:
-/// negative where it reaches outside.
+/// The part's box on the board: its courtyard's; without a courtyard its
+/// pads' together with its fabrication outline, which is the body where
+/// nothing else draws it (trial 2026-11-30: a microSD socket without a
+/// courtyard stands at the edge by its shell, its pads 2.6 mm inside).
+fn brief_box(part: &Expr) -> Option<[f64; 4]> {
+    let pads = footprint_bodies::part_box(part).ok()??;
+    if footprint_bodies::courtyard_box(part).ok()?.is_some() {
+        return Some(pads);
+    }
+    let at = form_at(part).ok()?;
+    let (center, size, _, outlined) = footprint_bodies::body_on_side(part, ".Fab", None).ok()?;
+    if outlined == 0 {
+        return Some(pads);
+    }
+    // The outline's box in the part's own frame, turned onto the board.
+    let (sin, cos) = at[2].to_radians().sin_cos();
+    let mut bounds = pads;
+    for (dx, dy) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+        let (x, y) = (center[0] + dx * size[0], center[1] + dy * size[1]);
+        let point = [at[0] + x * cos + y * sin, at[1] - x * sin + y * cos];
+        bounds = [
+            bounds[0].min(point[0]),
+            bounds[1].min(point[1]),
+            bounds[2].max(point[0]),
+            bounds[3].max(point[1]),
+        ];
+    }
+    Some(bounds)
+}
+
+/// How far the part's box (`brief_box`) is from the outline: negative
+/// where it reaches outside.
 fn edge_distance(part: &Expr, outline: &[[f64; 2]]) -> Option<f64> {
-    let [x0, y0, x1, y1] = footprint_bodies::part_box(part).ok()??;
+    let [x0, y0, x1, y1] = brief_box(part)?;
     let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     let probes = [
         [x0, y0],
@@ -165,6 +195,43 @@ fn edge_distance(part: &Expr, outline: &[[f64; 2]]) -> Option<f64> {
     })
 }
 
+fn connector_reference(part: &Expr) -> bool {
+    let reference = footprint_reference(part).unwrap_or_default();
+    let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
+    matches!(prefix, "J" | "P" | "CN" | "CON" | "X" | "USB")
+}
+
+/// For a part `reason` gives none: why a part with a connector's
+/// reference is left free all the same, for the report's `not_held` (a
+/// connector the rule does not see is the part an agent finds mid-board
+/// after the layout).
+pub(super) fn connector_left_free(part: &Expr, outline: Option<&[[f64; 2]]>) -> Option<String> {
+    if !connector_reference(part)
+        || !part
+            .children()
+            .iter()
+            .any(|item| item.head() == Some("pad"))
+    {
+        return None;
+    }
+    let reference = footprint_reference(part).unwrap_or_default();
+    let courtyard = if footprint_bodies::courtyard_box(part).ok()?.is_some() {
+        "its courtyard"
+    } else {
+        "its pads and fabrication outline (the footprint has no courtyard)"
+    };
+    Some(
+        match outline.and_then(|outline| edge_distance(part, outline)) {
+            Some(distance) => format!(
+                "a connector by its reference alone (the footprint and the symbol's library do not name one), {distance:.2} mm from the board edge by {courtyard}, more than the {AT_EDGE_MM} mm that count as at the edge: left free; --mechanical-hold {reference} holds it at this pose"
+            ),
+            None => format!(
+                "a connector by its reference alone (the footprint and the symbol's library do not name one) on a board whose outline could not be read: left free; --mechanical-hold {reference} holds it at this pose"
+            ),
+        },
+    )
+}
+
 /// Why the donor's `part` belongs to the mechanical brief, if it does.
 pub(super) fn reason(
     part: &Expr,
@@ -190,9 +257,7 @@ pub(super) fn reason(
     if let Some(class) = class(footprint_id, symbol_library) {
         return Some(format!("{class} by its footprint or symbol library"));
     }
-    let reference = footprint_reference(part).unwrap_or_default();
-    let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
-    let connector_reference = matches!(prefix, "J" | "P" | "CN" | "CON" | "X" | "USB");
+    let connector_reference = connector_reference(part);
     distance
         .filter(|distance| connector_reference && *distance <= AT_EDGE_MM)
         .map(|distance| {
@@ -220,6 +285,47 @@ mod tests {
 
     const PADS: &str = r#"(pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 1 "A"))
         (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net 2 "B"))"#;
+
+    /// A connector by its reference that is not at the edge is listed
+    /// with why; a courtless footprint's fabrication outline counts as its
+    /// body for the distance.
+    #[test]
+    fn a_connector_left_free_is_said_and_a_courtless_body_reaches_by_its_outline() {
+        let courtless = |at: &str, body: &str| {
+            parse(&format!(
+                r#"(footprint "lib:SDCARD" (layer "F.Cu") (at {at})
+                  (property "Reference" "J3") {PADS} {body})"#
+            ))
+            .unwrap()
+        };
+        // Pads 2.5 mm from the right edge, nothing else: left free, said.
+        let inside = courtless("46 15", "");
+        assert_eq!(reason(&inside, Some(&OUTLINE), None), None);
+        let why = connector_left_free(&inside, Some(&OUTLINE)).unwrap();
+        assert!(
+            why.starts_with("a connector by its reference alone")
+                && why.contains("2.50 mm from the board edge by its pads and fabrication outline (the footprint has no courtyard)")
+                && why.ends_with("--mechanical-hold J3 holds it at this pose"),
+            "{why}"
+        );
+        // Its fabrication outline reaches the edge: at the edge, held;
+        // turned by 90 degrees the outline reaches down instead.
+        let outline = r#"(fp_line (start 1 -1) (end 3.5 -1) (layer "F.Fab") (width 0.1))"#;
+        let held = reason(&courtless("46 15", outline), Some(&OUTLINE), None).unwrap();
+        assert!(
+            held.starts_with("a connector 0.50 mm from the board edge"),
+            "{held}"
+        );
+        assert_eq!(
+            reason(&courtless("46 15 90", outline), Some(&OUTLINE), None),
+            None
+        );
+        // No connector's reference: nothing to say.
+        assert_eq!(
+            connector_left_free(&part("lib:Thing", "U3", "25 15", PADS), Some(&OUTLINE)),
+            None
+        );
+    }
 
     #[test]
     fn the_brief_is_told_by_shape_place_and_library_not_by_the_reference() {

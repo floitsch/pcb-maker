@@ -98,6 +98,7 @@ impl Router {
         // expansion.
         let work = self.mark_pin_rows();
         self.scratch.expansions += work.div_ceil(8);
+        super::note_live_expansions(work.div_ceil(8));
         self.build_hot();
 
         let mut rerouted = 0;

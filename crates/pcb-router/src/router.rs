@@ -120,6 +120,25 @@ const STUB_FIT: f64 = 1.0e-6;
 /// start-up calibration scales it to the machine, `PCB_WORK_RATE` pins it).
 pub const REFERENCE_EXPANSIONS_PER_SECOND: f64 = 3.15e6;
 
+/// Search expansions of every router of this process so far, added as
+/// each search ends (and the clean-up passes' counted steps): only a
+/// running run's status reads it (`live_work_seconds`), no router does.
+static LIVE_EXPANSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Notes `expansions` of search work done (`LIVE_EXPANSIONS`).
+pub(crate) fn note_live_expansions(expansions: u64) {
+    LIVE_EXPANSIONS.fetch_add(expansions, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The search work of every router of this process so far, in seconds of
+/// an idle machine; routers side by side add up, and a probe that is
+/// thrown away counts. For a status that moves while a route runs
+/// (pcb-kicad-file's `run_status`): the budgets are counted by each
+/// router's own clock, not by this.
+pub fn live_work_seconds() -> f64 {
+    LIVE_EXPANSIONS.load(std::sync::atomic::Ordering::Relaxed) as f64 / expansions_per_second()
+}
+
 /// The rate `set_expansions_per_second` set (its bits; 0 when unset).
 static EXPANSION_RATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
