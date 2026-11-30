@@ -24,6 +24,25 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
   --reuse-routes previous-layout/result/board-id.kicad_pcb
 ```
 
+`changed-project` is either the project the previous layout was made from
+(an import's output, with the change made in its schematic or its
+`constraints.json`) or a copy of `previous-layout/result/` with the change
+made there. Both continue the same board: the previous board is the state
+the request starts from, and the request changes what it names.
+
+- **Outline.** Where the constraints give no outline (an import's starter
+  has `"outline": {}`: sized from the parts; or no `outline` entry and a
+  board without one), the outline is the previous board's, as drawn there,
+  and nothing sizes it again. The log says `layout: reuse: the outline is
+  the previous board's, W x H mm`. An `outline` entry with a size, a
+  polygon, pieces, `area_factor`, `aspect`, `shrink` or cutouts is the
+  request's, and so is the outline a project's board has when the
+  constraints have no entry.
+- **Edges.** A part on `"edge": "any"` that the previous board has stays
+  at the edge it lies nearest to there (`layout: reuse: parts on any edge
+  stay at the previous board's: J1 bottom, ...`); only a part the previous
+  board lacks settles to an edge of the placer's choice.
+
 - **Poses.** Every part with a counterpart on the previous board (same
   schematic instance or unique reference, same footprint and side, an
   angle the constraints still allow) keeps its previous pose, except:
@@ -32,8 +51,17 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
   to 0.05 mm is kept, here as in the verdict); a part that a part held by
   the request (`fixed`, `place`, locked) now collides with, or that lies
   off the board or outside its region now; and a part that carries board
-  marks the input placed for another pose. Those parts, and the parts the
-  previous board lacks, are placed anew by the placer around the kept
+  marks the input placed for another pose. Of those, a part that only
+  lost its place (a held part now lies where it was, its pose is off the
+  board now, its footprint changed on the same side) moves the least
+  distance that makes it legal among the parts and the copper that stay,
+  at the placer's tightest spacing (the level its collision was judged
+  at), at its previous angle where it may still take it, within 10 mm
+  (twice its longer side for a longer part); it stays where it was when
+  that is legal (a footprint of the same size). A part that finds no such
+  pose or whose nearest pose misses a constraint, a member of a row, and the other
+  parts (a constraint missed, an angle no longer allowed, a part the
+  previous board lacks) are placed anew by the placer around the kept
   ones, with all its rules, and off the copper that stays: the previous
   board's tracks and vias on the outer layers, grown by the board's
   clearance, keep the pads of the parts placed anew out (the copper of
@@ -45,8 +73,17 @@ pcb-maker layout-kicad-board changed-project board-id changed-layout auto layout
   under a pad then gives way (next point). The log says so. The parts the request holds stay where the
   request puts them. A previous pose that misses a rule costs that part
   its pose and no other part anything.
+- **What moved is said.** The verdict's `next:` line `--reuse-routes moved
+  N part(s), every other part is where the previous board has it: ...`
+  names every part of the returned continued board that is not where the
+  previous board has it, the farthest first, with the distance and why
+  (`the request holds it there`, `J2 is now where it was`, `another
+  footprint or side than on the previous board`, ...);
+  `route_reuse.incremental.moved[]` has them all (`part`, `distance_mm`,
+  `turned`, `why`). No such line: no part moved.
 - **Copper.** A net none of whose pads moved keeps its previous tracks
-  and vias (the eligibility rules below). A net some of whose pads moved
+  and vias (the eligibility rules below). A pad of a pour net whose kept
+  stub ends in a via on the plane is connected and gets no second via. A net some of whose pads moved
   keeps what does not hang on a moved pad: the copper from that pad up to
   the first junction, via with other copper, pour or pad that stayed is
   taken away, the rest stays (`partial_nets`, with the moved pads as
@@ -143,7 +180,9 @@ counts, each further route pass with what it left, and `accepted` or
 `fallback` with the reason. `board-layout.json`
 has the same under `route_reuse_placement.incremental` (`status`,
 `decision`, `compared`, `kept_poses`, `moved_to_previous`,
-`held_by_request`, `replaced[]` with `part` and `why`, `work_seconds`),
+`held_by_request`, `replaced[]` with `part`, `why` and, for a part moved
+to the nearest free place, `moved_mm`, `outline` and `edges` where the
+previous board gave them, `moved[]`, `work_seconds`),
 and the verdict under `route_reuse.incremental`.
 
 A layout from nothing that takes the previous poses all at once (no part
@@ -256,7 +295,7 @@ fresh native connectivity, schematic parity and all-severity DRC check.
 | `withheld_nets` | Layouts continuing a previous board, accepted only. Current net names whose previous copper KiCad found in conflict with the current board before anything was routed (a part moved onto a track). They were routed anew. |
 | `unconnected`, `previous_unconnected` | Layouts continuing a previous board. KiCad's unconnected items on the trial's board and, where it left any, on the previous board. |
 | `added_unconnected` | Layouts continuing a previous board. The nets with more unconnected items than on the previous board, each `[before, now]`: nets the change touched, routed anew and left open, and nets that kept their copper where a pad moved or lost its contact. |
-| `incremental` | Layouts only. What the layout continuing the previous board did: `status` (`accepted`: the continued board is the returned one; `fallback`: the returned board was laid out from nothing, with `reason`; `skipped`: nothing was continued, because no part could keep its pose or the input's schematic parity blocks it), `decision` (which board was returned and why, in a sentence), `compared` (where the board was laid out both ways: `continued` and `from_nothing`, each `complete`, `unconnected`, `errors` by KiCad), `kept_poses`, `moved_to_previous`, `held_by_request`, `replaced[]` (each `part` placed anew with `why`) and the attempt's `work_seconds`. |
+| `incremental` | Layouts only. What the layout continuing the previous board did: `status` (`accepted`: the continued board is the returned one; `fallback`: the returned board was laid out from nothing, with `reason`; `skipped`: nothing was continued, because no part could keep its pose or the input's schematic parity blocks it), `decision` (which board was returned and why, in a sentence), `compared` (where the board was laid out both ways: `continued` and `from_nothing`, each `complete`, `unconnected`, `errors` by KiCad), `kept_poses`, `moved_to_previous`, `held_by_request`, `replaced[]` (each `part` that did not keep its pose with `why`; `moved_mm` where it was moved to the nearest free place instead of placed anew), `outline` (present where the previous board's outline was taken), `edges` (the parts on `"edge": "any"` and the previous board's edge they stay at), `moved[]` (on the returned continued board, every part that is not where the previous board has it: `part`, `distance_mm`, `turned`, `why`, the farthest first) and the attempt's `work_seconds`. |
 | `baseline_schematic_parity_by_type` | KiCad schematic parity findings on the current input that prevented the reuse trial from starting, counted by type. |
 | `new_findings` | Counts by KiCad finding type when the reuse comparison found new violations on the rejected candidate. |
 | `new_finding_examples` | Up to six of those findings, favoring different types. Each shows the native severity and description, a named rule when available, and up to three items with their native descriptions, net names, and anchors where available. |

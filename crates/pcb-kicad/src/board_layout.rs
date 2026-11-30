@@ -34,7 +34,8 @@ mod generated_pad_via;
 pub use generated_pad_via::LayoutGeneratedPadViaRecovery;
 mod incremental;
 pub use incremental::{
-    KiCadIncrementalReuse, KiCadLayoutStanding, KiCadReplacedPart, KiCadReuseComparison,
+    KiCadIncrementalReuse, KiCadLayoutStanding, KiCadMovedPart, KiCadReplacedPart,
+    KiCadReuseComparison, moved_line as reuse_moved_line,
 };
 mod ladder;
 mod moves;
@@ -1564,6 +1565,7 @@ pub fn layout_kicad_board(
             output_directory.display()
         ));
     }
+    let moved_against = (prior.as_path(), board_id);
     let mut config = config.clone();
     let (parity_work, blocked) = reuse::parity_block(
         source_directory,
@@ -1585,6 +1587,9 @@ pub fn layout_kicad_board(
             moved_to_previous: 0,
             held_by_request: 0,
             replaced: Vec::new(),
+            outline: None,
+            edges: BTreeMap::new(),
+            moved: Vec::new(),
             work_seconds: parity_work,
             compared: None,
         });
@@ -1624,7 +1629,13 @@ pub fn layout_kicad_board(
                 Ok(Once::Done(mut result)) => {
                     let decision = kept_decision(&result);
                     eprintln!("layout: reuse: {decision}");
-                    note_decision(&mut result, output_directory, decision, None)?;
+                    note_decision(
+                        &mut result,
+                        output_directory,
+                        decision,
+                        None,
+                        &moved_against,
+                    )?;
                     return Ok(*result);
                 }
                 Ok(Once::Contested { result, reason }) => {
@@ -1682,7 +1693,13 @@ pub fn layout_kicad_board(
                 let decision = format!(
                     "the board laid out from nothing is returned: the continued board was not kept ({reason})"
                 );
-                note_decision(&mut result, output_directory, decision, None)?;
+                note_decision(
+                    &mut result,
+                    output_directory,
+                    decision,
+                    None,
+                    &moved_against,
+                )?;
                 return Ok(result);
             };
             // Laid out both ways: the better board is the layout's.
@@ -1698,7 +1715,13 @@ pub fn layout_kicad_board(
                     let _ = fs::rename(&attempt_directory, output_directory.join("reuse-attempt"));
                 }
                 let mut result = from_nothing?;
-                note_decision(&mut result, output_directory, decision, Some(compared))?;
+                note_decision(
+                    &mut result,
+                    output_directory,
+                    decision,
+                    Some(compared),
+                    &moved_against,
+                )?;
                 return Ok(result);
             }
             // The continued board's directory is the output again; the
@@ -1732,7 +1755,13 @@ pub fn layout_kicad_board(
             if let Ok(other) = &from_nothing {
                 result.work_seconds += other.work_seconds + other.routed.work_seconds;
             }
-            note_decision(&mut result, output_directory, decision, Some(compared))?;
+            note_decision(
+                &mut result,
+                output_directory,
+                decision,
+                Some(compared),
+                &moved_against,
+            )?;
             Ok(result)
         }
         Ok(Err(skipped)) => {
@@ -1781,6 +1810,7 @@ fn note_decision(
     output_directory: &Path,
     decision: String,
     compared: Option<KiCadReuseComparison>,
+    (prior, board_id): &(&Path, &str),
 ) -> Result<(), String> {
     let Some(incremental) = result
         .route_reuse_placement
@@ -1791,6 +1821,27 @@ fn note_decision(
     };
     incremental.decision = Some(decision);
     incremental.compared = compared;
+    // A continued board says which parts are not where the previous board
+    // has them (a board laid out from nothing has none there).
+    if incremental.status == "accepted" {
+        let read = |path: &Path| {
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|text| crate::canonical_order::parse_board(&text).ok())
+        };
+        let returned = output_directory
+            .join("result")
+            .join(format!("{board_id}.kicad_pcb"));
+        let previous = crate::board_router::read_route_reuse(prior)
+            .ok()
+            .map(|previous| previous.board);
+        if let (Some(previous), Some(board)) = (previous, read(&returned)) {
+            incremental.moved = incremental::moved_parts(&previous, &board, incremental);
+            if let Some(line) = incremental::moved_line(incremental) {
+                eprintln!("layout: reuse: {line}");
+            }
+        }
+    }
     let report_path = output_directory.join("board-layout.json");
     fs::write(
         &report_path,

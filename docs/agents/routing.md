@@ -383,7 +383,9 @@ pcb-maker route-kicad-board <project-dir> <board-id> <out-dir> auto
   they join whole has nothing left to route; a net they join in part is
   routed from the joined group to the rest. A piece on no pad of its net
   is a terminal of its own (KiCad wants it joined), unless the net has a
-  pour, whose fill joins it (a stitching via).
+  pour, whose fill joins it (a stitching via). On a net whose pour
+  connects its pads, a pad with a kept stub and via to the plane is
+  connected: it gets no second via.
 - `board-router.json` reports `kept_copper`: `segments`, `arcs`, `vias`,
   `nets`, `connections_made`, `nets_complete` and `floating` (pieces on no
   pad); stdout has a line `kept: ...`. `routable_connections` and the
