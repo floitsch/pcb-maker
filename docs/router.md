@@ -1373,7 +1373,11 @@ fail on:
   zones, per-zone fill settings, teardrops.
 - **Differential pairs on dense boards:** links stay in conflict through
   the whole negotiation (jetson, left_io); open stubs at straight ends need
-  a stub reserved in the negotiation; groups of several pairs, coupled
+  a stub reserved in the negotiation; a link's route that changes layer
+  and turns back under itself flips the pair's order and is refused (the
+  search does not know a link's direction through a via; one to three
+  links a layout of the hdmi-mipi-bridge,
+  docs/experiments/pair-coupling.md); groups of several pairs, coupled
   branches and per-layer widths within a run are not done.
 - **Lengths:** no room for bumps in a dense bus; a net over its maximum may
   stay over.
