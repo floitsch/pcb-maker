@@ -214,6 +214,7 @@ impl Router {
         timed: Option<std::time::Instant>,
         found: bool,
     ) {
+        super::note_live_expansions(scratch.expansions - expansions_before);
         if let Some(started) = timed {
             use std::sync::atomic::Ordering::Relaxed;
             self.profile

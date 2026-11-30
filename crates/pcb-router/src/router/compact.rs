@@ -402,6 +402,7 @@ impl Router {
         // occupancy loads.
         let SlideWork { checks, loads } = work;
         self.scratch.expansions += checks.div_ceil(8) + loads.div_ceil(64);
+        super::note_live_expansions(checks.div_ceil(8) + loads.div_ceil(64));
         if self.config.verbose {
             eprintln!(
                 "compaction: {} nets, {} runs slid, steps beside other copper {} -> {}, {} nets taken back for pour islands or starved pads, {checks} steps checked, {loads} occupancy loads",

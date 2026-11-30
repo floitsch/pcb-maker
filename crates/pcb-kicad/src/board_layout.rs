@@ -824,6 +824,11 @@ fn size_outline(
             outline.area_factor = Some(factor);
         }
         let directory = sizing.join(format!("{factor}"));
+        let size = trials.len() + 1;
+        crate::run_status::step(
+            &format!("size {size}: the outline at {factor} times the parts' area: placing"),
+            Some(*work),
+        );
         let placement = place_kicad_board(source_directory, board_id, &directory, &config)?;
         *work += placement.work_seconds;
         *pool_excess += (placement.pool_work_seconds - placement.work_seconds).max(0.0);
@@ -847,6 +852,12 @@ fn size_outline(
                 connect,
             )?;
             *work += plan_work;
+            crate::run_status::step(
+                &format!(
+                    "size {size}: the outline at {factor} times the parts' area: placed, routing a probe"
+                ),
+                Some(*work),
+            );
             let mut quick = quick.clone();
             quick.deadline_work = Some((work_deadline - *work - *pool_excess).max(0.0));
             let mut router = core::router::Router::new(&board, &quick);
