@@ -1287,6 +1287,50 @@ centreline, width, layer and native net. The kept segment stays intact,
 including at a tee. Length-tuned and coupled nets keep their emitted
 segments for KiCad's tuning groups.
 
+### Supply widths
+
+A supply net that no class of the project gives a width is widened on the
+emitted copper (`board_router/supply_widen.rs`, in `write_attempt` before
+the copper is written). The nets route at their class's width like every
+other net, so the width costs no connection; routing them as a class of
+twice the width did (the expansion tier 569 to 744 unconnected,
+[experiments/supply-widths.md](experiments/supply-widths.md)).
+
+- **Which nets** (`supply_widths.rs`, listed in `rules.supply_widths`): a
+  ground, a rail by its name (`quality::rail_name`) or a net with a
+  power-input pin (the pads' `pintype`), as the decoupling pull tells them;
+  three pads at least; in no project class with a width of its own, under
+  no custom width rule. A router file's `net_classes` entry with a width
+  takes its net off the list, and a file with `connection_rules` or
+  `default_rules` of its own has none.
+- **Which width**: twice the class's (`SUPPLY_FACTOR`, the designers'
+  median on the 109 boards), at most the narrower side of the net's median
+  pad, on 0.05 mm steps down; no width where that is not a fifth and
+  0.05 mm over the class.
+- **Where**: each track at the class's width is cut into pieces of 1 mm
+  and every piece set to the supply width plus a margin of 0.01 mm a side;
+  the final model check (`check_copper`, true distances between all
+  copper, obstacles and the outline, with the rules beyond the classes)
+  runs, a piece of a finding goes back to the class's width, and the
+  check runs again until nothing new is found. The pieces of one segment
+  that end at one width are one segment again. Never tried: a piece that
+  ends in a pad of the net narrower than the supply width, one at a
+  corridor out of a pad its footprint's own copper walls in, the necks
+  and escape stubs (narrower than the class already) and length-tuned
+  nets. So a supply necks down at its narrow pads and wherever other
+  copper, a rule area or the board's edge leaves the wider track no room.
+- **Pours**: a ground or rail that is poured has only its stubs from pads
+  to the plane's vias and its tracks between pieces widened, by the same
+  rule. Under another net's pour the wider track makes KiCad's fill keep
+  back by as much more; the pour model does not see it (measured: no
+  connection lost on the tiers).
+- Copper reuse takes a supply's track at its supply width as it takes
+  one at the class's (`route_reuse.rs`).
+
+The verdict's `supply_widths` has per net the width, its class's, the
+track length and how much of it stayed narrower; one `next:` line says
+how many nets, at which width and what share of their track took it.
+
 ## The router inside a layout
 
 A router lives across placement changes (`router/update.rs`).
