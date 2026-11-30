@@ -401,11 +401,13 @@ pub struct KiCadPlacerTuning {
     pub keep_copies: bool,
     /// A footprint without a courtyard whose pads stand in rows of pins
     /// (three or more at most 2.6 mm apart, holding three quarters of its
-    /// pads: a QFP, an SOIC, a header, a card slot) blocks with the whole
-    /// box of its pads, as a body there would; other courtyard-less
-    /// footprints (a key switch, a hot-swap socket) block with their pads
-    /// alone. On: hackrf's header and SOIC sat inside a turned LQFP-144's
-    /// pad ring, homebrew_486's second ISA slot between the first's rows.
+    /// pads or one of them four pads long: a QFP, an SOIC, a header, a
+    /// card socket, a shielded connector) blocks with the whole box of its
+    /// pads, as a body there would; other courtyard-less footprints (a
+    /// key switch, a hot-swap socket) block with their pads alone. On:
+    /// hackrf's header and SOIC sat inside a turned LQFP-144's pad ring,
+    /// homebrew_486's second ISA slot between the first's rows, eis's
+    /// mounting hole and resistors inside its microSD socket.
     pub solid_pin_rows: bool,
     /// A footprint's solder-mask openings on its own side (graphics on
     /// F.Mask or B.Mask) keep other footprints' pads and bodies off also
