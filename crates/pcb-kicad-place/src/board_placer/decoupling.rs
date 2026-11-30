@@ -19,14 +19,16 @@ pub(super) fn decoupling_relations(
     problem: &core::Problem,
     near_mm: f64,
     every_pin: bool,
-) -> Result<Vec<core::constraints::Relation>, String> {
+) -> Result<(Vec<core::constraints::Relation>, DecouplingPads), String> {
     use crate::quality::{capacitance, ground, rail_name};
     use core::constraints::{Anchor, Relation};
     struct Supply {
         part: usize,
+        pin: String,
         offset: [f64; 2],
         net: String,
     }
+    let mut named_pads = DecouplingPads::default();
     let net_names = NetNames::of(pcb);
     let footprints: Vec<&Expr> = pcb
         .children()
@@ -81,6 +83,12 @@ pub(super) fn decoupling_relations(
     let mut connector_pads: BTreeMap<String, Vec<(usize, [f64; 2])>> = BTreeMap::new();
     for (index, footprint) in footprints.iter().enumerate() {
         let reference = footprint_reference(footprint).unwrap_or_default();
+        let names: Vec<&str> = footprint
+            .children()
+            .iter()
+            .filter(|child| child.head() == Some("pad"))
+            .map(|pad| pad.children().get(1).and_then(Expr::atom).unwrap_or(""))
+            .collect();
         let pads: Vec<(Option<String>, [f64; 2], bool, bool)> = footprint
             .children()
             .iter()
@@ -149,7 +157,7 @@ pub(super) fn decoupling_relations(
         match prefix(&reference).as_str() {
             "U" | "IC" if pads.len() >= 3 => {
                 let mut seen = BTreeSet::new();
-                for (net, offset, power, switch) in &pads {
+                for ((net, offset, power, switch), name) in pads.iter().zip(&names) {
                     let Some(net) = net else {
                         continue;
                     };
@@ -171,6 +179,7 @@ pub(super) fn decoupling_relations(
                     {
                         supplies.push(Supply {
                             part: index,
+                            pin: (*name).to_string(),
                             offset: *offset,
                             net: net.clone(),
                         });
@@ -233,6 +242,10 @@ pub(super) fn decoupling_relations(
                     .and_then(|item| item.children().get(2).and_then(Expr::atom))
                     .unwrap_or("");
                 let bulk = capacitance(value).is_some_and(|farads| farads >= 4.7e-6);
+                let hot = usize::from(ground(a));
+                named_pads
+                    .capacitors
+                    .insert(index, (names[hot].to_string(), pads[hot].1));
                 capacitors.push((index, rail, bulk));
             }
             _ => {}
@@ -248,7 +261,13 @@ pub(super) fn decoupling_relations(
             .map(|supply| Anchor::Point(supply.part, supply.offset))
             .collect();
         if anchors.is_empty() {
+            named_pads.capacitors.remove(&index);
             continue;
+        }
+        for supply in supplies.iter().filter(|supply| supply.net == rail) {
+            named_pads
+                .pins
+                .push((supply.part, supply.offset, supply.pin.clone()));
         }
         relations.push(Relation::NearAny {
             part: index,
@@ -303,5 +322,290 @@ pub(super) fn decoupling_relations(
             }
         }
     }
-    Ok(relations)
+    Ok((relations, named_pads))
+}
+
+/// The pads of the decoupling relations, for the report: each capacitor's
+/// pad on its rail (name, centre in its own frame) and the supply pins the
+/// relations name (part, centre in its frame, pad name).
+#[derive(Clone, Debug, Default)]
+pub struct DecouplingPads {
+    pub capacitors: BTreeMap<usize, (String, [f64; 2])>,
+    pub pins: Vec<(usize, [f64; 2], String)>,
+}
+
+/// How far a point in a part's own frame lies inside its body: the distance
+/// to the nearest face, 0 on or outside it.
+fn depth(component: &core::Component, point: [f64; 2]) -> f64 {
+    (0..2)
+        .map(|axis| {
+            component.body_size[axis] / 2.0 - (point[axis] - component.body_center[axis]).abs()
+        })
+        .fold(f64::INFINITY, f64::min)
+        .max(0.0)
+}
+
+/// A supply pin a decoupling capacitor may sit at, and the closest its pad
+/// on the rail comes to it with both parts on one side: the pin's depth in
+/// its IC's body, the spacing bodies keep, the pad's depth in the
+/// capacitor's body (a ball in a grid array's second row 2.5 mm from an
+/// 0402's pad at best, a QFN's pin 1.2 mm).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct KiCadDecouplingPin {
+    pub pin_of: String,
+    pub closest_mm: f64,
+}
+
+/// A decoupling capacitor the tool pulls to its rail's supply pins by
+/// itself, as the placement left it (`board-placer.json`'s `decoupling`):
+/// its pad on the rail, the supply pin of `candidates` it lies nearest to,
+/// the distance between the two pad centres and the closest the footprints
+/// allow there.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct KiCadDecouplingSeat {
+    pub part: String,
+    pub pad: String,
+    pub pin_of: String,
+    pub distance_mm: f64,
+    pub closest_mm: f64,
+    pub candidates: Vec<KiCadDecouplingPin>,
+}
+
+fn round_um(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+/// The capacitors of the automatic decoupling relations at `poses`.
+pub fn decoupling_seats(
+    lowered: &LoweredPlacement,
+    poses: &[core::Pose],
+) -> Vec<KiCadDecouplingSeat> {
+    use core::constraints::{Anchor, Relation};
+    let problem = &lowered.problem;
+    let constraints = &problem.constraints;
+    let pads = &lowered.decoupling_pads;
+    let own = constraints.relations.len() - constraints.automatic.min(constraints.relations.len());
+    let mut seats = Vec::new();
+    for relation in &constraints.relations[own..] {
+        let Relation::NearAny { part, anchors, .. } = relation else {
+            continue;
+        };
+        let Some((pad, at)) = pads.capacitors.get(part) else {
+            continue;
+        };
+        let mut candidates = Vec::new();
+        let mut nearest: Option<(f64, usize)> = None;
+        for anchor in anchors {
+            let Anchor::Point(ic, pin) = anchor else {
+                continue;
+            };
+            let Some((_, _, name)) = pads
+                .pins
+                .iter()
+                .find(|(part, offset, _)| part == ic && offset == pin)
+            else {
+                continue;
+            };
+            let distance = core::constraints::pad_near_distance(
+                problem,
+                poses,
+                Anchor::Point(*part, *at),
+                *anchor,
+            );
+            if nearest.is_none_or(|(least, _)| distance < least) {
+                nearest = Some((distance, candidates.len()));
+            }
+            candidates.push(KiCadDecouplingPin {
+                pin_of: format!("{}:{name}", lowered.references[*ic]),
+                closest_mm: round_um(
+                    depth(&problem.components[*ic], *pin)
+                        + problem.spacing
+                        + depth(&problem.components[*part], *at),
+                ),
+            });
+        }
+        let Some((distance, index)) = nearest else {
+            continue;
+        };
+        seats.push(KiCadDecouplingSeat {
+            part: lowered.references[*part].clone(),
+            pad: pad.clone(),
+            pin_of: candidates[index].pin_of.clone(),
+            distance_mm: round_um(distance),
+            closest_mm: candidates[index].closest_mm,
+            candidates,
+        });
+    }
+    seats
+}
+
+/// Measures the seats again on `pcb` (a layout's result: parts move after
+/// the placement): each capacitor's nearest candidate pin and its distance
+/// as the board has them. A seat whose pads the board does not have keeps
+/// what it had.
+pub fn measure_decoupling_seats(pcb: &Expr, seats: &mut [KiCadDecouplingSeat]) {
+    let mut centres: BTreeMap<(String, String), [f64; 2]> = BTreeMap::new();
+    for footprint in pcb
+        .children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+    {
+        let (Some(reference), Ok(at)) = (footprint_reference(footprint), form_at(footprint)) else {
+            continue;
+        };
+        for pad in footprint
+            .children()
+            .iter()
+            .filter(|child| child.head() == Some("pad"))
+        {
+            let (Some(name), Ok(pad_at)) =
+                (pad.children().get(1).and_then(Expr::atom), form_at(pad))
+            else {
+                continue;
+            };
+            let offset = crate::geometry::rotate_vector([pad_at[0], pad_at[1]], -at[2]);
+            centres
+                .entry((reference.clone(), name.to_string()))
+                .or_insert([at[0] + offset[0], at[1] + offset[1]]);
+        }
+    }
+    for seat in seats {
+        let Some(own) = centres.get(&(seat.part.clone(), seat.pad.clone())) else {
+            continue;
+        };
+        let nearest = seat
+            .candidates
+            .iter()
+            .filter_map(|candidate| {
+                let (ic, pin) = candidate.pin_of.split_once(':')?;
+                let at = centres.get(&(ic.to_string(), pin.to_string()))?;
+                Some(((own[0] - at[0]).hypot(own[1] - at[1]), candidate))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((distance, candidate)) = nearest {
+            seat.pin_of = candidate.pin_of.clone();
+            seat.closest_mm = candidate.closest_mm;
+            seat.distance_mm = round_um(distance);
+        }
+    }
+}
+
+/// `measure_decoupling_seats` on the board file at `board`; a file that
+/// cannot be read or parsed leaves the seats as they are.
+pub fn measure_decoupling_seats_at(board: &std::path::Path, seats: &mut [KiCadDecouplingSeat]) {
+    if seats.is_empty() {
+        return;
+    }
+    if let Some(pcb) = std::fs::read_to_string(board)
+        .ok()
+        .and_then(|text| parse(&text).ok())
+    {
+        measure_decoupling_seats(&pcb, seats);
+    }
+}
+
+/// An IC's decoupling as the layout left it (the verdict's
+/// `decoupling_at_pins`): how many of the capacitors the tool pulls to
+/// supply pins lie nearest to this IC's, the nearest and the farthest
+/// pad-to-pin distance, which capacitor and pin the farthest is, and the
+/// closest the footprints allow for the seat that allows the least and the
+/// one that allows the most. `capacitors` 0: the IC has a supply pin
+/// (`farthest_pin`) on a rail with such capacitors and none of them lies
+/// nearest to it; the distances are 0 and `farthest` is empty.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct KiCadDecouplingAtIc {
+    pub ic: String,
+    pub capacitors: usize,
+    pub nearest_mm: f64,
+    pub farthest_mm: f64,
+    pub farthest: String,
+    pub farthest_pin: String,
+    pub closest_possible_mm: [f64; 2],
+}
+
+/// The seats by IC, in the ICs' natural order; an IC that is a candidate
+/// and no capacitor's nearest gets a row with `capacitors` 0.
+pub fn decoupling_at_ics(seats: &[KiCadDecouplingSeat]) -> Vec<KiCadDecouplingAtIc> {
+    let ic_of = |pin: &str| pin.split_once(':').map_or(pin, |(ic, _)| ic).to_string();
+    let mut by_ic: BTreeMap<String, Vec<&KiCadDecouplingSeat>> = BTreeMap::new();
+    for seat in seats {
+        by_ic.entry(ic_of(&seat.pin_of)).or_default().push(seat);
+    }
+    let least = |values: &mut dyn Iterator<Item = f64>| values.fold(f64::INFINITY, f64::min);
+    let mut rows: Vec<KiCadDecouplingAtIc> = by_ic
+        .iter()
+        .map(|(ic, seats)| {
+            let farthest = seats
+                .iter()
+                .max_by(|a, b| a.distance_mm.total_cmp(&b.distance_mm))
+                .expect("an IC of the map has a seat");
+            KiCadDecouplingAtIc {
+                ic: ic.clone(),
+                capacitors: seats.len(),
+                nearest_mm: least(&mut seats.iter().map(|seat| seat.distance_mm)),
+                farthest_mm: farthest.distance_mm,
+                farthest: farthest.part.clone(),
+                farthest_pin: farthest.pin_of.clone(),
+                closest_possible_mm: [
+                    least(&mut seats.iter().map(|seat| seat.closest_mm)),
+                    -least(&mut seats.iter().map(|seat| -seat.closest_mm)),
+                ],
+            }
+        })
+        .collect();
+    // ICs that are a candidate and no capacitor's nearest.
+    let mut bare: BTreeMap<String, &KiCadDecouplingPin> = BTreeMap::new();
+    for candidate in seats.iter().flat_map(|seat| &seat.candidates) {
+        let ic = ic_of(&candidate.pin_of);
+        if !by_ic.contains_key(&ic) {
+            bare.entry(ic).or_insert(candidate);
+        }
+    }
+    for (ic, pin) in bare {
+        rows.push(KiCadDecouplingAtIc {
+            ic,
+            capacitors: 0,
+            nearest_mm: 0.0,
+            farthest_mm: 0.0,
+            farthest: String::new(),
+            farthest_pin: pin.pin_of.clone(),
+            closest_possible_mm: [pin.closest_mm; 2],
+        });
+    }
+    rows.sort_by(|a, b| crate::canonical_order::natural_cmp(&a.ic, &b.ic));
+    rows
+}
+
+/// One IC's row as a printed line.
+pub fn decoupling_at_ic_line(row: &KiCadDecouplingAtIc) -> String {
+    let span = |[low, high]: [f64; 2]| {
+        if (high - low).abs() < 0.05 {
+            format!("{low:.1}")
+        } else {
+            format!("{low:.1} to {high:.1}")
+        }
+    };
+    match row.capacitors {
+        0 => format!(
+            "decoupling {}: none of its rail's capacitors lies nearer to {} than to another IC's supply pin",
+            row.ic, row.farthest_pin,
+        ),
+        1 => format!(
+            "decoupling {}: {} is {:.1} mm from {} (pad to pad; the footprints allow {} mm)",
+            row.ic,
+            row.farthest,
+            row.farthest_mm,
+            row.farthest_pin,
+            span(row.closest_possible_mm),
+        ),
+        _ => format!(
+            "decoupling {}: {} capacitors {} mm from its supply pins (pad to pad; the footprints allow {} mm), the farthest {} from {}",
+            row.ic,
+            row.capacitors,
+            span([row.nearest_mm, row.farthest_mm]),
+            span(row.closest_possible_mm),
+            row.farthest,
+            row.farthest_pin,
+        ),
+    }
 }

@@ -142,6 +142,10 @@ pub use board_placer::{
     KiCadRearRoutingCandidates, check_sub_board_assignments, pad_exits_kicad_board,
     pad_exits_override, place_kicad_board, propose_body_near_reseat,
 };
+pub use board_placer::{
+    KiCadDecouplingAtIc, KiCadDecouplingSeat, decoupling_at_ic_line, decoupling_at_ics,
+    measure_decoupling_seats, measure_decoupling_seats_at,
+};
 pub use labels::KiCadLabelReport;
 pub use pcb_kicad_place::describe_modules;
 use pcb_kicad_place::{

@@ -266,6 +266,9 @@ the placer also pulls:
   within 3 mm of a connector pin it guards.
 
 These are soft, like `near`, and are not reported among the constraints.
+The decoupling capacitors are reported apart: per IC in the verdict's
+`decoupling_at_pins` (the run's `decoupling <IC>:` lines), which also
+names an IC of the rail that no capacitor ended at.
 Parts a constraint already places keep to it; a `near` to a part's body
 still leaves room for its pin. Parts tied together by `near` (yours or
 these) may come closer than the routing halo of a big IC keeps others.
@@ -277,7 +280,9 @@ the anneal put at its IC's pin stays at the pin when the IC moves.
 To check them, or to set them per capacitor, write them down:
 `describe-kicad-board <dir> <id> --constraints-template <file>` writes
 each decoupling capacitor's `near` to the closest supply pin of its IC
-(on a placed board; on a stacked one the rail's pins in turn) at 1.5 mm,
+(on a placed board; on a stacked one the IC the schematic draws it at,
+else the rail's pins in turn) at 1.5 mm or what the footprints can keep
+where that is more ([agents/board.md](agents/board.md#look-at-the-board)),
 with the plug-in connectors as `edge` entries and an RF module whose
 footprint draws its antenna keepout as an `edge` entry with `overhang`
 (without a keepout, a comment with the rotations that turn its antenna

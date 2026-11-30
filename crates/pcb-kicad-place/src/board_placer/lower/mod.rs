@@ -83,6 +83,8 @@ pub struct LoweredPlacement {
     /// The board's marks that belong to a movable part (`attach_marks`):
     /// (the mark's place in `board_marks`, the part); no obstacles.
     pub attached_marks: Vec<(usize, usize)>,
+    /// The pads the automatic decoupling relations name (for the report).
+    pub decoupling_pads: DecouplingPads,
     /// The same, said: the mark, its layer and anchor, and the part.
     pub attached_report: Vec<String>,
     /// The pair rows (`pair_rows`): each one's first part and the other,
@@ -384,7 +386,7 @@ pub fn lower_placement(
     obstacles::add_fabrication_rails(&context, &mut builder);
     obstacles::add_footprint_rule_areas(&context, &mut builder)?;
     obstacles::add_kept_copper(&context, &mut builder);
-    add_decoupling(&context, &mut builder.problem)?;
+    let decoupling_pads = add_decoupling(&context, &mut builder.problem)?;
     let (array_rooms, length_rules) = router_rules::apply_router_rules(&context, &mut builder);
     let footprint_count = builder.footprints.count();
     if config.keep_on_pieces {
@@ -443,6 +445,7 @@ pub fn lower_placement(
         routing_layers: context.routing_layers,
         poured,
         attached_marks: attached,
+        decoupling_pads,
         attached_report,
         array_rooms,
         pair_rows: pair_row_parts,
@@ -523,14 +526,17 @@ fn board_constraints(
 /// Adds the decoupling relations (`auto_decoupling`): each capacitor near
 /// the supply pins of its rail; near relations follow their anchors with
 /// `decoupling_near`.
-fn add_decoupling(context: &LowerContext, problem: &mut core::Problem) -> Result<(), String> {
+fn add_decoupling(
+    context: &LowerContext,
+    problem: &mut core::Problem,
+) -> Result<DecouplingPads, String> {
     let config = context.config;
     // Decoupling at the pins (`decoupling_near`): near relations follow
     // their anchors in the legaliser, and each capacitor is near the
     // nearest of every supply pin of its rail, at the tighter tolerance.
     problem.constraints.follow_anchors = config.decoupling_near;
     if config.auto_decoupling {
-        let automatic = decoupling_relations(
+        let (automatic, pads) = decoupling_relations(
             context.pcb,
             problem,
             config.decoupling_tolerance(),
@@ -542,9 +548,10 @@ fn add_decoupling(context: &LowerContext, problem: &mut core::Problem) -> Result
             }
             problem.constraints.automatic = automatic.len();
             problem.constraints.relations.extend(automatic);
+            return Ok(pads);
         }
     }
-    Ok(())
+    Ok(DecouplingPads::default())
 }
 
 /// Per net id below `count`: whether a pour carries it.

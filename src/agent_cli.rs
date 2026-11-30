@@ -209,6 +209,12 @@ fn announce(verdict: &KiCadVerdict, report: &Path) {
         verdict.exit_code,
         verdict.reason
     );
+    for row in &verdict.decoupling_at_pins {
+        println!(
+            "{} (verdict.decoupling_at_pins)",
+            pcb_kicad::decoupling_at_ic_line(row)
+        );
+    }
     print_next(&verdict.next_actions);
     if verdict.status != KiCadRunStatus::Complete {
         eprintln!("{}; see {}", verdict.reason, report.display());
@@ -1774,6 +1780,14 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .unwrap_or_default();
     facts.room = serde_json::from_value(placed["room"].clone()).ok();
+    // The seats the placement gave the decoupling capacitors, measured on
+    // the board written (the moves after the first route shift parts).
+    facts.decoupling_seats =
+        serde_json::from_value(placed["decoupling"].clone()).unwrap_or_default();
+    pcb_kicad::measure_decoupling_seats_at(
+        &result_directory.join(format!("{board_id}.kicad_pcb")),
+        &mut facts.decoupling_seats,
+    );
     facts.outline_from_input = placed["outline_from_input"].as_bool().unwrap_or(false);
     facts.rear_routing_candidates =
         serde_json::from_value(placed["rear_routing_candidates"].clone()).ok();
@@ -2195,6 +2209,7 @@ fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let placed =
         serde_json::to_value(&result).map_err(|error| Failure::Internal(error.to_string()))?;
     let mut facts = placement_facts(command, &placed, config.tuning.refine_pad_near);
+    facts.decoupling_seats = result.decoupling.clone();
     facts.note_authored_layout_constraints(Path::new(source), &config);
     facts.input_warnings = constraint_warnings(input_warnings, &placed);
     facts.outputs = existing(&outputs);

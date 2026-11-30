@@ -143,6 +143,7 @@ pub(super) fn placement_report(
         unplaced: names(&placement.unplaced),
         illegal: names(&placement.illegal),
         unplaced_parts,
+        decoupling: decoupling_seats(lowered, &placement.poses),
         constraints: crate::placement_constraints::constraint_report_at(
             lowered,
             &placement.poses,

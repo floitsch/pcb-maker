@@ -984,7 +984,7 @@ fn anchor_point(problem: &Problem, poses: &[Pose], anchor: Anchor) -> (Point, Po
     }
 }
 
-fn pad_near_distance(problem: &Problem, poses: &[Pose], source: Anchor, anchor: Anchor) -> f64 {
+pub fn pad_near_distance(problem: &Problem, poses: &[Pose], source: Anchor, anchor: Anchor) -> f64 {
     box_gap(
         anchor_point(problem, poses, source),
         anchor_point(problem, poses, anchor),
