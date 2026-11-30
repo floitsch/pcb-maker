@@ -187,8 +187,8 @@ change the board before it is lowered.
   pads. Designers' boards say the same
   ([experiments/courtless-body.md](experiments/courtless-body.md)): of
   713 courtless footprints with a row of four, 18 hold another part
-  inside their pads' box on their side; of 940 key switches, 348 do, and
-  none has such a row. A fabrication or silkscreen outline is not used
+  inside their pads' box on their side; 348 key switches hold one, and
+  none of those has such a row. A fabrication or silkscreen outline is not used
   as the body: a third of the key switches that draw one hold a part
   inside it. A footprint of pads only that frames other parts (a
   carrier's outline) is declared with `hollow` in constraints.json.

@@ -15,10 +15,10 @@ use super::*;
 pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]]) -> bool {
     const PITCH: f64 = 2.6;
     const TOLERANCE: f64 = 0.05;
-    // The census of docs/experiments/courtless-body.md: no key switch
-    // of the benchmark has four pads in a row, and of 713 footprints
-    // with such a row 18 hold a part of the designer's inside their
-    // pads' box on their side.
+    // The census of docs/experiments/courtless-body.md: none of the
+    // benchmark's 348 key switches with a part between their pads has
+    // four pads in a row, and of 713 footprints with such a row 18 hold
+    // a part of the designer's inside their pads' box on their side.
     const CONTACT_ROW: usize = 4;
     let mut pads: Vec<[f64; 2]> = Vec::new();
     for center in centers {

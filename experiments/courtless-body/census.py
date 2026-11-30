@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Florian Loitsch.
 """Tables of the courtless census (docs/experiments/courtless-body.md).
 
-  census.py <census.jsonl>... [--hosts KIND] [--min-pads N]
+  census.py <census.jsonl>... [--hosts KIND] [--min-pads N] [--rules]
 
 The lines are `lower::courtless::tests::census`'s: one per footprint
 without a courtyard, with its pads' box, its graphics' boxes by layer and
@@ -11,6 +11,9 @@ name, for the tables only) and per shape (pads' box, fabrication
 outline, silkscreen, drawing layers): how many footprints have the shape
 and how many hold another part's centre inside it, on their own side
 and on the other. `--hosts KIND` lists the footprints of one kind.
+`--rules` prints instead, per candidate rule on the pads' pattern, how
+many footprints it gives their pads' box as a body and how many of those
+hold a part of the designer's inside it on their side.
 """
 import collections
 import json
@@ -89,6 +92,66 @@ def same_side(host, guest):
     return guest["back"] == host["back"] or guest["through"]
 
 
+def rows_of_pins(centers):
+    """`pads_in_pin_rows`'s count: the distinct pads, how many stand in a
+    row of three or more at most 2.6 mm apart, and the longest row."""
+    pads = []
+    for pad in centers:
+        if not any(abs(other[0] - pad[0]) < 1e-3 and abs(other[1] - pad[1]) < 1e-3 for other in pads):
+            pads.append(pad)
+    member = [False] * len(pads)
+    longest = 0
+    for axis in (0, 1):
+        lines = []
+        for index, pad in enumerate(pads):
+            for across, line in lines:
+                if abs(across - pad[1 - axis]) <= 0.05:
+                    line.append(index)
+                    break
+            else:
+                lines.append((pad[1 - axis], [index]))
+        for _, line in lines:
+            line.sort(key=lambda index: pads[index][axis])
+            start = 0
+            for end in range(1, len(line) + 1):
+                if end == len(line) or not 1e-6 < pads[line[end]][axis] - pads[line[end - 1]][axis] <= 2.6:
+                    if end - start >= 3:
+                        longest = max(longest, end - start)
+                        for index in line[start:end]:
+                            member[index] = True
+                    start = end
+    return len(pads), sum(member), longest
+
+
+RULES = [
+    ("three quarters in rows (main)", lambda pads, rows, longest: pads >= 4 and rows >= 0.75 * pads),
+    ("half in rows", lambda pads, rows, longest: pads >= 4 and rows >= 0.5 * pads),
+    ("three quarters in rows, or a row of 3", lambda pads, rows, longest: longest >= 3),
+    ("three quarters in rows, or a row of 4", lambda pads, rows, longest: longest >= 4 or (pads >= 4 and rows >= 0.75 * pads)),
+    ("three quarters in rows, or a row of 5", lambda pads, rows, longest: longest >= 5 or (pads >= 4 and rows >= 0.75 * pads)),
+    ("every footprint of 4 pads or more", lambda pads, rows, longest: pads >= 4),
+]
+
+
+def rules(hosts):
+    print("rule | footprints with a body | of them key switches | holding a part inside (parts) | key switches holding one")
+    print("---|---|---|---|---")
+    for name, rule in RULES:
+        solid = switches = holding = parts = switch_holding = 0
+        for host in hosts:
+            if not rule(*rows_of_pins(host["pad_centers"])):
+                continue
+            box = host["pad_box"]
+            guests = [g for g in host["guests"] if inside(box, g) and area(g["box"]) < area(box) and same_side(host, g)]
+            switch = kind(host["library"]) == "key switch"
+            solid += 1
+            switches += switch
+            holding += bool(guests)
+            parts += len(guests)
+            switch_holding += switch and bool(guests)
+        print(f"{name} | {solid} | {switches} | {holding} ({parts}) | {switch_holding}")
+
+
 def main():
     arguments = sys.argv[1:]
     listed = None
@@ -101,7 +164,12 @@ def main():
         at = arguments.index("--min-pads")
         min_pads = int(arguments[at + 1])
         del arguments[at:at + 2]
+    by_rules = "--rules" in arguments
+    arguments = [argument for argument in arguments if argument != "--rules"]
     hosts = [json.loads(line) for path in arguments for line in open(path)]
+    if by_rules:
+        rules(hosts)
+        return
     print(f"{len(hosts)} footprints without a courtyard on {len({h['board'] for h in hosts})} boards; "
           f"{sum(h['pads'] >= min_pads for h in hosts)} with at least {min_pads} pads")
     hosts = [h for h in hosts if h["pads"] >= min_pads]
