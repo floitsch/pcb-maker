@@ -341,6 +341,7 @@ pub fn lower_placement(
     let marks = obstacles::add_board_marks(&context, &mut builder)?;
     let cutouts = obstacles::add_cutouts(&context, &mut builder);
     let pair_nets = pair_chain_nets(&builder, config.router_rules.as_deref());
+    report_pair_nets(&pair_nets);
     builder.problem.net_weights =
         net_weights(&builder.net_ids, &builder.problem.components, &pair_nets);
     board_constraints(&context, &mut builder.problem, &marks, cutouts.solid);
@@ -457,17 +458,9 @@ pub fn lower_placement(
 }
 
 /// What a net designers keep short counts for in the wire cost, over its
-/// pins' weight (`net_weights`).
+/// pins' weight (`net_weights`): a net named for it (`keep_short`) and
+/// the nets of a differential pair between two parts (`pair_chain_nets`).
 const KEEP_SHORT_WEIGHT: f64 = 3.0;
-
-/// The same for the nets of a differential pair between two parts
-/// (`pair_chain_nets`).
-fn pair_weight() -> f64 {
-    std::env::var("PCB_PLACER_PAIR_WEIGHT")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(3.0)
-}
 
 /// The nets of the board's differential pairs that join parts (`Chain::
 /// joins_parts`: two parts or more carry both lines), every stage of
@@ -491,9 +484,23 @@ fn pair_chain_nets(
     .collect()
 }
 
+/// Says once per lowering which pairs are kept short.
+fn report_pair_nets(pair_nets: &std::collections::BTreeSet<String>) {
+    if pair_nets.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = pair_nets.iter().map(String::as_str).collect();
+    let shown = names[..names.len().min(8)].join(", ");
+    eprintln!(
+        "placer: pairs kept short: {} nets of differential pairs between two parts count {KEEP_SHORT_WEIGHT} times in the wire length ({shown}{})",
+        names.len(),
+        if names.len() > 8 { ", ..." } else { "" }
+    );
+}
+
 /// Each net's weight in the placer's wire cost, by id: `net_weight` of its
 /// pins on `components`, `KEEP_SHORT_WEIGHT` times that for a net
-/// designers keep short and `pair_weight` times for a net of `pair_nets`.
+/// designers keep short by its name or as a net of `pair_nets`.
 fn net_weights(
     net_ids: &BTreeMap<String, usize>,
     components: &[core::Component],
@@ -524,7 +531,7 @@ fn net_weights(
             if keep_short(name) {
                 KEEP_SHORT_WEIGHT * weight
             } else if pair_nets.contains(*name) {
-                pair_weight() * weight
+                KEEP_SHORT_WEIGHT * weight
             } else {
                 weight
             }
