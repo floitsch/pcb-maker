@@ -1334,6 +1334,16 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   back by as much more; the pour model does not see that. Beyond the
   spokes' guard nothing holds a narrow passage of the pour open (the
   tiers lost no connection and no pour mode to it).
+- **What KiCad's check finds** (`necks/widened.rs`, the first step of
+  `repair_necks`): the model has no fill, and a wider track united with
+  its own net's pour can leave a joint under the minimum connection width
+  (across a hatched pour's holes, along a lobe of the fill). Every error
+  of the result's check that names a track at its supply width has those
+  tracks set back to the class's width; the board is checked once more and
+  kept when the errors went down and no type of error and no open
+  connection was added, else it stays as it was. `supply-narrowing.json`
+  beside the board says what was tried (WLED_Matrix: two GND tracks,
+  1.6 mm, `connection_width` 1 to 0).
 - Copper reuse takes a supply's track at its supply width as it takes
   one at the class's (`route_reuse.rs`).
 

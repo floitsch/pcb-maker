@@ -398,6 +398,23 @@ struct Part {
     body: [f64; 4],
     pads: Vec<Pad>,
     mouth: Option<[f64; 2]>,
+    /// Not fitted (`unfitted`).
+    unfitted: bool,
+}
+
+/// Whether the board marks `footprint` as not fitted: KiCad's "do not
+/// populate" (`dnp` in its `attr`). The footprint is placed and routed
+/// like any other, so that it can be fitted later, but no part is soldered
+/// there: its supply pins need no decoupling and a capacitor there
+/// decouples nothing. `exclude_from_bom` and `exclude_from_pos_files` alone
+/// say who buys or places a part, not that it is absent.
+pub fn unfitted(footprint: &Expr) -> bool {
+    footprint.child("attr").is_some_and(|attr| {
+        attr.children()
+            .iter()
+            .skip(1)
+            .any(|flag| flag.atom() == Some("dnp"))
+    })
 }
 
 impl Part {
@@ -646,6 +663,7 @@ fn parts_of(pcb: &Expr, names: &NetNames) -> Result<Vec<Part>, String> {
             ],
             pads,
             mouth: connector_mouth(footprint)?.map(|local| rotate_vector(local, -at[2])),
+            unfitted: unfitted(footprint),
         });
     }
     Ok(parts)
@@ -876,11 +894,19 @@ fn is_regulator(part: &Part, rails: &BTreeSet<String>) -> bool {
 }
 
 /// Decoupling: supply pins of ICs against small capacitors between a
-/// rail and ground.
+/// rail and ground. Parts that are not fitted (`unfitted`) stay out on
+/// both sides: an absent IC's pins need no capacitor and an absent
+/// capacitor serves no pin.
 fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
+    let fitted: Vec<&Part> = parts.iter().filter(|part| !part.unfitted).collect();
+    let parts = fitted.as_slice();
     // Per rail, its regulators' pins on it.
     let mut regulator_pads: BTreeMap<String, Vec<[f64; 2]>> = BTreeMap::new();
-    for part in parts.iter().filter(|part| is_regulator(part, rails)) {
+    for part in parts
+        .iter()
+        .copied()
+        .filter(|part| is_regulator(part, rails))
+    {
         for pad in &part.pads {
             if let Some(net) = &pad.net
                 && rails.contains(net)
@@ -898,7 +924,7 @@ fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
     let mut bulk_parts: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut capacitor_parts: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut supply_pads: BTreeMap<String, Vec<[f64; 2]>> = BTreeMap::new();
-    for part in parts.iter().filter(|part| is_ic(part)) {
+    for part in parts.iter().copied().filter(|part| is_ic(part)) {
         for pad in &part.pads {
             if let Some(net) = &pad.net
                 && rails.contains(net)
@@ -911,6 +937,7 @@ fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
     let mut capacitors = 0;
     for part in parts
         .iter()
+        .copied()
         .filter(|part| part.prefix() == "C" && part.pads.len() == 2)
     {
         let nets: Vec<Option<&String>> = part.pads.iter().map(|pad| pad.net.as_ref()).collect();
@@ -950,7 +977,7 @@ fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
         }
     }
     let mut pin_distances = Vec::new();
-    for part in parts.iter().filter(|part| is_ic(part)) {
+    for part in parts.iter().copied().filter(|part| is_ic(part)) {
         let regulator = is_regulator(part, rails);
         for pad in &part.pads {
             let Some(net) = &pad.net else {
@@ -1729,6 +1756,7 @@ mod tests {
             body: [-1.0, -0.5, 2.0, 0.5],
             pads: vec![smd_pad(0.0), smd_pad(1.0)],
             mouth: None,
+            unfitted: false,
         };
         let parts = [part];
         assert_eq!(
@@ -1816,6 +1844,47 @@ mod tests {
         fs::remove_dir_all(&directory).ok();
         let esd = report.unwrap().esd;
         assert_eq!(esd, vec![("U1".to_string(), Some(4.0))]);
+    }
+
+    #[test]
+    fn parts_that_are_not_fitted_stay_out_of_the_decoupling_measure() {
+        // U1 with C1 1 mm from its pin; U5 (DNP) 20 mm from any capacitor;
+        // C9 (DNP) beside U5. Counted: one pin, one capacitor, 1 mm.
+        let ic = |reference: &str, x: f64, attr: &str| {
+            format!(
+                r#"(footprint "SOIC" (layer "F.Cu") (at {x} 10) (property "Reference" "{reference}") (property "Value" "IC") {attr}
+              (pad "1" smd rect (at 0 0) (size 0.3 1) (layers "F.Cu") (net 2 "+3V3"))
+              (pad "2" smd rect (at 0.5 0) (size 0.3 1) (layers "F.Cu") (net 1 "GND"))
+              (pad "3" smd rect (at 1 0) (size 0.3 1) (layers "F.Cu") (net 4 "SDA")))"#
+            )
+        };
+        let capacitor = |reference: &str, x: f64, attr: &str| {
+            format!(
+                r#"(footprint "C_0402" (layer "F.Cu") (at {x} 10) (property "Reference" "{reference}") (property "Value" "100n") {attr}
+              (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "+3V3"))
+              (pad "2" smd rect (at 0 1) (size 0.5 0.5) (layers "F.Cu") (net 1 "GND")))"#
+            )
+        };
+        let dnp = "(attr smd exclude_from_pos_files dnp)";
+        let board = format!(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end 40 20) (layer "Edge.Cuts"))
+            {} {} {} {})"#,
+            ic("U1", 5.0, "(attr smd)"),
+            capacitor("C1", 4.0, "(attr smd)"),
+            ic("U5", 30.0, dnp),
+            capacitor("C9", 29.0, dnp),
+        );
+        let directory =
+            std::env::temp_dir().join(format!("pcb-maker-unfitted-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("b.kicad_pcb"), board).unwrap();
+        let report = score_kicad_board(&directory, "b");
+        fs::remove_dir_all(&directory).ok();
+        let decoupling = report.unwrap().decoupling;
+        assert_eq!((decoupling.supply_pins, decoupling.capacitors), (1, 1));
+        assert_eq!(decoupling.median_mm, Some(1.0));
+        assert_eq!(decoupling.worst, vec![("U1:1".to_string(), Some(1.0))]);
     }
 
     #[test]

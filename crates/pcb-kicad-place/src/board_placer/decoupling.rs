@@ -13,20 +13,25 @@ use pcb_placer as core;
 /// With `every_pin` (`decoupling_near`) the anchors are every supply pin of
 /// the rail on every IC, else each IC's first pin on it. Crystals go within
 /// 3 mm of the IC pins they drive. Capacitors that a user constraint names,
-/// fixed ones and ones a row carries keep to those.
+/// fixed ones and ones a row carries keep to those. A fitted capacitor is
+/// not pulled to an IC the board marks as not fitted (`quality::unfitted`,
+/// KiCad's DNP) while a fitted IC has a supply pin on its rail: it would
+/// decouple an empty footprint. A capacitor that is itself not fitted may
+/// go to any of them.
 pub(super) fn decoupling_relations(
     pcb: &Expr,
     problem: &core::Problem,
     near_mm: f64,
     every_pin: bool,
 ) -> Result<(Vec<core::constraints::Relation>, DecouplingPads), String> {
-    use crate::quality::{capacitance, ground, rail_name};
+    use crate::quality::{capacitance, ground, rail_name, unfitted};
     use core::constraints::{Anchor, Relation};
     struct Supply {
         part: usize,
         pin: String,
         offset: [f64; 2],
         net: String,
+        fitted: bool,
     }
     let mut named_pads = DecouplingPads::default();
     let net_names = NetNames::of(pcb);
@@ -70,7 +75,8 @@ pub(super) fn decoupling_relations(
     let mut supplies: Vec<Supply> = Vec::new();
     // Capacitors between ground and another net: decoupling when that net
     // is a rail (by name, or an IC's supply pin is on it).
-    let mut capacitors: Vec<(usize, String, bool)> = Vec::new();
+    // (part, rail, bulk, fitted)
+    let mut capacitors: Vec<(usize, String, bool, bool)> = Vec::new();
     // Crystals and the nets on their signal pins; IC pads by net.
     let mut crystals: Vec<(usize, Vec<String>)> = Vec::new();
     let mut ic_pads: BTreeMap<String, Vec<(usize, [f64; 2])>> = BTreeMap::new();
@@ -182,6 +188,7 @@ pub(super) fn decoupling_relations(
                             pin: (*name).to_string(),
                             offset: *offset,
                             net: net.clone(),
+                            fitted: !unfitted(footprint),
                         });
                     }
                 }
@@ -246,7 +253,7 @@ pub(super) fn decoupling_relations(
                 named_pads
                     .capacitors
                     .insert(index, (names[hot].to_string(), pads[hot].1));
-                capacitors.push((index, rail, bulk));
+                capacitors.push((index, rail, bulk, !unfitted(footprint)));
             }
             _ => {}
         }
@@ -254,17 +261,26 @@ pub(super) fn decoupling_relations(
     // Each capacitor near whichever supply pin of its rail the placer finds
     // best: the netlist does not say which IC a capacitor serves.
     let mut relations = Vec::new();
-    for (index, rail, bulk) in capacitors {
-        let anchors: Vec<Anchor> = supplies
+    for (index, rail, bulk, fitted) in capacitors {
+        // The rail's pins on fitted ICs for a fitted capacitor, where
+        // there is one; else all of the rail's.
+        let fitted_only = fitted
+            && supplies
+                .iter()
+                .any(|supply| supply.net == rail && supply.fitted);
+        let targets: Vec<&Supply> = supplies
             .iter()
-            .filter(|supply| supply.net == rail)
+            .filter(|supply| supply.net == rail && (supply.fitted || !fitted_only))
+            .collect();
+        let anchors: Vec<Anchor> = targets
+            .iter()
             .map(|supply| Anchor::Point(supply.part, supply.offset))
             .collect();
         if anchors.is_empty() {
             named_pads.capacitors.remove(&index);
             continue;
         }
-        for supply in supplies.iter().filter(|supply| supply.net == rail) {
+        for supply in targets {
             named_pads
                 .pins
                 .push((supply.part, supply.offset, supply.pin.clone()));

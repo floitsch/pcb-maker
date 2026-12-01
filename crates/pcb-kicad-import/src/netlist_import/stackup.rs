@@ -14,12 +14,23 @@ pub struct KiCadImportedStackup {
     pub source_sha256: String,
     pub thickness_mm: f64,
     pub copper_layers: Vec<String>,
+    /// Where the layer stack comes from: the source's `setup.stackup`
+    /// section, copied, or KiCad's default for its copper layers when the
+    /// source has no such section (a board that never had its stackup
+    /// edited, what KiCad's Python API writes for a new board): then only
+    /// the thickness and the copper layer count are taken and the board
+    /// written has no section either.
+    pub stackup: &'static str,
 }
+
+const AUTHORED: &str = "the source's setup.stackup section";
+const DEFAULT: &str = "KiCad's default stackup for these copper layers (the source has no setup.stackup section): the thickness and the layer count are taken";
 
 pub(super) struct Stackup {
     pub report: KiCadImportedStackup,
     thickness: Expr,
-    layers: Expr,
+    /// The source's `setup.stackup`; `None`: it has none (KiCad's default).
+    layers: Option<Expr>,
 }
 
 impl Stackup {
@@ -47,9 +58,10 @@ impl Stackup {
                 source_sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
                 thickness_mm,
                 copper_layers,
+                stackup: if layers.is_some() { AUTHORED } else { DEFAULT },
             },
             thickness: thickness.clone(),
-            layers: layers.clone(),
+            layers: layers.cloned(),
         })
     }
 
@@ -72,7 +84,9 @@ impl Stackup {
                     let Expr::List(fields) = item else {
                         unreachable!()
                     };
-                    fields.insert(1, self.layers.clone());
+                    if let Some(layers) = &self.layers {
+                        fields.insert(1, layers.clone());
+                    }
                 }
                 _ => {}
             }
@@ -80,7 +94,12 @@ impl Stackup {
     }
 }
 
-fn forms(pcb: &Expr, requested: Option<usize>) -> Result<(&Expr, f64, &Expr, Vec<String>), String> {
+type Forms<'a> = (&'a Expr, f64, Option<&'a Expr>, Vec<String>);
+
+/// The thickness form, the thickness, the stackup section (`None`: the
+/// board has none, which is KiCad's default stackup for its copper
+/// layers) and the copper layers.
+fn forms(pcb: &Expr, requested: Option<usize>) -> Result<Forms<'_>, String> {
     if pcb.head() != Some("kicad_pcb") {
         return Err("expected a KiCad PCB".into());
     }
@@ -92,7 +111,12 @@ fn forms(pcb: &Expr, requested: Option<usize>) -> Result<(&Expr, f64, &Expr, Vec
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value > 0.0 && thickness.children().len() == 2)
         .ok_or("general.thickness needs a positive thickness in millimetres")?;
-    let stackup = sole(sole(pcb, "setup")?, "stackup")?;
+    let setup = sole(pcb, "setup")?;
+    let stackup = if setup.child("stackup").is_some() {
+        Some(sole(setup, "stackup")?)
+    } else {
+        None
+    };
     sole(pcb, "layers")?;
     let actual = LayerTable::from_pcb(pcb)?.names;
     let count = actual.len();
@@ -110,8 +134,11 @@ fn forms(pcb: &Expr, requested: Option<usize>) -> Result<(&Expr, f64, &Expr, Vec
             "the donor has {count} copper layers but --layers asks for {requested}"
         ));
     }
+    let Some(authored_stackup) = stackup else {
+        return Ok((thickness, thickness_mm, None, actual));
+    };
     let mut authored = Vec::new();
-    for layer in stackup
+    for layer in authored_stackup
         .children()
         .iter()
         .filter(|layer| layer.head() == Some("layer"))
@@ -230,12 +257,68 @@ mod tests {
     }
 
     #[test]
+    fn a_source_without_a_stackup_section_has_kicads_default() {
+        // What KiCad's Python API writes for a new board: layers and a
+        // thickness, no setup.stackup. Accepted: the thickness and the
+        // layer count come over, the report says which stackup that is.
+        let scratch = std::env::temp_dir().join(format!(
+            "pcb-maker-default-stackup-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&scratch).unwrap();
+        let netlist = scratch.join("board.net");
+        let source = scratch.join("donor.kicad_pcb");
+        fs::write(&netlist, "(export (version E) (components) (nets))").unwrap();
+        let start = SOURCE.find("(stackup").unwrap();
+        let end = SOURCE.find("(pad_to_mask_clearance").unwrap();
+        let bare = format!("{}{}", &SOURCE[..start], &SOURCE[end..]);
+        assert!(!bare.contains("stackup") && bare.contains("(setup"));
+        fs::write(&source, &bare).unwrap();
+        let opts = KiCadNetlistImportOptions {
+            stackup_from: Some(&source),
+            ..Default::default()
+        };
+        let report =
+            import_kicad_netlist_with_options(&netlist, &scratch.join("import"), "board", opts)
+                .unwrap();
+        assert_eq!(report.copper_layers, 4);
+        assert_eq!(report.copper_layers_from, "--stackup-from");
+        let stackup = report.stackup_from.as_ref().unwrap();
+        assert_eq!(stackup.thickness_mm, 1.12345);
+        assert!(stackup.stackup.starts_with("KiCad's default stackup"));
+        let imported = parse(&fs::read_to_string(report.board).unwrap()).unwrap();
+        assert!(imported.child("setup").unwrap().child("stackup").is_none());
+        assert_eq!(
+            form_atom(imported.child("general").unwrap(), "thickness", 1),
+            Some("1.12345")
+        );
+        // The authored one says so, and two sections are still refused.
+        fs::write(&source, SOURCE).unwrap();
+        let authored =
+            import_kicad_netlist_with_options(&netlist, &scratch.join("authored"), "board", opts)
+                .unwrap();
+        assert_eq!(authored.stackup_from.unwrap().stackup, AUTHORED);
+        let twice = SOURCE.replace("(pad_to_mask_clearance 0.1)", "(stackup)");
+        let error = forms(&parse(&twice).unwrap(), None).unwrap_err();
+        assert!(error.contains("exactly one stackup"), "{error}");
+        fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[test]
     fn active_and_authored_copper_must_match_in_physical_order() {
         let malformed = SOURCE.replace("(layer \"In1.Cu\"", "(layer \"In2.Cu\"");
         let error = forms(&parse(&malformed).unwrap(), None).unwrap_err();
         assert!(error.contains("stackup copper sequence"), "{error}");
         let malformed = SOURCE.replace("(thickness 1.12345)", "(thickness 0)");
         assert!(forms(&parse(&malformed).unwrap(), None).is_err());
-        assert!(forms(&empty_board(4).unwrap(), None).is_err());
+        // No section at all is KiCad's default stackup, not a malformed one.
+        let board = empty_board(4).unwrap();
+        let (_, _, stackup, copper) = forms(&board, None).unwrap();
+        assert!(stackup.is_none());
+        assert_eq!(copper.len(), 4);
     }
 }
