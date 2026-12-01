@@ -949,7 +949,14 @@ stubs with one bend (pad, knee, then along the run to the stub's end:
 lets either net take either side, the closest start first and with a
 bound on the bent stubs tried: a ball behind another on a grid's edge
 leaves through the gap beside the front ball, and the order that matches
-the link's other end is taken (`launch_on`). At a pair point with two
+the link's other end is taken (`launch_on`). A stub the link carries also
+keeps the pair's gap from what the link writes for the other net at the
+launch, the jog from its stub's end onto its track and the run's start
+(`stubs_clear_of_runs`): a stub from between the pads never comes near
+them, one that passes the other net's end on its way does, and its copper
+was refused after the route (Sisu's two USB pairs fell back with 0.100 mm
+between a stub and the other net's run, and the uncoupled routes then
+broke the board's gap rule). At a pair point with two
 links (a part the pair passes through), a link whose launch there leads
 away from its other end (more than 120 degrees off the line to the other
 launch, `AWAY_COSINE`) makes no run and its nets route as ordinary nets:
