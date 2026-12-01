@@ -691,9 +691,13 @@ mod tests {
         let parts = vec![
             capacitor("R5", ["Net-(U1-DP)", "USB_DP"], 0.0),
             capacitor("R6", ["Net-(U1-DN)", "USB_DN"], 0.0),
+            capacitor("U1", ["Net-(U1-DP)", "Net-(U1-DN)"], 0.0),
         ];
         let rows = rows_of(&parts);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].parts, vec!["R5", "R6"]);
+        // Without a part that carries both lines behind the resistors
+        // (two lines that part ways there) they are no pair's.
+        assert!(rows_of(&parts[..2]).is_empty());
     }
 }

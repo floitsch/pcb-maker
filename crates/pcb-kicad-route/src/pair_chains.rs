@@ -189,14 +189,16 @@ pub fn pair_chains(
             }
             at += 1;
         }
-        // A stage behind series parts is a pair's where a part carries
-        // both of its lines, or where it leads on to such a stage: two
+        // A stage behind series parts that the name rule does not pair is
+        // a pair's where a part carries both of its lines, or where it
+        // leads on to such a stage or a named one: two
         // lines that part ways behind their resistors (a status LED on
         // each line of a USB pair) are no pair there.
         loop {
             let ends = stage_ends(&chain, &on_net);
             let Some(leaf) = (1..chain.stages.len()).find(|&stage| {
-                ends[stage].is_empty()
+                !chain.stages[stage].named
+                    && ends[stage].is_empty()
                     && chain
                         .series
                         .iter()

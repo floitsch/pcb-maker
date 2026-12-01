@@ -182,7 +182,7 @@ def chains(parts):
         # that leads on to none, is no pair's.
         while True:
             ends = stage_ends()
-            leaf = next((index for index in range(1, len(stages)) if not ends[index]
+            leaf = next((index for index in range(1, len(stages)) if not ends[index] and not named(*stages[index])
                          and sum(1 for link in links if index in link[2:]) == 1), None)
             if leaf is None:
                 break
