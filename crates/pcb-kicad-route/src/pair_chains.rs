@@ -189,29 +189,81 @@ pub fn pair_chains(
             }
             at += 1;
         }
-        let series: BTreeSet<&str> = chain
-            .series
-            .iter()
-            .flat_map(|series| series.parts.iter().map(String::as_str))
-            .collect();
-        let mut ends: BTreeSet<&str> = BTreeSet::new();
-        for stage in &chain.stages {
+        // A stage behind series parts is a pair's where a part carries
+        // both of its lines, or where it leads on to such a stage: two
+        // lines that part ways behind their resistors (a status LED on
+        // each line of a USB pair) are no pair there.
+        loop {
+            let ends = stage_ends(&chain, &on_net);
+            let Some(leaf) = (1..chain.stages.len()).find(|&stage| {
+                ends[stage].is_empty()
+                    && chain
+                        .series
+                        .iter()
+                        .filter(|series| series.stages.contains(&stage))
+                        .count()
+                        == 1
+            }) else {
+                chain.ends = ends
+                    .into_iter()
+                    .flatten()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                break;
+            };
+            let link = chain
+                .series
+                .iter()
+                .position(|series| series.stages.contains(&leaf))
+                .expect("a leaf has its link");
+            for part in chain.series.remove(link).parts {
+                used_parts.remove(&part);
+            }
+            for net in chain.stages.remove(leaf).nets {
+                in_chain.remove(&net);
+            }
+            for series in &mut chain.series {
+                for stage in &mut series.stages {
+                    if *stage > leaf {
+                        *stage -= 1;
+                    }
+                }
+            }
+        }
+        chains.push(chain);
+    }
+    chains
+}
+
+/// Per stage of `chain`: the parts with pads on both of its lines, without
+/// the chain's series parts.
+fn stage_ends(chain: &Chain, on_net: &BTreeMap<&str, Vec<&str>>) -> Vec<Vec<String>> {
+    let series: BTreeSet<&str> = chain
+        .series
+        .iter()
+        .flat_map(|series| series.parts.iter().map(String::as_str))
+        .collect();
+    chain
+        .stages
+        .iter()
+        .map(|stage| {
             let on_negative: BTreeSet<&str> = on_net
                 .get(stage.nets[1].as_str())
                 .into_iter()
                 .flatten()
                 .copied()
                 .collect();
-            for &part in on_net.get(stage.nets[0].as_str()).into_iter().flatten() {
-                if on_negative.contains(part) && !series.contains(part) {
-                    ends.insert(part);
-                }
-            }
-        }
-        chain.ends = ends.into_iter().map(str::to_string).collect();
-        chains.push(chain);
-    }
-    chains
+            let ends: BTreeSet<&str> = on_net
+                .get(stage.nets[0].as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|part| on_negative.contains(part) && !series.contains(part))
+                .collect();
+            ends.into_iter().map(str::to_string).collect()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -336,6 +388,18 @@ mod tests {
         let chains = pair_chains(&parts, &none);
         assert_eq!(chains.len(), 3);
         assert!(chains.iter().all(|chain| chain.series.is_empty()));
+
+        // Two lines that part ways behind their resistors.
+        let parts = board(&[
+            ("U1", &[("1", "D+"), ("2", "D-")]),
+            ("R1", &[("1", "D+"), ("2", "Net-(D1-A)")]),
+            ("R2", &[("1", "D-"), ("2", "Net-(D2-A)")]),
+            ("D1", &[("1", "GND"), ("2", "Net-(D1-A)")]),
+            ("D2", &[("1", "GND"), ("2", "Net-(D2-A)")]),
+        ]);
+        let chains = pair_chains(&parts, &none);
+        assert_eq!(chains.len(), 1);
+        assert!(chains[0].series.is_empty() && chains[0].stages.len() == 1);
 
         // An excluded pair is none.
         let parts = board(&[
