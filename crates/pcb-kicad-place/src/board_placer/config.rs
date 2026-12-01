@@ -532,29 +532,12 @@ impl KiCadBoardPlacerConfig {
             .unwrap_or(if self.decoupling_near { 1.0 } else { 2.5 })
     }
 
-    /// Whether the pairs' series parts are placed as rows (`pair_rows`;
-    /// unset it is off here: the layout and the place check resolve it,
-    /// `pair_rows_for`).
+    /// Whether the series parts of a pair's two lines are placed as rows
+    /// (`pair_rows`): on unless set.
     pub fn pair_rows_on(&self) -> bool {
-        self.pair_rows.unwrap_or(false)
-    }
-
-    /// `pair_rows` for a route with `pairs_planned` (the router plans the
-    /// pairs: its `diff_pairs`): the setting where it is given, else
-    /// `follows && pairs_planned` (a row is for the router's coupling and
-    /// costs placement freedom without it). The layout passes
-    /// `PAIR_ROWS_FOLLOW_DIFF_PAIRS`, off: measured 2026-11-04, following
-    /// coupled no more pairs on left_io's seed 101 and cost connections
-    /// on jetson and right_io (docs/placer.md, "Following diff_pairs").
-    pub fn pair_rows_for(&self, pairs_planned: bool, follows: bool) -> bool {
-        self.pair_rows.unwrap_or(follows && pairs_planned)
+        self.pair_rows.unwrap_or(true)
     }
 }
-
-/// Whether an unset `pair_rows` follows the router's `diff_pairs`
-/// (`KiCadBoardPlacerConfig::pair_rows_for`): off, by the measurement of
-/// 2026-11-04 (docs/placer.md, "Following diff_pairs").
-pub const PAIR_ROWS_FOLLOW_DIFF_PAIRS: bool = false;
 
 impl KiCadBoardPlacerConfig {}
 

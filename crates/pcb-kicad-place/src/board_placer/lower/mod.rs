@@ -340,7 +340,9 @@ pub fn lower_placement(
     obstacles::add_copper_graphics(&context, &mut builder)?;
     let marks = obstacles::add_board_marks(&context, &mut builder)?;
     let cutouts = obstacles::add_cutouts(&context, &mut builder);
-    builder.problem.net_weights = net_weights(&builder.net_ids, &builder.problem.components);
+    let pair_nets = pair_chain_nets(&builder, config.router_rules.as_deref());
+    builder.problem.net_weights =
+        net_weights(&builder.net_ids, &builder.problem.components, &pair_nets);
     board_constraints(&context, &mut builder.problem, &marks, cutouts.solid);
     holds::fix_default_parts(&context, &mut builder, &keepouts);
     let first_near = builder.problem.constraints.relations.len();
@@ -454,9 +456,49 @@ pub fn lower_placement(
     })
 }
 
+/// What a net designers keep short counts for in the wire cost, over its
+/// pins' weight (`net_weights`).
+const KEEP_SHORT_WEIGHT: f64 = 3.0;
+
+/// The same for the nets of a differential pair between two parts
+/// (`pair_chain_nets`).
+fn pair_weight() -> f64 {
+    std::env::var("PCB_PLACER_PAIR_WEIGHT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3.0)
+}
+
+/// The nets of the board's differential pairs that join parts (`Chain::
+/// joins_parts`: two parts or more carry both lines), every stage of
+/// their chains through series parts (`pair_rows::chains_of`).
+fn pair_chain_nets(
+    builder: &ProblemBuilder,
+    router_rules: Option<&crate::board_router::KiCadBoardRouterConfig>,
+) -> std::collections::BTreeSet<String> {
+    let footprints = &builder.footprints;
+    super::pair_rows::chains_of(
+        builder
+            .references
+            .iter()
+            .zip(&footprints.pad_nets)
+            .map(|(reference, pads)| (reference.as_str(), pads.as_slice())),
+        router_rules,
+    )
+    .into_iter()
+    .filter(|chain| chain.joins_parts())
+    .flat_map(|chain| chain.stages.into_iter().flat_map(|stage| stage.nets))
+    .collect()
+}
+
 /// Each net's weight in the placer's wire cost, by id: `net_weight` of its
-/// pins on `components`, three times that for a net designers keep short.
-fn net_weights(net_ids: &BTreeMap<String, usize>, components: &[core::Component]) -> Vec<f64> {
+/// pins on `components`, `KEEP_SHORT_WEIGHT` times that for a net
+/// designers keep short and `pair_weight` times for a net of `pair_nets`.
+fn net_weights(
+    net_ids: &BTreeMap<String, usize>,
+    components: &[core::Component],
+    pair_nets: &std::collections::BTreeSet<String>,
+) -> Vec<f64> {
     let mut pin_counts = vec![0usize; net_ids.len()];
     for component in components {
         for pin in &component.pins {
@@ -480,7 +522,9 @@ fn net_weights(net_ids: &BTreeMap<String, usize>, components: &[core::Component]
         .map(|(pins, name)| {
             let weight = net_weight(*pins);
             if keep_short(name) {
-                3.0 * weight
+                KEEP_SHORT_WEIGHT * weight
+            } else if pair_nets.contains(*name) {
+                pair_weight() * weight
             } else {
                 weight
             }

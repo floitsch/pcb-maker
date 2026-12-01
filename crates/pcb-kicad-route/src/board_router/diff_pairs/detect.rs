@@ -172,7 +172,11 @@ pub(super) type PairGeometry = (f64, f64, core::LayerMask, String);
 /// `kinds`, `links`).
 type PairPoints = (Vec<(usize, usize)>, Vec<PointKind>, Vec<(usize, usize)>);
 
-/// The pairs of a lowered board, by name, with their rules.
+/// The pairs of a lowered board with their rules: those KiCad's name
+/// rule pairs, then the stages behind their series parts that it does not
+/// (`pair_chains`: `/tmds_d2_p` and `/tmds_d2_n` behind the series
+/// resistors of `/HDMI_D2_P` and `/HDMI_D2_N`), with the geometry of
+/// their chain's named pair.
 pub(super) fn find_pairs(board: &core::Board, config: &KiCadBoardRouterConfig) -> Vec<Pair> {
     let ids: BTreeMap<&str, core::NetId> = board
         .nets
@@ -192,49 +196,115 @@ pub(super) fn find_pairs(board: &core::Board, config: &KiCadBoardRouterConfig) -
         let Some(&negative) = ids.get(partner.as_str()) else {
             continue;
         };
-        let positive = index as core::NetId;
-        let (p, n) = (&board.nets[index], &board.nets[negative as usize]);
-        if p.terminals.is_empty() || n.terminals.is_empty() {
-            continue;
-        }
-        let (class_p, class_n) = (board.classes[p.class], board.classes[n.class]);
-        let clearance = pair_clearance(
+        pairs.extend(pair_of_nets(
+            board,
             config,
-            [n.name.as_str(), net.name.as_str()],
-            class_p.clearance.max(class_n.clearance),
-        );
-        let (max_skew, length) = config
-            .diff_pair_rules
-            .get(&net.name)
-            .map_or((None, None), |rule| (rule.max_skew, rule.length));
-        let (width, gap, layers, source) =
-            pair_geometry(board, config, &net.name, class_p.trace_width, clearance);
-        let uncoupled_limit = config
-            .diff_pair_rules
-            .get(&net.name)
-            .and_then(|rule| rule.max_uncoupled);
-        let (points, kinds, links) =
-            pair_points(board, &parts, [positive, negative], uncoupled_limit);
-        pairs.push(Pair {
-            positive,
-            negative,
-            width,
-            gap,
-            layers,
-            source,
-            clearance,
-            via_diameter: class_p.via_diameter.max(class_n.via_diameter),
-            via_drill: class_p.via_drill.max(class_n.via_drill),
-            hole_clearance: board.hole_clearance,
-            hole_to_hole: board.hole_to_hole,
-            points,
-            kinds,
-            links,
-            max_skew,
-            length,
-        });
+            &parts,
+            [index as core::NetId, negative],
+            &net.name,
+        ));
+    }
+    for chain in board_chains(board, config) {
+        let Some(rules) = chain.stages.iter().find(|stage| stage.named) else {
+            continue;
+        };
+        for stage in chain.stages.iter().filter(|stage| !stage.named) {
+            let (Some(&positive), Some(&negative)) = (
+                ids.get(stage.nets[0].as_str()),
+                ids.get(stage.nets[1].as_str()),
+            ) else {
+                continue;
+            };
+            pairs.extend(pair_of_nets(
+                board,
+                config,
+                &parts,
+                [positive, negative],
+                &rules.nets[0],
+            ));
+        }
     }
     pairs
+}
+
+/// The board's pair chains (`crate::pair_chains`), from its terminals'
+/// labels (`R69.2`: pad 2 of R69).
+fn board_chains(
+    board: &core::Board,
+    config: &KiCadBoardRouterConfig,
+) -> Vec<crate::pair_chains::Chain> {
+    let mut parts: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for net in &board.nets {
+        for terminal in &net.terminals {
+            if let Some((part, pad)) = terminal.label.rsplit_once('.')
+                && !pad.contains(' ')
+                && !part.contains(' ')
+            {
+                parts
+                    .entry(part.to_string())
+                    .or_default()
+                    .push((pad.to_string(), net.name.clone()));
+            }
+        }
+    }
+    crate::pair_chains::pair_chains(&parts, &|a, b| config.excludes_diff_pair(a, b))
+}
+
+/// The pair of the nets `positive` and `negative` with the rules of the
+/// pair KiCad names `rules` (its own positive net, or its chain's named
+/// pair's): `None` where a net has no pad.
+fn pair_of_nets(
+    board: &core::Board,
+    config: &KiCadBoardRouterConfig,
+    parts: &BTreeMap<String, Vec<Point>>,
+    [positive, negative]: [core::NetId; 2],
+    rules: &str,
+) -> Option<Pair> {
+    let (p, n) = (
+        &board.nets[positive as usize],
+        &board.nets[negative as usize],
+    );
+    if p.terminals.is_empty() || n.terminals.is_empty() {
+        return None;
+    }
+    let own = p.name == rules;
+    let (class_p, class_n) = (board.classes[p.class], board.classes[n.class]);
+    let clearance = pair_clearance(
+        config,
+        [n.name.as_str(), p.name.as_str()],
+        class_p.clearance.max(class_n.clearance),
+    );
+    let rule = config.diff_pair_rules.get(rules);
+    // A length or skew rule is about the named nets' own copper.
+    let (max_skew, length) = rule
+        .filter(|_| own)
+        .map_or((None, None), |rule| (rule.max_skew, rule.length));
+    let (width, gap, layers, source) =
+        pair_geometry(board, config, rules, class_p.trace_width, clearance);
+    let uncoupled_limit = rule.filter(|_| own).and_then(|rule| rule.max_uncoupled);
+    let (points, kinds, links) = pair_points(board, parts, [positive, negative], uncoupled_limit);
+    Some(Pair {
+        positive,
+        negative,
+        width,
+        gap,
+        layers,
+        source: if own {
+            source
+        } else {
+            format!("{source} (continues {rules} through its series parts)")
+        },
+        clearance,
+        via_diameter: class_p.via_diameter.max(class_n.via_diameter),
+        via_drill: class_p.via_drill.max(class_n.via_drill),
+        hole_clearance: board.hole_clearance,
+        hole_to_hole: board.hole_to_hole,
+        points,
+        kinds,
+        links,
+        max_skew,
+        length,
+    })
 }
 
 /// Per part (its reference): its pads' centres.

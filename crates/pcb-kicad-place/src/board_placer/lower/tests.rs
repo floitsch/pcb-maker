@@ -190,7 +190,7 @@ fn a_net_designers_keep_short_weighs_three_times_its_pins_weight() {
     };
     // GND on five pins, the feedback net on two.
     let components = [part(&[0, 1]), part(&[0, 1]), part(&[0, 0, 0])];
-    let weights = net_weights(&net_ids, &components);
+    let weights = net_weights(&net_ids, &components, &Default::default());
     assert_eq!(weights, vec![net_weight(5), 3.0 * net_weight(2)]);
 }
 
