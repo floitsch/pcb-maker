@@ -101,7 +101,7 @@ Not run by the nightly: the quick tier (30 boards at the full budget)
 and the schematic tier (12 boards from the designer's schematic). Run
 them when a change touches their path. The head-to-heads against
 Freerouting and KiCadRoutingTools are complete and are not rerun
-(README.md, "Status").
+([benchmarks.md](benchmarks.md#head-to-heads-against-freerouting-and-kicadroutingtools-2026-10-15-to-23)).
 
 How to run a tier (each board is admitted against the machine's memory
 ledger; keep the load under 40; the nightly's own arguments are in

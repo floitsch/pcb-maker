@@ -98,6 +98,12 @@ of this section carries the date it was measured.
 | Routing the designer's placement at the layout's routing budget, 817.5 s of work (matched designer tier, nightly 2026-12-01) | 109 | 78 clean (strict rule 5; 77 per type), 239 open on the 100 target boards, against 505 of the v51 layout there | - |
 | Layout from stacked parts and constraints, 1500 s of work (v21, x1832, 2026-10-26) | 109 | 56 clean (strict rule 4; 56 per type), 2444 connections open in all (1672 on the 100 boards with a result in the nightly of 2026-10-25 too, which left 1788 there), no row cut or killed | - |
 
+Against other open-source autorouters (measured 2026-10-15 to 23, not
+rerun since): on the same 109 placements pcb-maker passed 51 boards
+against Freerouting's 3 and KiCadRoutingTools' 7, with Freerouting at a
+median 1.31 times our CPU seconds per board
+([details](docs/benchmarks.md#head-to-heads-against-freerouting-and-kicadroutingtools-2026-10-15-to-23)).
+
 **Strict** means: KiCad reports no unconnected item, and no DRC error
 that the designer's own board (its copper stripped) does not have at the
 same place. "Open" counts KiCad's unconnected items.
