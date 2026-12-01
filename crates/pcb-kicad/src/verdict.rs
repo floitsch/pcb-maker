@@ -3837,6 +3837,16 @@ fn next_actions(
     {
         actions.push(format!("--reuse-routes: {decision}"));
     }
+    // A continued board names the parts that are not where the previous
+    // board has them, the farthest first, each with why.
+    if let Some(line) = facts
+        .route_reuse
+        .as_ref()
+        .and_then(|reuse| reuse.incremental.as_ref())
+        .and_then(crate::board_layout::reuse_moved_line)
+    {
+        actions.push(line);
+    }
     // A search at under half the reference's rate whose first route took
     // the whole budget (no move, no final ladder ran): the rate decided
     // the open connections, and its action comes before them (trial 5's

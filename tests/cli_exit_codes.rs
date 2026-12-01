@@ -402,7 +402,8 @@ fn a_layout_stopped_by_placement_reports_reuse_as_skipped() {
 
 /// A change request through the CLI: the previous board, one part moved
 /// by `place` onto another part's place. The layout says at once which
-/// parts keep their poses and which it places anew and why; the one net
+/// parts keep their poses, which it moves to the nearest free place and
+/// which it places anew, and why; the one net
 /// has moved pads and keeps what does not hang on them; without KiCad's
 /// check that copper cannot be admitted, so the board is laid out from
 /// nothing, and the verdict records the attempt.
@@ -453,7 +454,9 @@ fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
         .unwrap_or_else(|| panic!("no decision line in {log}"));
     assert!(
         decision.contains("1 held by the request")
-            && decision.contains("1 placed anew: J3 (J1 is now where it was)"),
+            && decision.contains(
+                "1 moved to the nearest free place, 0 placed anew: J3 (J1 is now where it was; moved 1.20 mm)"
+            ),
         "{decision}"
     );
     // What of the net's copper stays (the track between the pads that
@@ -471,10 +474,11 @@ fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
     let attempt = &verdict["route_reuse"]["incremental"];
     assert_eq!(attempt["status"], "fallback", "{verdict}");
     assert_eq!(attempt["kept_poses"], 1);
-    assert_eq!(
-        attempt["replaced"],
-        serde_json::json!([{"part": "J3", "why": "J1 is now where it was"}])
-    );
+    assert_eq!(attempt["replaced"][0]["part"], "J3");
+    assert_eq!(attempt["replaced"][0]["why"], "J1 is now where it was");
+    let moved = attempt["replaced"][0]["moved_mm"].as_f64().unwrap();
+    assert!((moved - 1.2).abs() < 1.0e-6, "{moved}");
+    assert_eq!(attempt["replaced"].as_array().unwrap().len(), 1);
     assert_eq!(attempt["reason"], "native KiCad verification is disabled");
     // The attempt's files are kept with the layout's; its input copy is gone.
     assert!(destination.join("reuse-attempt/placed").is_dir());
