@@ -272,8 +272,7 @@ top-level keys and the groups in separate tables.
 - **The topological engine** (`tuning.engine: "topological"`, pcb-topo) and
   `tuning.tighten`.
 - **Pad exits** (`pad_exits`, pcb-placer exits.rs, board_placer/exits.rs,
-  pcb-router router/pad_exits.rs), **pair rows** (`pair_rows`,
-  board_placer/pair_rows.rs, pcb-placer facing.rs), **length minima**
+  pcb-router router/pad_exits.rs), **length minima**
   (`length_minima`), **the length reroute** (`length_reroute`), **blind
   vias** (`blind_vias`, board_router/via_spans.rs).
 

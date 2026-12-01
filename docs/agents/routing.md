@@ -284,13 +284,16 @@ Entry point and cookbook: [../agents.md](../agents.md).
     parts ... side by side"): a `row`
     of the two (`{"parts": ["C150", "C151"], "pitch_mm":
     1.0, "axis": "y"}`, a pitch no shorter than the parts along the axis)
-    keeps them side by side. The placer's `pair_rows` (layout.json
-    `{"placer": {"pair_rows": true}}`, off by default)
-    makes those rows itself: two free parts of one footprint with two pads
-    each, whose pads of one number lie on the two nets of a pair (the
-    pair's AC-coupling capacitors or series resistors) become a row of two
+    keeps them side by side. The placer makes those rows itself
+    (`pair_rows`, on; layout.json `{"placer": {"pair_rows": false}}`
+    turns it off): two free parts of one footprint with two pads
+    each on the two lines of a pair (the pair's AC-coupling capacitors or
+    series resistors; the nets behind them belong to the pair whatever
+    their names, and the router couples them too) become a row of two
     when they share a face and have no authored position or rotation
-    constraints. The row runs across their pads at the
+    constraints. The pair's nets also count three times in the placer's
+    wire length, so the parts at a pair's two ends end close together
+    (stderr: `placer: pairs kept short: ...`). The row runs across their pads at the
     pair's track width plus gap where the footprint allows it (else the
     courtyards' width), turned so that each side faces its own nets' far
     pins (the pair's source and destination; any quarter turn where they
@@ -307,9 +310,9 @@ Entry point and cookbook: [../agents.md](../agents.md).
     run where only the first route ran and left pairs uncoupled says so
     in one next action (`diff_pairs: only the first route ran ...`) with
     the lever. The price: the links are nets of every route, and on a
-    dense board with many pairs they cost connections (docs/placer.md, "Following diff_pairs"):
-    compare with a layout without it, and with `diff_pair_give_up` below. `pair_rows` does not follow
-    `diff_pairs`; set it where the rows help.
+    dense board with many pairs they cost connections
+    (docs/experiments/pair-coupling.md):
+    compare with a layout without it, and with `diff_pair_give_up` below.
     A `diff_pair_*` finding's next action says which of these happened:
     the setting where the pairs were off, else the counts and, per pair,
     why the links fell back (board-router.json `diff_pairs.pairs[].why`).

@@ -231,12 +231,12 @@ pub struct KiCadBoardPlacerConfig {
     /// `join_pins` 8, `plain_share` 0, `min_work_seconds` 500.
     #[serde(default = "default_skeleton_race")]
     pub skeleton_race: Option<KiCadSkeletonRace>,
-    /// Differential pairs' series parts as rows of two (off unless set;
-    /// following the router's `diff_pairs` was measured and not taken:
-    /// docs/placer.md, "Pair rows", "Following diff_pairs"): two free parts of one
-    /// footprint with two pads each, whose pads of one number lie on the
-    /// two nets of a pair KiCad pairs by name (`TX_P` and `TX_N`: a pair's
-    /// AC-coupling capacitors or series resistors) and that no constraint
+    /// Differential pairs' series parts as rows of two (on unless set to
+    /// false; docs/placer.md, "Pair chains", "Pair rows"): two free parts
+    /// of one footprint with two pads each on the two lines of a pair
+    /// between two stages of its chain (`TX_P` and `TX_N` and the nets
+    /// behind the parts: a pair's AC-coupling capacitors or series
+    /// resistors) and that no constraint
     /// names, are placed as a `row` of two, side by side across their pads,
     /// so that the pair's pads at them lie side by side and the router can
     /// couple the pair through them (router.md, "Pair points and links").

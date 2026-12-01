@@ -705,6 +705,63 @@ fn series_parts_side_by_side_are_a_pair_point() {
     assert_eq!(pair.links.len(), 2);
 }
 
+/// The nets behind a pair's two series parts are a pair too where a part
+/// carries both (`pair_chains`): `/A` and `/B` behind R1 and R2 of `/T+`
+/// and `/T-`, with the T pair's geometry; alone at the resistors they
+/// are none.
+#[test]
+fn the_nets_behind_a_pairs_series_parts_are_a_pair() {
+    let (board, _, pairs) = one_point_pairs(1.0, false);
+    assert!(
+        !pairs
+            .iter()
+            .any(|pair| board.nets[pair.positive as usize].name == "A")
+    );
+    let chained = one_point_board(1.0).replace(
+        r#"  (footprint "test" (layer "F.Cu") (at 3 22)"#,
+        r#"  (footprint "test" (layer "F.Cu") (at 3 14)
+    (property "Reference" "U3" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 0.3) (layers "F.Cu") (net "/A"))
+    (pad "2" smd rect (at 0 0.5) (size 1 0.3) (layers "F.Cu") (net "/B")))
+  (footprint "test" (layer "F.Cu") (at 3 22)"#,
+    );
+    let pcb = parse(&chained).unwrap();
+    let (_, config) = lowered();
+    let board = lower(&pcb, &config, true).unwrap().board;
+    let pairs = find_pairs(&board, &config);
+    let named = pair_named(&board, &pairs, "T+");
+    let behind = pair_named(&board, &pairs, "A");
+    assert_eq!(board.nets[behind.negative as usize].name, "B");
+    assert_eq!((behind.width, behind.gap), (named.width, named.gap));
+    assert!(behind.source.contains("continues"), "{}", behind.source);
+    let (p, n) = (
+        &board.nets[behind.positive as usize],
+        &board.nets[behind.negative as usize],
+    );
+    let labels: Vec<(String, String)> = behind
+        .points
+        .iter()
+        .map(|&(a, b)| (p.terminals[a].label.clone(), n.terminals[b].label.clone()))
+        .collect();
+    assert!(
+        labels.contains(&("R1.2".to_string(), "R2.2".to_string()))
+            && labels.contains(&("U3.1".to_string(), "U3.2".to_string())),
+        "{labels:?}"
+    );
+    assert_eq!(behind.links.len(), 1);
+    // The named pairs come first, as before.
+    assert!(
+        pairs
+            .iter()
+            .position(|pair| std::ptr::eq(pair, behind))
+            .unwrap()
+            > pairs
+                .iter()
+                .position(|pair| std::ptr::eq(pair, named))
+                .unwrap()
+    );
+}
+
 /// A pair row's side launches out of the parts, away from their other
 /// pads, wherever the link's far end lies: J1 north-east of the
 /// capacitors' D side (the source of right_io's HDMI pairs beside their
