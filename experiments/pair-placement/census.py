@@ -103,87 +103,96 @@ def pair_of(name):
     return None
 
 
+def kind(reference):
+    return reference.rstrip("0123456789?*-_. ") if reference else reference
+
+
 def chains(parts):
-    """The pairs by name and their chains: a list of chains, each a list of
-    stages [(p net, n net)], with the series parts between consecutive
-    stages [(p part, n part)]."""
+    """The pairs by name and their chains, as crates/pcb-kicad-route's
+    pair_chains.rs finds them: a list of chains, each with its stages
+    [(p net, n net)], the series parts [(p part, n part)] and its ends (the
+    parts with pads on both lines of a stage)."""
     pins = {}
     for ref, (_, pads, _) in parts.items():
         for number, net, _, _ in pads:
             pins.setdefault(net, []).append((ref, number))
     two_pad = {}
-    for ref, (footprint, pads, _) in parts.items():
-        named = [pad for pad in pads if pad[1]]
-        if len(pads) == 2 and len(named) == 2 and pads[0][1] != pads[1][1] and pads[0][0] != pads[1][0]:
-            two_pad[ref] = (footprint, {pads[0][1]: pads[1][1], pads[1][1]: pads[0][1]},
+    for ref, (_, pads, _) in parts.items():
+        if len(pads) == 2 and pads[0][1] != pads[1][1] and pads[0][0] != pads[1][0]:
+            two_pad[ref] = ({pads[0][1]: pads[1][1], pads[1][1]: pads[0][1]},
                             {pads[0][1]: pads[0][0], pads[1][1]: pads[1][0]})
 
-    def series(p, n, used):
-        """The one pair of series parts leaving (p, n): same footprint, the
-        same pad number on the two nets, their far nets different and not
-        the pair's own."""
-        found = []
-        for a in sorted(ref for ref, _ in pins.get(p, []) if ref in two_pad and ref not in used):
-            for b in sorted(ref for ref, _ in pins.get(n, []) if ref in two_pad and ref not in used):
-                fa, far_a, num_a = two_pad[a]
-                fb, far_b, num_b = two_pad[b]
-                if a == b or fa != fb or num_a[p] != num_b[n]:
-                    continue
-                qa, qb = far_a[p], far_b[n]
-                if qa == qb or qa in (p, n) or qb in (p, n):
-                    continue
-                found.append((a, b, qa, qb))
-        firsts = {a for a, *_ in found}
-        seconds = {b for _, b, *_ in found}
-        if len(found) == 1 or (found and len(firsts) == len(found) == len(seconds)):
-            return found
-        return []
+    def paired(net):
+        pair = pair_of(net)
+        return bool(pair and pair[0] in pins)
 
-    named = set()
+    def named(a, b):
+        pair = pair_of(a)
+        return bool(pair and pair[0] == b)
+
+    in_chain = set()
+    used = set()
     out = []
-    seen = set()
     for net in sorted(pins):
         pair = pair_of(net)
-        if not pair or not pair[1] or pair[0] not in pins:
+        if not pair or not pair[1] or pair[0] not in pins or net in in_chain or pair[0] in in_chain:
             continue
-        named.add((net, pair[0]))
-    for p, n in sorted(named):
-        if (p, n) in seen:
-            continue
-        # Walk both ways from (p, n) through series parts.
-        stages = [(p, n)]
+        stages = [(net, pair[0])]
         links = []
-        used = set()
-        seen.add((p, n))
-        grew = True
-        while grew:
-            grew = False
-            for end in (0, -1):
-                sp, sn = stages[end]
-                found = series(sp, sn, used)
-                if len(found) != 1:
+        in_chain.update(stages[0])
+        at = 0
+        while at < len(stages):
+            p, n = stages[at]
+            found = []
+            for a in sorted({ref for ref, _ in pins.get(p, []) if ref in two_pad and ref not in used}):
+                for b in sorted({ref for ref, _ in pins.get(n, []) if ref in two_pad and ref not in used}):
+                    far_a, num_a = two_pad[a]
+                    far_b, num_b = two_pad[b]
+                    if a == b or kind(a) != kind(b) or num_a[p] != num_b[n]:
+                        continue
+                    qa, qb = far_a[p], far_b[n]
+                    if qa == qb or qa in in_chain or qb in in_chain:
+                        continue
+                    if len(pins.get(qa, [])) > 6 or len(pins.get(qb, [])) > 6:
+                        continue
+                    if not named(qa, qb) and (paired(qa) or paired(qb)):
+                        continue
+                    found.append((a, b, qa, qb))
+            for entry in found:
+                if any(sum(1 for other in found if other[i] == entry[i]) != 1 for i in range(4)):
                     continue
-                a, b, qa, qb = found[0]
-                if len(pins.get(qa, [])) > 6 or len(pins.get(qb, [])) > 6:
+                a, b, qa, qb = entry
+                if qa in in_chain or qb in in_chain:
                     continue
+                links.append((a, b, at, len(stages)))
+                stages.append((qa, qb))
                 used.update((a, b))
-                seen.add((qa, qb))
-                seen.add((qb, qa))
-                if end == 0 and len(stages) > 1 or end == 0 and not links:
-                    stages.insert(0, (qa, qb)) if end == 0 and links else stages.append((qa, qb))
-                    links.insert(0, (a, b)) if end == 0 and links else links.append((a, b))
-                else:
-                    stages.append((qa, qb))
-                    links.append((a, b))
-                grew = True
+                in_chain.update((qa, qb))
+            at += 1
+
+        def stage_ends():
+            series = {part for a, b, _, _ in links for part in (a, b)}
+            ends = []
+            for sp, sn in stages:
+                on_p = {ref for ref, _ in pins.get(sp, [])}
+                ends.append({ref for ref, _ in pins.get(sn, []) if ref in on_p and ref not in series})
+            return ends
+
+        # A stage behind series parts no part carries both lines of, and
+        # that leads on to none, is no pair's.
+        while True:
+            ends = stage_ends()
+            leaf = next((index for index in range(1, len(stages)) if not ends[index]
+                         and sum(1 for link in links if index in link[2:]) == 1), None)
+            if leaf is None:
                 break
-        # The chain's ends: parts with pads on both lines of one stage
-        # (not its series parts).
-        ends = set()
-        for sp, sn in stages:
-            on_p = {ref for ref, _ in pins.get(sp, [])}
-            ends |= {ref for ref, _ in pins.get(sn, []) if ref in on_p and ref not in used}
-        out.append({"stages": stages, "series": links, "ends": sorted(ends)})
+            link = next(link for link in links if leaf in link[2:])
+            links.remove(link)
+            used.difference_update(link[:2])
+            in_chain.difference_update(stages.pop(leaf))
+            links = [(a, b, i - (i > leaf), j - (j > leaf)) for a, b, i, j in links]
+        out.append({"stages": stages, "series": [(a, b) for a, b, _, _ in links],
+                    "ends": sorted(set().union(*ends))})
     return out, pins
 
 

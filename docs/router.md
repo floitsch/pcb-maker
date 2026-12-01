@@ -905,6 +905,16 @@ Its width and gap per layer come from the custom rule, else the class's
 pair values, else the net's width and clearance; it uses only the layers
 sharing its first layer's width and gap (`with_pairs`).
 
+A pair continues through series parts (`pair_chains.rs`, shared with the
+placer: docs/placer.md, "Pair chains"): the two nets behind a pair's two
+series resistors or capacitors are a pair too, whatever their names
+(`/tmds_d2_p` and `/tmds_d2_n` behind the resistors of `/HDMI_D2_P` and
+`/HDMI_D2_N`), with the width, gap and layers of the chain's named pair
+(`find_pairs`; the report's `source` says `continues ... through its
+series parts`). A length or skew rule stays with the nets it names.
+KiCad does not treat such nets as a pair, so its checks hold them to
+their classes only.
+
 When two ordinary nets happen to follow KiCad's pair naming convention,
 list their exact pad net names together in the router JSON. This applies
 to direct routing, layout routing and inferred placement rows.

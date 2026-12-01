@@ -27,6 +27,11 @@ SEGMENT = re.compile(
     r'\(segment\s+\(start ([-\d.]+) ([-\d.]+)\)\s+\(end ([-\d.]+) ([-\d.]+)\).*?\(net (?:(\d+)\s*)?(?:"([^"]*)")?\)', re.S)
 
 
+def bare(name):
+    """A net's name as the router's report writes it (no leading slash)."""
+    return (name or "").lstrip("/")
+
+
 def main():
     arguments = sys.argv[1:]
     only = None
@@ -78,7 +83,7 @@ def main():
                         break
             pairs = report.get("diff_pairs") or {}
             coupled = sum(pair.get("coupled_mm", 0.0) for pair in pairs.get("pairs", [])
-                          if pair.get("positive") in nets or pair.get("negative") in nets)
+                          if bare(pair.get("positive")) in {bare(net) for net in nets})
             findings = verdict.get("new_findings")
             if isinstance(findings, dict):
                 findings = sum(findings.values())
