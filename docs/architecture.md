@@ -130,7 +130,7 @@ deadline is skipped and reported as cut.
 | 12 | Write and check | `emit_routes` (board_router/attempt.rs, with copper_emit.rs), `finish_routed_board` (board_router/route.rs): the copper verifier, the board written to `result/`, KiCad's check | `result/<id>.kicad_pcb`, `drc.json`, `board-router.json`, a `KiCadBoardRouterResult` |
 | 13 | Final ladder (while connections or starved thermals stay and at least 240 s of work are left) | `route_kicad_board` on `placed/` rewritten with the final poses and no copper (the route flow below); kept when better | `result-ladder/` renamed to `result/` |
 | 14 | Starved thermals made solid | `solidify_starved_thermals`, board_router/route.rs | the board, kept where KiCad finds it better |
-| 15 | Neck repair | `repair_necks` (route.rs), `repair_connection_width` (necks.rs) | the board, rechecked by KiCad |
+| 15 | Neck repair | `repair_necks` (route.rs): `narrow_widened_supplies` (necks/widened.rs: widened supply tracks KiCad's check names, back at their class's width), `repair_connection_width` (necks.rs) | the board, rechecked by KiCad |
 | 15a | Additive open repair (when KiCad still finds opens and work is left; the final ladder and the neck repair leave `additive_repair::reserve` for it) | `repair_layout_opens` (pcb-kicad-route open_repair.rs), board_layout/additive_repair.rs | the board with copper added for up to four open nets, kept where KiCad finds it better |
 | 16 | Report | `finish_report`, board_layout/report.rs | `board-layout.json`, `KiCadBoardLayoutResult` |
 | 17 | Verdict | `route_facts` and `judge` (verdict.rs), `write_verdict` (agent_cli.rs) | `verdict.json`, the exit code |

@@ -425,6 +425,11 @@ pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-i
 complete copper, dielectric and finish definitions. The donor's active
 copper layers and authored stackup must agree with each other and with
 any `--layers` value. The import report records the donor and its SHA-256.
+A donor without a stackup section (a board whose stackup was never
+edited, what KiCad's Python API writes for a new board) has KiCad's
+default stackup for its copper layers: its thickness and layer count are
+taken, the board written has no section either, and the report's
+`stackup_from.stackup` says so.
 The standalone from-schematic workflow takes the same option. Its
 prepared package and saved-board scorer check the whole stackup. They use
 KiCad's nanometre precision for thickness and the physical order of its
@@ -432,8 +437,8 @@ numbered dielectric layers. Material and electrical properties must match.
 
 **A mechanical brief from a board: `--mechanical-from <board.kicad_pcb>`.**
 A starter board or the designer's finished board supplies its board-level
-Edge.Cuts and rule areas and, at its poses and sides, the parts a
-mechanical brief means:
+Edge.Cuts and rule areas, its texts that belong to no footprint (see
+below) and, at its poses and sides, the parts a mechanical brief means:
 
 - mounting holes and spacers (a round hole of 2 mm or more on a part with
   at most one net, or a footprint named for mounting);
@@ -487,7 +492,18 @@ gives none are listed in `not_held`. Add `--footprints-from` or `--stackup-from`
 to use a PCB's footprint definitions or fabrication stackup. The
 `mechanical_from` report gives the source and geometry hashes, counts of
 edge items and rule areas, and each locked match's pose, side and applied
-status. When a schematic footprint carries the supplied perimeter, the
+status. The board's texts that belong to no footprint (`gr_text` and
+text boxes: a name on the silkscreen, a copper label, a note on a
+fabrication or user layer) come over where they are, counted in
+`board_texts`; one on a layer the board written lacks (an inner copper
+layer of a donor with more layers) stays behind and is named in
+`board_texts_left`. A layout then keeps them: a silkscreen text that a
+placed part covers moves to the nearest free spot, a copper text moves
+off the parts and the copper (one with a twin on the mask layer stays,
+routing keeps clear of it), texts on other layers stay where they are,
+and a text under a fixed part stays with a warning. Other drawings of the
+donor (lines and polygons that are not on Edge.Cuts) are not carried.
+When a schematic footprint carries the supplied perimeter, the
 import also holds that footprint at its authored pose and reports its
 exact native local shape count as `locks[].perimeter_edge_cuts`. Its
 existing schematic pad assignments stay in place. A movable part with a
@@ -540,7 +556,7 @@ moved or missing object still requires resolving its mechanical transfer.
 
 Pass `--mechanical-from` again when reimporting. The importer keeps
 existing constraints and layout files. When the output PCB already has
-an outline, it keeps its local Edge.Cuts and rule areas. The kept
+an outline, it keeps its local Edge.Cuts, rule areas and board texts. The kept
 constraints are authoritative for footprint poses and sides. Use a
 fresh output directory to start from a different mechanical source.
 Applied holds are native PCB footprint locks, so KiCad also keeps them

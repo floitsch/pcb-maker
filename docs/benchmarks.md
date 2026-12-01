@@ -8,6 +8,30 @@ judges a placer change; `scripts/nightly.sh` measures main every night
 and `scripts/nightly-report.py` writes the results into this file.
 Older measurements and studies are in git history.
 
+## Head-to-heads against Freerouting and KiCadRoutingTools (2026-10-15 to 23)
+
+These comparisons are complete and are not rerun; main has moved on since
+(the nightly's rows are today's state of our side). All results were
+judged by KiCad's DRC with the same rules on both sides.
+
+- **Freerouting 2.2.4, the same 109 placements, given our wall per board**
+  (our side x1367, 2026-10-21 to 23): pcb-maker passes 51 boards (44
+  strict) against Freerouting's 3, all three passed by ours too; fewer
+  connections open on 101 boards against 4. On the 74 boards both finish,
+  Freerouting leaves 3.6 times the unconnected items (9619 against 2700)
+  and 21 times the DRC errors (3016 against 141), at a median 1.31 times
+  our CPU seconds per board.
+- **KiCadRoutingTools (cddf4cd), capped at one to three times our wall**:
+  51 passes against 7, all seven passed by ours too; fewer open
+  connections on 93 boards against 6. It wrote no board on 43, and on ten
+  boards run to completion it took a median 4.6 times our single-thread
+  CPU seconds on the seven it finished.
+- **Cold route of the designer's placement, 1500 s each** (x738,
+  2026-10-15, all copper removed): fewer open connections on 47 boards
+  against 6, 51 boards clean against 8 where both finish (67 boards; 184
+  open against 873), at 0.65 times Freerouting's CPU. Freerouting
+  finished 67 boards, timed out on 36 and failed on 6.
+
 ## Published Quilter placement and routing comparison
 
 On November 18, 2026 we replayed a public June 10 placement-and-routing

@@ -31,6 +31,15 @@ pub struct KiCadImportedMechanics {
     pub preserved_existing_geometry: bool,
     pub edge_cuts_items: usize,
     pub rule_areas: usize,
+    /// The board's texts that belong to no footprint (a name on the
+    /// silkscreen, a note on a fabrication layer, a copper label), carried
+    /// over where they are; a layout moves the silkscreen and copper ones
+    /// off the parts it places.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub board_texts: usize,
+    /// The texts not carried, each with its layer and why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub board_texts_left: Vec<String>,
     pub constraints_kept: bool,
     pub locks: Vec<KiCadImportedMechanicalLock>,
     /// Exact locked donor instances installed through constraints.add.
@@ -136,6 +145,11 @@ fn read(path: &Path) -> Result<(Expr, String), String> {
 pub(super) fn edge(item: &Expr) -> bool {
     item.head().is_some_and(|name| name.starts_with("gr_"))
         && form_atom(item, "layer", 1) == Some("Edge.Cuts")
+}
+
+/// A board text that belongs to no footprint, on any layer but the outline's.
+fn board_text(item: &Expr) -> bool {
+    matches!(item.head(), Some("gr_text" | "gr_text_box")) && !edge(item)
 }
 
 fn has_outline_geometry(pcb: &Expr) -> bool {
@@ -264,10 +278,11 @@ impl Mechanical {
         let objects: Vec<_> = geometry
             .children()
             .iter()
-            .filter(|item| edge(item) || is_rule_area(item))
+            .filter(|item| edge(item) || is_rule_area(item) || board_text(item))
             .cloned()
             .collect();
         let edge_cuts_items = objects.iter().filter(|item| edge(item)).count();
+        let board_texts = objects.iter().filter(|item| board_text(item)).count();
         let report = KiCadImportedMechanics {
             source: source.to_path_buf(),
             source_sha256: source_sha256.clone(),
@@ -275,7 +290,9 @@ impl Mechanical {
             geometry_source_sha256: geometry_hash.clone(),
             preserved_existing_geometry: previous_geometry.is_some(),
             edge_cuts_items,
-            rule_areas: objects.len() - edge_cuts_items,
+            rule_areas: objects.len() - edge_cuts_items - board_texts,
+            board_texts,
+            board_texts_left: Vec::new(),
             constraints_kept: directory.join("constraints.json").is_file(),
             locks: Vec::new(),
             matched_additions: Vec::new(),
@@ -398,13 +415,47 @@ impl Mechanical {
         Ok(())
     }
 
-    pub fn validate_layers(&self, board: &Expr) -> Result<(), String> {
+    pub fn validate_layers(&mut self, board: &Expr) -> Result<(), String> {
         let table: BTreeSet<_> = board
             .child("layers")
             .into_iter()
             .flat_map(Expr::children)
             .filter_map(|layer| layer.children().get(1).and_then(Expr::atom))
             .collect();
+        // A text on a layer the board written lacks (an inner copper layer
+        // of a donor with more layers) stays behind, and the report says so.
+        let mut left = Vec::new();
+        self.objects.retain(|item| {
+            if !board_text(item) {
+                return true;
+            }
+            let layers: Vec<&str> = item
+                .child("layer")
+                .or_else(|| item.child("layers"))
+                .into_iter()
+                .flat_map(|layers| layers.children().iter().skip(1))
+                .filter_map(Expr::atom)
+                .filter(|name| *name != "knockout")
+                .collect();
+            let missing = layers.iter().find(|name| !table.contains(*name));
+            if layers.is_empty() || missing.is_some() {
+                let words = item
+                    .children()
+                    .iter()
+                    .skip(1)
+                    .filter_map(Expr::atom)
+                    .find(|atom| *atom != "locked")
+                    .unwrap_or("");
+                left.push(format!(
+                    "text {words:?} on {}: the board written has no such layer",
+                    missing.copied().unwrap_or("no layer")
+                ));
+                return false;
+            }
+            true
+        });
+        self.report.board_texts -= left.len();
+        self.report.board_texts_left = left;
         for area in self.objects.iter().filter(|item| is_rule_area(item)) {
             let layers = area.child("layer").or_else(|| area.child("layers"));
             let Some(layers) = layers else {
@@ -1347,6 +1398,64 @@ mod tests {
             "{error}"
         );
         fs::remove_file(source).unwrap();
+    }
+
+    #[test]
+    fn the_boards_texts_come_over_with_the_outline() {
+        // The trial of 2026-12-01: the designer's name on the silkscreen
+        // (a gr_text) was not in the board written. Texts of every layer
+        // the new board has come over where they are; one on an inner
+        // copper layer the new board lacks stays behind and is named.
+        let source =
+            temporary_next_to(&std::env::temp_dir().join("pcb-maker-board-texts.kicad_pcb"));
+        let output = source.with_extension("generated.kicad_pcb");
+        let texts = r#"
+          (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts"))
+          (gr_text "Model A\nV0.1" (at 5 5 90) (layer "F.SilkS") (uuid "25d06832-70d3-47cb-8777-e128c2d07186")
+            (effects (font (size 0.8 0.8) (thickness 0.15))))
+          (gr_text "GND" (at 10 5) (layer "B.Cu") (effects (font (size 1 1) (thickness 0.2)) (justify mirror)))
+          (gr_text "assembly note" (at 10 10) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+          (gr_text_box "box" (start 12 12) (end 20 15) (layer "Cmts.User") (effects (font (size 1 1) (thickness 0.15))))
+          (gr_text "inner" (at 15 5) (layer "In1.Cu") (effects (font (size 1 1) (thickness 0.2))))
+          (gr_line (start 1 1) (end 2 2) (layer "F.SilkS"))"#;
+        let donor_layers = r#"(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal)
+          (5 "F.SilkS" user) (35 "F.Fab" user) (25 "Edge.Cuts" user) (11 "Cmts.User" user))"#;
+        let layers = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal)
+          (5 "F.SilkS" user) (35 "F.Fab" user) (25 "Edge.Cuts" user) (11 "Cmts.User" user))"#;
+        fs::write(&source, format!("(kicad_pcb {donor_layers} {texts})")).unwrap();
+        let mut transfer = Mechanical::read(&source, &output).unwrap();
+        let mut board = parse(&format!("(kicad_pcb {layers})")).unwrap();
+        transfer.validate_layers(&board).unwrap();
+        transfer
+            .apply(&mut board, 0, &BTreeSet::new(), None)
+            .unwrap();
+        fs::remove_file(source).unwrap();
+        assert_eq!(
+            (
+                transfer.report.edge_cuts_items,
+                transfer.report.rule_areas,
+                transfer.report.board_texts
+            ),
+            (1, 0, 4)
+        );
+        assert_eq!(
+            transfer.report.board_texts_left,
+            vec!["text \"inner\" on In1.Cu: the board written has no such layer".to_string()]
+        );
+        let donor = parse(&format!("(kicad_pcb {texts})")).unwrap();
+        let carried: Vec<&Expr> = board
+            .children()
+            .iter()
+            .filter(|item| board_text(item))
+            .collect();
+        let expected: Vec<&Expr> = donor
+            .children()
+            .iter()
+            .filter(|item| board_text(item) && form_atom(item, "layer", 1) != Some("In1.Cu"))
+            .collect();
+        assert_eq!(carried, expected);
+        // Other drawings are not text and stay the donor's.
+        assert!(board.child("gr_line").is_none());
     }
 
     #[test]

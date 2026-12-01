@@ -39,6 +39,9 @@ mod supplemental;
 pub use supplemental::{
     SupplementalNeckRepair, widen_kicad_neck_tracks, widen_recorded_neck_tracks,
 };
+mod widened;
+pub use widened::SupplyNarrowing;
+pub(crate) use widened::narrow_widened_supplies;
 
 /// Raster pitch, mm.
 const PIXEL: f64 = 0.004;
@@ -1327,12 +1330,15 @@ impl Saved {
     }
 }
 
-/// `repair_connection_width` as a command (`pcb-maker repair-kicad-necks`).
+/// `repair_connection_width` as a command (`pcb-maker repair-kicad-necks`),
+/// after the widened supply tracks KiCad's check names went back to their
+/// class's width (`widened`), as a route's and a layout's repair has them.
 pub fn repair_kicad_necks(
     directory: &Path,
     board_id: &str,
     config: &KiCadBoardRouterConfig,
 ) -> Result<Option<NeckRepair>, String> {
+    narrow_widened_supplies(directory, board_id, config, None)?;
     repair_connection_width(directory, board_id, config, None)
 }
 

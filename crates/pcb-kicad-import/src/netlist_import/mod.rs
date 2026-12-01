@@ -447,7 +447,7 @@ pub fn import_kicad_netlist_with_options(
     if let Some(stackup) = &stackup {
         stackup.apply(&mut board);
     }
-    if let Some(mechanical) = &mechanical {
+    if let Some(mechanical) = &mut mechanical {
         mechanical.validate_layers(&board)?;
     }
     let project = input

@@ -18,6 +18,8 @@ struct Part {
     pads: Vec<(String, Option<String>, [f64; 2], bool)>,
     value: String,
     body: Option<[f64; 4]>,
+    /// Not fitted (`quality::unfitted`: KiCad's DNP).
+    unfitted: bool,
 }
 
 fn parts_of(pcb: &Expr) -> Result<Vec<Part>, String> {
@@ -83,6 +85,7 @@ fn parts_of(pcb: &Expr) -> Result<Vec<Part>, String> {
             pads,
             value,
             body: crate::footprint_bodies::part_box(footprint)?,
+            unfitted: crate::quality::unfitted(footprint),
         });
     }
     Ok(parts)
@@ -188,10 +191,13 @@ fn component_for_pin(pin: &str) -> &str {
 }
 
 /// Each capacitor's supply pin by the schematic (`positions`): first the IC
-/// of its rail drawn nearest to it on its sheet instance; then an IC of the
+/// of its rail drawn nearest to it on its sheet instance (the nearest unit
+/// of an IC drawn in several); then an IC of the
 /// rail that got none takes an extra of an IC with more capacitors than
 /// supply pins on that rail (the extra drawn farthest from its IC, to the
-/// IC nearest to it), until none is left without or none has extras; at
+/// IC nearest to it), and when none is left without, an IC with fewer
+/// capacitors than supply pins on the rail does, until no pin is left
+/// without or none has extras; at
 /// each IC its capacitors go to its pins in turn. Capacitors the schematic
 /// does not place stay out (the caller assigns them in turn). The schematic
 /// trial: C7 and C8 (22 uF on VDD) both drawn nearest the second motor
@@ -199,7 +205,7 @@ fn component_for_pin(pin: &str) -> &str {
 fn schematic_assignment(
     capacitors: &[(String, String)],
     supplies: &BTreeMap<String, Vec<(String, [f64; 2])>>,
-    positions: &BTreeMap<String, (String, [f64; 2])>,
+    positions: &BTreeMap<String, Vec<(String, [f64; 2])>>,
 ) -> BTreeMap<String, String> {
     let mut assigned = BTreeMap::new();
     let rails: BTreeSet<&String> = capacitors.iter().map(|(_, net)| net).collect();
@@ -214,10 +220,20 @@ fn schematic_assignment(
         for pins in ics.values_mut() {
             pins.sort_unstable();
         }
+        // A capacitor drawn once; an IC as near as the nearest of its
+        // units on the capacitor's sheet (an FPGA and a USB bridge drawn in
+        // units had no place at all, and the trial's bank of nine 0.1 uF
+        // went to the one-unit oscillator beside them).
         let distance = |capacitor: &str, ic: &str| {
-            let (sheet, at) = positions.get(capacitor)?;
-            let (other, there) = positions.get(ic)?;
-            (sheet == other).then(|| crate::geometry::distance_squared(*at, *there).sqrt())
+            let [(sheet, at)] = positions.get(capacitor)?.as_slice() else {
+                return None;
+            };
+            positions
+                .get(ic)?
+                .iter()
+                .filter(|(other, _)| other == sheet)
+                .map(|(_, there)| crate::geometry::distance_squared(*at, *there).sqrt())
+                .min_by(f64::total_cmp)
         };
         // Pass 1: the nearest IC.
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -233,7 +249,8 @@ fn schematic_assignment(
                     .push(capacitor.clone());
             }
         }
-        // Pass 2: an IC drawn without a capacitor takes another's extra.
+        // Pass 2: an IC drawn without a capacitor takes another's extra;
+        // when each has one, an IC with a supply pin still without.
         loop {
             let pin_count = |ic: &str| ics.get(ic).map_or(0, Vec::len);
             let extra = groups
@@ -249,12 +266,16 @@ fn schematic_assignment(
             let Some((from, capacitor)) = extra else {
                 break;
             };
-            let Some(to) = ics
-                .keys()
-                .filter(|ic| groups.get(ic.as_str()).is_none_or(Vec::is_empty))
-                .filter_map(|ic| distance(&capacitor, ic).map(|d| (ic, d)))
-                .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(b.0)))
-                .map(|(ic, _)| ic.clone())
+            let held = |ic: &str| groups.get(ic).map_or(0, Vec::len);
+            let nearest = |free: &dyn Fn(&str) -> bool| {
+                ics.keys()
+                    .filter(|ic| free(ic.as_str()))
+                    .filter_map(|ic| distance(&capacitor, ic).map(|d| (ic, d)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(b.0)))
+                    .map(|(ic, _)| ic.clone())
+            };
+            let Some(to) =
+                nearest(&|ic| held(ic) == 0).or_else(|| nearest(&|ic| held(ic) < pin_count(ic)))
             else {
                 break;
             };
@@ -572,11 +593,83 @@ fn length_rule_comments(
 type SupplyPins = BTreeMap<String, Vec<(String, [f64; 2])>>;
 type DecouplingCapacitors<'a> = Vec<(&'a Part, String, [f64; 2])>;
 
-fn decoupling_parts(parts: &[Part]) -> (SupplyPins, DecouplingCapacitors<'_>) {
+/// The decoupling capacitors and the supply pins they may go to, apart
+/// for the fitted capacitors and the ones that are not (`Part::unfitted`).
+struct Decoupling<'a> {
+    /// Per rail, the supply pins of its fitted ICs; of all its ICs where
+    /// none is fitted (the footprints still want a seat). A fitted
+    /// capacitor at the pin of an IC that is not fitted decouples an empty
+    /// footprint (the trial of 2026-12-01: nine 0.1 uF of +3V3 at pin 8 of
+    /// a DNP EEPROM, the IC the schematic draws them nearest to).
+    supplies: SupplyPins,
+    capacitors: DecouplingCapacitors<'a>,
+    /// Per rail, the supply pins of all its ICs: a capacitor that is not
+    /// fitted may belong to any of them.
+    all_supplies: SupplyPins,
+    unfitted_capacitors: DecouplingCapacitors<'a>,
+    /// The ICs that are not fitted and whose supply pins are no target
+    /// of a fitted capacitor for that.
+    skipped: BTreeSet<String>,
+}
+
+impl<'a> Decoupling<'a> {
+    /// The capacitors with the pins each may go to.
+    fn groups(&self) -> [(&DecouplingCapacitors<'a>, &SupplyPins); 2] {
+        [
+            (&self.capacitors, &self.supplies),
+            (&self.unfitted_capacitors, &self.all_supplies),
+        ]
+    }
+
+    /// `schematic_assignment` for both groups.
+    fn schematic_assignment(
+        &self,
+        positions: &BTreeMap<String, Vec<(String, [f64; 2])>>,
+    ) -> BTreeMap<String, String> {
+        let mut assigned = BTreeMap::new();
+        for (capacitors, supplies) in self.groups() {
+            assigned.extend(schematic_assignment(
+                &decoupling_nets(capacitors),
+                supplies,
+                positions,
+            ));
+        }
+        assigned
+    }
+}
+
+fn decoupling_parts(parts: &[Part]) -> Decoupling<'_> {
+    let (all_supplies, all) = decoupling_parts_of(parts.iter());
+    let (mut supplies, _) = decoupling_parts_of(parts.iter().filter(|part| !part.unfitted));
+    let mut skipped = BTreeSet::new();
+    for (rail, pins) in &all_supplies {
+        if let Some(fitted) = supplies.get(rail) {
+            skipped.extend(
+                pins.iter()
+                    .filter(|pin| !fitted.contains(pin))
+                    .map(|(pin, _)| component_for_pin(pin).to_owned()),
+            );
+        } else {
+            supplies.insert(rail.clone(), pins.clone());
+        }
+    }
+    let (unfitted_capacitors, capacitors) = all.into_iter().partition(|(part, _, _)| part.unfitted);
+    Decoupling {
+        supplies,
+        capacitors,
+        all_supplies,
+        unfitted_capacitors,
+        skipped,
+    }
+}
+
+fn decoupling_parts_of<'a>(
+    parts: impl Iterator<Item = &'a Part> + Clone,
+) -> (SupplyPins, DecouplingCapacitors<'a>) {
     // Decoupling capacitors: the supply pins of the ICs by rail.
     let mut supplies: BTreeMap<String, Vec<(String, [f64; 2])>> = BTreeMap::new();
     for part in parts
-        .iter()
+        .clone()
         .filter(|part| matches!(prefix(&part.reference), "U" | "IC") && part.pads.len() >= 3)
     {
         let mut seen = BTreeSet::new();
@@ -595,10 +688,7 @@ fn decoupling_parts(parts: &[Part]) -> (SupplyPins, DecouplingCapacitors<'_>) {
     }
     // The decoupling capacitors: (part, its supply pad's net, centre).
     let mut capacitors: Vec<(&Part, String, [f64; 2])> = Vec::new();
-    for part in parts
-        .iter()
-        .filter(|part| prefix(&part.reference) == "C" && part.pads.len() == 2)
-    {
+    for part in parts.filter(|part| prefix(&part.reference) == "C" && part.pads.len() == 2) {
         let (Some(a), Some(b)) = (&part.pads[0].1, &part.pads[1].1) else {
             continue;
         };
@@ -681,15 +771,17 @@ pub fn schematic_decoupling_targets(
     let data = fs::read_to_string(file).map_err(|error| error.to_string())?;
     let parts = parts_of(&parse(&data)?)?;
     let has_placement = placed(&parts);
-    let (supplies, capacitors) = decoupling_parts(&parts);
-    let assignment = schematic_assignment(&decoupling_nets(&capacitors), &supplies, &positions);
-    Ok(capacitors
+    let decoupling = decoupling_parts(&parts);
+    let assignment = decoupling.schematic_assignment(&positions);
+    Ok(decoupling
+        .groups()
         .into_iter()
-        .filter_map(|(part, net, center)| {
+        .flat_map(|(capacitors, supplies)| capacitors.iter().map(move |entry| (entry, supplies)))
+        .filter_map(|((part, net, center), supplies)| {
             let assigned = assignment.get(&part.reference)?;
-            let pins = &supplies[&net];
+            let pins = &supplies[net];
             let (pin, at) = if has_placement {
-                let selected = closest_supply_pin(pins, center)?;
+                let selected = closest_supply_pin(pins, *center)?;
                 if component_for_pin(&selected.0) != component_for_pin(assigned) {
                     return None;
                 }
@@ -864,23 +956,29 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
             other_connectors.join(", ")
         ));
     }
-    let (supplies, capacitors) = decoupling_parts(&parts);
+    let decoupling = decoupling_parts(&parts);
     // Without a placement, the schematic says which IC a capacitor is
     // drawn at.
     let assigned = if has_placement {
         BTreeMap::new()
     } else {
-        schematic_assignment(
-            &decoupling_nets(&capacitors),
-            &supplies,
-            &crate::netlist_import::schematic_positions(directory, board_id),
-        )
+        decoupling.schematic_assignment(&crate::netlist_import::schematic_positions(
+            directory, board_id,
+        ))
     };
     let mut near = Vec::new();
     let mut widened = Vec::new();
     let mut taken: BTreeMap<String, usize> = BTreeMap::new();
     let mut at_pin: BTreeMap<String, usize> = BTreeMap::new();
-    for (part, net, center) in &capacitors {
+    // In the board's order of parts, as the entries always were.
+    let mut entries: Vec<_> = decoupling
+        .groups()
+        .into_iter()
+        .flat_map(|(capacitors, supplies)| capacitors.iter().map(move |entry| (entry, supplies)))
+        .collect();
+    let order = |part: &Part| parts.iter().position(|other| std::ptr::eq(other, part));
+    entries.sort_by_key(|((part, _, _), _)| order(part));
+    for ((part, net, center), supplies) in entries {
         let pins = &supplies[net];
         let pin = if has_placement {
             closest_supply_pin(pins, *center).map(|(pin, _)| pin.clone())
@@ -942,6 +1040,12 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
     }
     if !near.is_empty() {
         comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, body to pin: 1.5 mm (3 mm for 4.7 uF and more), or what the footprints can keep where that is more (a ball inside a grid array, a second capacitor at one pin). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail, whichever IC suits (1 mm of the nearest supply pin with the placer's decoupling_near), softer; the verdict's decoupling_at_pins says per IC how far they ended and which IC got none; written down, place-kicad-board checks them and the verdict reports a miss. More capacitors than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
+    }
+    if !near.is_empty() && !decoupling.skipped.is_empty() {
+        comment.push(format!(
+            "near: not fitted on this board (KiCad's do-not-populate), so no fitted capacitor is sent to their supply pins, only one that is itself not fitted: {}.",
+            decoupling.skipped.iter().cloned().collect::<Vec<_>>().join(", ")
+        ));
     }
     if !widened.is_empty() {
         comment.push(format!(
@@ -1185,6 +1289,199 @@ mod tests {
                 .iter()
                 .any(|line| line.as_str().unwrap().starts_with("bank:"))
         );
+    }
+
+    #[test]
+    fn a_fitted_capacitor_gets_no_near_entry_at_an_ic_that_is_not_fitted() {
+        // The trial of 2026-12-01: U5 (an EEPROM, DNP) and U1 on +3V3; C1
+        // and C2 are drawn at U5, C3 (DNP) too. The fitted ones go to U1,
+        // C3 stays at U5, and the comment names U5. With U1 not fitted
+        // either the capacitors have U5 again.
+        let dir = std::env::temp_dir().join(format!("template-unfitted-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dnp = "(attr smd exclude_from_pos_files dnp)";
+        let ic = |reference: &str, attr: &str| {
+            format!(
+                r#"(footprint "IC" (at 0 0) (property "Reference" "{reference}") {attr}
+                    (pad "8" smd rect (at 0 0) (size 0.3 0.3) (layers "F.Cu") (net 1 "+3V3") (pinfunction "VCC_8") (pintype "power_in"))
+                    (pad "4" smd rect (at 0 1) (size 0.3 0.3) (layers "F.Cu") (net 2 "GND") (pinfunction "GND_4") (pintype "power_in"))
+                    (pad "5" smd rect (at 0 2) (size 0.3 0.3) (layers "F.Cu") (net 3 "SDA") (pinfunction "SDA_5") (pintype "bidirectional")))"#
+            )
+        };
+        let capacitor = |reference: &str, attr: &str| {
+            format!(
+                r#"(footprint "C_0402" (at 0 0) (property "Reference" "{reference}") (property "Value" "100n") {attr}
+                    (pad "1" smd rect (at -0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "+3V3"))
+                    (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "GND")))"#
+            )
+        };
+        let symbol = |reference: &str, x: f64| {
+            format!(
+                r#"(symbol (lib_id "x") (at {x} 100 0) (instances (project "t" (path "/root" (reference "{reference}") (unit 1)))))"#
+            )
+        };
+        let schematic = [
+            symbol("U1", 300.0),
+            symbol("U5", 100.0),
+            symbol("C1", 110.0),
+            symbol("C2", 120.0),
+            symbol("C3", 130.0),
+        ];
+        fs::write(
+            dir.join("t.kicad_sch"),
+            format!(
+                "(kicad_sch (version 20231120) (uuid root) {})",
+                schematic.join(" ")
+            ),
+        )
+        .unwrap();
+        let near = |first: &str| {
+            let board = [
+                capacitor("C1", "(attr smd)"),
+                capacitor("C2", "(attr smd)"),
+                capacitor("C3", dnp),
+                ic("U1", first),
+                ic("U5", dnp),
+            ];
+            fs::write(
+                dir.join("t.kicad_pcb"),
+                format!(
+                    r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) {})"#,
+                    board.join(" ")
+                ),
+            )
+            .unwrap();
+            let template = constraints_template(&dir, "t").unwrap();
+            let pins: Vec<(String, String)> = template["near"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| {
+                    (
+                        entry["part"].as_str().unwrap().to_string(),
+                        entry["pin_of"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            let said = template["comment"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|line| line.as_str().unwrap().contains("not fitted on this board"));
+            (pins, said)
+        };
+        let entry = |part: &str, pin: &str| (part.to_string(), pin.to_string());
+        let (pins, said) = near("(attr smd)");
+        assert_eq!(
+            pins,
+            vec![
+                entry("C1", "U1:8"),
+                entry("C2", "U1:8"),
+                entry("C3", "U5:8")
+            ]
+        );
+        assert!(said);
+        let targets = schematic_decoupling_targets(&dir, "t").unwrap();
+        assert!(
+            targets
+                .iter()
+                .all(|target| (target.part == "C3") == (target.pin_of == "U5:8")),
+            "{targets:?}"
+        );
+        let (pins, said) = near(dnp);
+        assert_eq!(pins.len(), 3);
+        assert!(
+            pins.iter().filter(|(_, pin)| pin == "U5:8").count() >= 2,
+            "{pins:?}"
+        );
+        assert!(!said);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_bank_of_capacitors_spreads_over_the_free_supply_pins_of_an_ic_drawn_in_units() {
+        // The trial of 2026-12-01: U1 (two supply pins) is drawn in two
+        // units, the nearer 20 mm from a bank of three capacitors that are
+        // drawn right beside U4 (one supply pin). U1 is as near as its
+        // nearest unit; it takes one as an IC without, and a second for
+        // its other pin, U4 keeping the one drawn nearest to it.
+        let dir = std::env::temp_dir().join(format!("template-units-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ic = |reference: &str, supply: &[&str]| {
+            let pads: Vec<String> = supply
+                .iter()
+                .map(|pad| {
+                    format!(
+                        r#"(pad "{pad}" smd rect (at 0 0) (size 0.3 0.3) (layers "F.Cu") (net 1 "+3V3") (pinfunction "VCC_{pad}") (pintype "power_in"))"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"(footprint "IC" (at 0 0) (property "Reference" "{reference}") {}
+                    (pad "20" smd rect (at 0 1) (size 0.3 0.3) (layers "F.Cu") (net 2 "GND") (pinfunction "GND_20") (pintype "power_in"))
+                    (pad "21" smd rect (at 0 2) (size 0.3 0.3) (layers "F.Cu") (net 3 "SDA") (pinfunction "SDA_21") (pintype "bidirectional")))"#,
+                pads.join(" ")
+            )
+        };
+        let capacitor = |reference: &str| {
+            format!(
+                r#"(footprint "C_0402" (at 0 0) (property "Reference" "{reference}") (property "Value" "100n")
+                    (pad "1" smd rect (at -0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "+3V3"))
+                    (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "GND")))"#
+            )
+        };
+        let board = [
+            capacitor("C1"),
+            capacitor("C2"),
+            capacitor("C3"),
+            ic("U1", &["8", "9"]),
+            ic("U4", &["6"]),
+        ];
+        fs::write(
+            dir.join("t.kicad_pcb"),
+            format!(
+                r#"(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) {})"#,
+                board.join(" ")
+            ),
+        )
+        .unwrap();
+        let symbol = |reference: &str, unit: usize, x: f64| {
+            format!(
+                r#"(symbol (lib_id "x") (at {x} 100 0) (unit {unit}) (instances (project "t" (path "/root" (reference "{reference}") (unit {unit})))))"#
+            )
+        };
+        let schematic = [
+            symbol("U1", 1, 400.0),
+            symbol("U1", 2, 100.0),
+            symbol("U4", 1, 130.0),
+            symbol("C1", 1, 120.0),
+            symbol("C2", 1, 125.0),
+            symbol("C3", 1, 128.0),
+        ];
+        fs::write(
+            dir.join("t.kicad_sch"),
+            format!(
+                "(kicad_sch (version 20231120) (uuid root) {})",
+                schematic.join(" ")
+            ),
+        )
+        .unwrap();
+        let template = constraints_template(&dir, "t").unwrap();
+        fs::remove_dir_all(&dir).ok();
+        let pins: Vec<(&str, &str)> = template["near"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["part"].as_str().unwrap(),
+                    entry["pin_of"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(pins, vec![("C1", "U1:8"), ("C2", "U1:9"), ("C3", "U4:6")]);
     }
 
     #[test]

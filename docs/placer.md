@@ -274,7 +274,11 @@ capacitor between a rail and ground within 2.5 mm (`decoupling_mm`; bulk
 capacitors of 4.7 uF and more 5 mm) of a supply pin of an IC on its rail;
 a crystal within 3 mm of the IC pins it drives; a switcher's inductor
 within 3 mm of a pin whose function says it switches; ESD protection
-within 3 mm of the connector pins it guards.
+within 3 mm of the connector pins it guards. A fitted capacitor's
+candidates leave out the ICs the board marks as not fitted (`dnp` in the
+footprint's `attr`) while a fitted IC has a supply pin on the rail; such
+an IC is placed and routed like any other and is no row of the reports
+below.
 
 The capacitor may take any IC of its rail, so an IC can end without one
 (a trial board's ten +3V3 capacitors at two ICs, a regulator's pin 29 mm

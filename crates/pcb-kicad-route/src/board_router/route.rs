@@ -1382,6 +1382,22 @@ pub fn repair_necks(
     }
     let calls = crate::drc_cache_counts().calls;
     let mut fills = 0;
+    // First the widened supply tracks KiCad's check names, back at their
+    // class's width where that removes errors (`necks/widened.rs`): one
+    // check of the ones paid for.
+    let mut max_checks = max_checks;
+    if let Some(narrowing) =
+        crate::necks::narrow_widened_supplies(directory, board_id, config, max_checks)?
+    {
+        max_checks = max_checks.map(|checks| checks.saturating_sub(1));
+        if narrowing.kept {
+            result.saved_copper = Some(pcb_kicad_file::board_stats::inspect_kicad_saved_copper(
+                &directory.join(format!("{board_id}.kicad_pcb")),
+            )?);
+            result.native = Some(verify_materialized_rung(directory, board_id)?);
+            result.diagnostics.starved_thermals = starved_thermal_diagnostics(directory);
+        }
+    }
     if let Some(repair) =
         crate::necks::repair_connection_width(directory, board_id, config, max_checks)?
     {
