@@ -8,9 +8,10 @@ use super::*;
 /// a row or column of three or more whose neighbours are at most 2.6 mm
 /// apart counts, and either such rows hold three quarters of at least
 /// four pads (a QFP's sides, a header's rows, a card slot), or one of
-/// them has four pins or more and the footprint draws a part (`drawn`,
-/// `draws_part`: a card socket's or a shielded connector's contacts,
-/// whose shell's lugs and pegs stand around them). Pads at one position
+/// them has four pins or more and the footprint draws a part that is not
+/// smaller than its pads' box (`drawn`, `contact_row_body`: a card
+/// socket's or a shielded connector's contacts, whose shell's lugs and
+/// pegs stand around them). Pads at one position
 /// count once. A key switch's or a hot-swap socket's few pads, spread
 /// over its box, do not.
 pub(super) fn pads_in_pin_rows(centers: &[[f64; 2]], drawn: bool) -> bool {
@@ -91,6 +92,89 @@ pub(super) fn draws_part(footprint: &Expr) -> bool {
     })
 }
 
+/// The length a graphic draws (a circle's or a rectangle's whole line).
+pub(super) fn drawn_length(child: &Expr) -> f64 {
+    let along = |points: &[[f64; 2]], close: bool| {
+        let mut length: f64 = points
+            .windows(2)
+            .map(|pair| distance_squared(pair[0], pair[1]).sqrt())
+            .sum();
+        if close && points.len() > 2 {
+            length += distance_squared(points[points.len() - 1], points[0]).sqrt();
+        }
+        length
+    };
+    match child.head() {
+        Some("fp_rect") => match (form_xy(child, "start"), form_xy(child, "end")) {
+            (Ok(start), Ok(end)) => 2.0 * ((end[0] - start[0]).abs() + (end[1] - start[1]).abs()),
+            _ => 0.0,
+        },
+        Some("fp_circle") => match (form_xy(child, "center"), form_xy(child, "end")) {
+            (Ok(center), Ok(end)) => {
+                2.0 * std::f64::consts::PI * distance_squared(center, end).sqrt()
+            }
+            _ => 0.0,
+        },
+        Some("fp_line" | "fp_arc") => {
+            along(&outline::outline_points(child).unwrap_or_default(), false)
+        }
+        Some("fp_poly") => along(&outline::pts_points(child).unwrap_or_default(), true),
+        _ => 0.0,
+    }
+}
+
+/// Whether a fabrication outline says the part is smaller than its
+/// pads' box: an outline on F.Fab or B.Fab that goes around (its lines
+/// three quarters of its box's perimeter long) and covers less than
+/// half of that box. PolyKybd's jog switch is 8 mm square by its
+/// outline; its pads, with a header's row and a slot in the board, span
+/// 22 x 16 mm, and its designer put a header and a diode there.
+pub(super) fn outline_smaller_than_pads(footprint: &Expr) -> bool {
+    let Ok((center, size, _)) = local_body(footprint) else {
+        return false;
+    };
+    let pads = [
+        center[0] - size[0] / 2.0,
+        center[1] - size[1] / 2.0,
+        center[0] + size[0] / 2.0,
+        center[1] + size[1] / 2.0,
+    ];
+    ["F.Fab", "B.Fab"].iter().any(|side| {
+        let mut outline: Option<[f64; 4]> = None;
+        let mut length = 0.0;
+        for child in footprint.children() {
+            if form_atom(child, "layer", 1) != Some(*side) {
+                continue;
+            }
+            let Ok(Some(graphic)) = graphic_box(child) else {
+                continue;
+            };
+            outline = Some(outline.map_or(graphic, |all| {
+                [
+                    all[0].min(graphic[0]),
+                    all[1].min(graphic[1]),
+                    all[2].max(graphic[2]),
+                    all[3].max(graphic[3]),
+                ]
+            }));
+            length += drawn_length(child);
+        }
+        outline.is_some_and(|outline| {
+            let around = 2.0 * ((outline[2] - outline[0]) + (outline[3] - outline[1]));
+            let covered = (outline[2].min(pads[2]) - outline[0].max(pads[0])).max(0.0)
+                * (outline[3].min(pads[3]) - outline[1].max(pads[1])).max(0.0);
+            length >= 0.75 * around && covered < 0.5 * size[0] * size[1]
+        })
+    })
+}
+
+/// Whether a row of four contacts gives a courtless footprint its pads'
+/// box as its body (`pads_in_pin_rows`'s `drawn`): it draws a part, and
+/// no fabrication outline says the part is smaller than that box.
+pub(super) fn contact_row_body(footprint: &Expr) -> bool {
+    draws_part(footprint) && !outline_smaller_than_pads(footprint)
+}
+
 /// `pads_in_pin_rows` of a footprint's pads: without a courtyard it then
 /// blocks with the whole box of its pads (`tuning.solid_pin_rows`).
 pub fn footprint_pads_in_pin_rows(footprint: &Expr) -> bool {
@@ -101,7 +185,7 @@ pub fn footprint_pads_in_pin_rows(footprint: &Expr) -> bool {
         .filter_map(|pad| form_at(pad).ok())
         .map(|at| [at[0], at[1]])
         .collect();
-    pads_in_pin_rows(&centers, draws_part(footprint))
+    pads_in_pin_rows(&centers, contact_row_body(footprint))
 }
 
 /// The courtyard (own frame) as horizontal strips, one per span between

@@ -132,16 +132,31 @@ RULES = [
     ("half in rows", lambda pads, rows, longest, drawn: pads >= 4 and rows >= 0.5 * pads),
     ("main, or a row of 3", lambda pads, rows, longest, drawn: longest >= 3),
     ("main, or a row of 4", lambda pads, rows, longest, drawn: longest >= 4 or main_rule(pads, rows, longest, drawn)),
-    ("main, or a row of 4 where a part is drawn (the rule)",
+    ("main, or a row of 4 where a part is drawn",
      lambda pads, rows, longest, drawn: (drawn and longest >= 4) or main_rule(pads, rows, longest, drawn)),
+    ("main, or a row of 4 where a part is drawn, by its fabrication outline no smaller than its pads (the rule)",
+     lambda pads, rows, longest, drawn: (drawn == 2 and longest >= 4) or main_rule(pads, rows, longest, drawn)),
     ("main, or a row of 5", lambda pads, rows, longest, drawn: longest >= 5 or main_rule(pads, rows, longest, drawn)),
     ("every footprint of 4 pads or more", lambda pads, rows, longest, drawn: pads >= 4),
 ]
 
 
 def drawn(host):
-    """`draws_part`: a graphic on a fabrication, silkscreen, drawing or user layer."""
-    return any(layer.endswith((".Fab", ".SilkS", ".User")) or layer.startswith("User.") for layer in host["layers"])
+    """0: the footprint draws no part (`draws_part`: no graphic on a
+    fabrication, silkscreen, drawing or user layer); 1: it does, and a
+    fabrication outline that goes around covers less than half of its
+    pads' box (`outline_smaller_than_pads`); 2: it does (`contact_row_body`)."""
+    if not any(layer.endswith((".Fab", ".SilkS", ".User")) or layer.startswith("User.") for layer in host["layers"]):
+        return 0
+    pads = host["pad_box"]
+    for side in ("F.Fab", "B.Fab"):
+        layer = host["layers"].get(side)
+        if layer and around(layer):
+            box = layer["box"]
+            covered = max(0, min(box[2], pads[2]) - max(box[0], pads[0])) * max(0, min(box[3], pads[3]) - max(box[1], pads[1]))
+            if covered < 0.5 * area(pads):
+                return 1
+    return 2
 
 
 def rules(hosts):

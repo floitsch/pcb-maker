@@ -185,15 +185,17 @@ change the board before it is lowered.
   fabrication, silkscreen or drawing layer (a card socket's or a
   shielded connector's contacts, with its shell's lugs and pegs around
   them; a castellated joint between boards is pads alone and has no
-  part). A key switch or a
+  part), unless a fabrication outline that goes around says the part
+  covers less than half of the pads' box (a jog switch beside its
+  header's row; `contact_row_body`). A key switch or a
   hot-swap socket has neither, and its key's diode may sit between its
   pads. Designers' boards say the same
   ([experiments/courtless-body.md](experiments/courtless-body.md)): of
-  654 courtless footprints with a body by this rule, 18 hold another
+  651 courtless footprints with a body by this rule, 16 hold another
   part inside their pads' box on their side; 348 key switches hold one, and
   none of those has such a row. A fabrication or silkscreen outline is not used
-  as the body: a third of the key switches that draw one hold a part
-  inside it. A footprint of pads only that frames other parts (a
+  as the body: few courtless footprints draw one that goes around, and
+  a third of the key switches that do hold a part inside it. A footprint of pads only that frames other parts (a
   carrier's outline) is declared with `hollow` in constraints.json.
   Two courtless parts keep the boxes of their pads and outlines apart
   (`Component::courtless`) unless one is at most a quarter of the other

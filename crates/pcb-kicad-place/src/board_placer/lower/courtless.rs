@@ -46,41 +46,6 @@ mod tests {
         }))
     }
 
-    /// The length a graphic draws (a circle's or a rectangle's whole
-    /// line): against its layer's box it says whether the layer's
-    /// graphics go around the part.
-    fn drawn_length(child: &Expr) -> f64 {
-        let closed = |points: &[[f64; 2]], close: bool| {
-            let mut length: f64 = points
-                .windows(2)
-                .map(|pair| distance_squared(pair[0], pair[1]).sqrt())
-                .sum();
-            if close && points.len() > 2 {
-                length += distance_squared(points[points.len() - 1], points[0]).sqrt();
-            }
-            length
-        };
-        match child.head() {
-            Some("fp_rect") => match (form_xy(child, "start"), form_xy(child, "end")) {
-                (Ok(start), Ok(end)) => {
-                    2.0 * ((end[0] - start[0]).abs() + (end[1] - start[1]).abs())
-                }
-                _ => 0.0,
-            },
-            Some("fp_circle") => match (form_xy(child, "center"), form_xy(child, "end")) {
-                (Ok(center), Ok(end)) => {
-                    2.0 * std::f64::consts::PI * distance_squared(center, end).sqrt()
-                }
-                _ => 0.0,
-            },
-            Some("fp_line" | "fp_arc") => {
-                closed(&outline::outline_points(child).unwrap_or_default(), false)
-            }
-            Some("fp_poly") => closed(&outline::pts_points(child).unwrap_or_default(), true),
-            _ => 0.0,
-        }
-    }
-
     /// The census behind the rule: a JSON line per footprint without a
     /// courtyard of every board of `PCB_COURTLESS_CENSUS` (a tasks file,
     /// or a text file of `name<TAB>board path` lines) into
@@ -185,7 +150,7 @@ mod tests {
                     through,
                     pads: pads.len(),
                     netted: pads.iter().filter(|pad| pad.3.is_some()).count(),
-                    pin_rows: pads_in_pin_rows(&centers, draws_part(footprint)),
+                    pin_rows: pads_in_pin_rows(&centers, contact_row_body(footprint)),
                     centers,
                     pad_box: pads.iter().fold(None, |all, pad| union(all, pad.0)),
                     part_box: part_box(footprint).ok().flatten(),

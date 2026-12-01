@@ -3,7 +3,7 @@
 //! Parts a layout put inside a footprint that has no courtyard and no
 //! rows of pins. The placer gives a footprint without a courtyard the
 //! box of its pads as its body where its pads stand in rows of pins or
-//! hold a row of four contacts and a part is drawn (a QFP, a header, a
+//! hold a row of four contacts of a part drawn that large (a QFP, a header, a
 //! card socket, a shielded connector; `footprint_pads_in_pin_rows`);
 //! any other keeps
 //! other parts off its copper and holes only (a keyboard's hotswap

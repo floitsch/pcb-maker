@@ -1261,6 +1261,42 @@ fn pads_in_rows_of_pins_mean_a_body_fills_their_box() {
 }
 
 #[test]
+fn a_contact_row_gives_a_body_where_a_part_is_drawn_as_large_as_its_pads() {
+    let footprint = |graphics: &str| {
+        let pads: String = (0..5)
+            .map(|i| {
+                format!(
+                    r#"(pad "{i}" smd rect (at {} -6) (size 0.6 1) (layers "F.Cu"))"#,
+                    i as f64 * 1.1
+                )
+            })
+            .collect();
+        parse(&format!(
+            r#"(footprint "lib:Socket" (layer "F.Cu") (at 0 0) {graphics} {pads}
+              (pad "S1" smd rect (at -8 6) (size 1 1) (layers "F.Cu"))
+              (pad "S2" smd rect (at 12 6) (size 1 1) (layers "F.Cu")))"#
+        ))
+        .unwrap()
+    };
+    // Pads alone (a joint between boards): no part, no body.
+    assert!(!footprint_pads_in_pin_rows(&footprint("")));
+    // A silkscreen line: a part is drawn.
+    let silk = r#"(fp_line (start -8 -7) (end 12 -7) (layer "F.SilkS"))"#;
+    assert!(footprint_pads_in_pin_rows(&footprint(silk)));
+    // A fabrication outline as large as the pads' box: the same.
+    let large = r#"(fp_rect (start -8 -6) (end 12 6) (layer "F.Fab"))"#;
+    assert!(footprint_pads_in_pin_rows(&footprint(large)));
+    // One that goes around a part far smaller than the pads' box (a jog
+    // switch beside its header's row): the outline is the part.
+    let small = r#"(fp_rect (start 0 -2) (end 6 4) (layer "F.Fab"))"#;
+    assert!(!footprint_pads_in_pin_rows(&footprint(small)));
+    // A mark that goes around nothing says nothing of the part's size.
+    let mark = r#"(fp_line (start 0 0) (end 1 0) (layer "F.Fab"))
+        (fp_line (start 5 4) (end 6 4) (layer "F.Fab"))"#;
+    assert!(footprint_pads_in_pin_rows(&footprint(mark)));
+}
+
+#[test]
 fn a_courtyard_less_quad_blocks_inside_its_pad_ring() {
     // hackrf's LQFP without a courtyard: 4 x 6 pads of 0.5 mm pitch on
     // a 10 mm ring, and an SOT-23-sized part with a courtyard.
