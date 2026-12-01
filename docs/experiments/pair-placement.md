@@ -220,7 +220,10 @@ seed; the two seeds here differ by 27 and 38 in opposite directions.
 Seed 101 per board: Batch_1 106 -> 114, glasgow 68 -> 71, OpenRX 71 ->
 71, power 8 -> 4, RP2040_base 5 -> 36, protoesp 1 -> 1, WLED_Matrix 1 ->
 1, the other seven 0 -> 0. RP2040_base carries the seed (no rows on it:
-the weight alone); RP2040SEED201.
+the weight alone); at seed 201, run alone on four threads, it went 1 -> 5:
+worse at each of its three seeds (11 -> 48), the one board where the
+weight costs connections every time. Its six pairs are 14 % shorter
+placed at seed 1 (251 -> 216 mm); what they displace was not looked at.
 
 Seed 1 per board: Batch_1 127 -> 111, glasgow 65 -> 52, OpenRX 70 -> 70,
 power 17 -> 15, RP2040_base 5 -> 7, protoesp 1 -> 2, WLED_Matrix 0 -> 1
@@ -279,8 +282,9 @@ against 6); none of their three links couples, and `POWER/GAS_SENSE`
 
 ## Not verified, and what is open
 
-- The subset has one whole seed and a part of a second (the machine was
-  shared four ways); the brief asked for three.
+- The subset has two seeds of its 14 touched boards (the machine was
+  shared four ways); the brief asked for three. RP2040_base loses at
+  each seed it ran.
 - The short tier has one seed for its five touched boards.
 - No TMDS pair of the tester's board couples; with pairs requested that
   board loses connections. The links' cost on a dense board is the open
