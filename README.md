@@ -22,23 +22,23 @@ Not finished, but already useful.
   harvest](benchmarks/github/README.md)). Reduced to what an agent
   starts from - parts stacked, the designer's placement gone, a
   `constraints.json` of fixed connectors and edges - pcb-maker places
-  and routes **72 of 109** to a clean KiCad verdict under the strict
+  and routes **71 of 109** to a clean KiCad verdict under the strict
   rule (0 unconnected, no copper error beyond what the designer's board
   has at the same place; 70 under the per-type rule) within 1500 s of
-  work each, every board placed from stacked parts (sweep v50, the
-  nightly of 2026-11-30). Per board against the designer's own board
+  work each, every board placed from stacked parts (sweep v51, the
+  nightly of 2026-12-01). Per board against the designer's own board
   (medians): 0.64 times the vias, 0.96 times the track length, 0.90
   times the bends per connection, nothing left open on more than half
   the boards (4 % of the connections open on average), no via in a small
-  SMD pad. Of the 37 that fail, 18 are within five connections and five
+  SMD pad. Of the 38 that fail, 19 are within five connections and five
   errors of clean, 10 leave more than 20 connections open, and 1 have no
   result (1 the panel's 2 boards' parts are mixed: 392 movable parts
   belong to no sub-board). Routed by the same binary on the designer's
   own placement at the layout's routing budget, on all 100 target boards
-  our placement accounts for 54 % of the open connections and our router
-  for 46 % (65 % and 35 % without MegaDrive, whose designer placement
+  our placement accounts for 53 % of the open connections and our router
+  for 47 % (63 % and 37 % without MegaDrive, whose designer placement
   leaves as much open as ours or more)
-  ([results](docs/benchmarks.md#layout-sweep-v50-2026-11-30)).
+  ([results](docs/benchmarks.md#layout-sweep-v51-2026-12-01)).
 - **What a layout handles** besides parts and nets: panels of copies
   (one copy placed and replicated) and panels of different boards, whose
   pieces are found by their necks, mouse-bite rows and V-cuts, each
@@ -386,8 +386,8 @@ boards. [Corpus protocol](docs/benchmarks.md) · [Schematic and mechanical compa
 
 | Sweep | Boards | pcb-maker | Freerouting |
 | --- | --- | --- | --- |
-| Layout from stacked parts and constraints, 1500 s of work (v50, nightly 2026-11-30, main 0aee6b8) | 109 | 72 clean (strict rule 5; 70 per type), 1116 connections open in all (1116 on the 108 boards with a result in v49 too, which left 1209 there), no row cut or killed | - |
-| Routing the designer's placement at the layout's routing budget, 792 s of work (matched designer tier, nightly 2026-11-30) | 109 | 78 clean (strict rule 5; 77 per type), 234 open on the 100 target boards, against 505 of the v50 layout there | - |
+| Layout from stacked parts and constraints, 1500 s of work (v51, nightly 2026-12-01, main 474b0f8) | 109 | 71 clean (strict rule 5; 70 per type), 1115 connections open in all (1115 on the 108 boards with a result in v50 too, which left 1116 there), no row cut or killed | - |
+| Routing the designer's placement at the layout's routing budget, 817.5 s of work (matched designer tier, nightly 2026-12-01) | 109 | 78 clean (strict rule 5; 77 per type), 239 open on the 100 target boards, against 505 of the v51 layout there | - |
 | Layout from stacked parts and constraints, 1500 s of work (v21, x1832, 2026-10-26) | 109 | 56 clean (strict rule 4; 56 per type), 2444 connections open in all (1672 on the 100 boards with a result in the nightly of 2026-10-25 too, which left 1788 there), no row cut or killed | - |
 | Routing the designer's placement at the layout's routing budget, 1143 s of work (matched designer tier x1832, 2026-10-26) | 109 | 62 clean (strict rule 4; 66 per type), 742 open on the 100 target boards, against 1740 of the v21 layout there | - |
 | Layout from stacked parts and constraints, 1500 s of work (v20, x1725, 2026-10-23) | 109 | 53 clean (strict rule 4; 53 per type), 1848 connections open in all (1568 on the 99 boards with a result in v19 too), no row cut or killed | - |
