@@ -104,10 +104,16 @@ starter for a schematic:
 - `near`: each decoupling capacitor (two pins, a supply rail and ground,
   the rail on an IC's supply pin) at the closest supply pin of its IC on a
   placed board; on a board without a placement at a supply pin of the IC
-  the project's schematic draws it nearest to (an IC of the rail drawn
-  without a capacitor takes the extra of one with more capacitors than
-  supply pins on the rail; at an IC its supply pins in turn), else at the
-  rail's supply pins in turn; `max_mm` 1.5 (3 for 4.7 uF and more), or
+  the project's schematic draws it nearest to (an IC drawn in several
+  units is as near as its nearest unit; an IC of the rail drawn without a
+  capacitor takes the extra of one with more capacitors than supply pins
+  on the rail, then an IC with a supply pin still without does; at an IC
+  its supply pins in turn), else at the rail's supply pins in turn. An IC
+  the board marks as not fitted (KiCad's do-not-populate, `dnp` in the
+  footprint's `attr`; "exclude from BOM" or "from position files" alone
+  does not say that) gets no fitted capacitor while a fitted IC has a
+  supply pin on the rail, and the comment names it; a capacitor that is
+  itself not fitted may go to any; `max_mm` 1.5 (3 for 4.7 uF and more), or
   what the two footprints can keep where that is more: the pin's depth in
   its IC's body (a ball inside a grid array), the 0.5 mm bodies keep
   apart, a capacitor's width for each capacitor given the pin before it,

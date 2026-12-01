@@ -293,7 +293,12 @@ puts the same report into `board-layout.json` as `quality`. It covers:
 - `manufacturing.drc`: KiCad's findings by type from a `drc.json`
   beside the board; `null` with `drc_note` ("no DRC run") without one (a designer's project has none);
 - decoupling capacitor distance to every IC supply pin, and each
-  capacitor's distance to its nearest supply pin. Decoupling capacitors
+  capacitor's distance to its nearest supply pin. Parts marked
+  do-not-populate (`dnp`) count on neither side. A supply pin is one whose
+  pad carries a power pin type or whose net is named like a rail, so a
+  board whose pads carry no pin types (one written by a script) has fewer
+  of them than the same design imported from its schematic: compare two
+  boards' shares only where `supply_pins` and `capacitors` agree. Decoupling capacitors
   are those of at most 1 uF between a rail and ground; a regulator's
   pins (an IC of at most eight pads on two rails or more, an LDO's input
   and output) count its rails' bulk capacitors too, whatever their

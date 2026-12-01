@@ -181,11 +181,13 @@ fn read_sheets(output: &Path, root: PathBuf) -> Result<BTreeMap<PathBuf, Sheet>,
     Ok(sheets)
 }
 
-/// Positions of uniquely located symbols in the board's schematic hierarchy.
+/// Where the board's schematic hierarchy draws each symbol: its sheet
+/// instance and position, one for each unit of a symbol drawn in several
+/// (an FPGA's banks, a USB bridge's supply unit), in the order found.
 pub(crate) fn schematic_positions(
     directory: &Path,
     board_id: &str,
-) -> BTreeMap<String, (String, [f64; 2])> {
+) -> BTreeMap<String, Vec<(String, [f64; 2])>> {
     let Ok(directory) = fs::canonicalize(directory) else {
         return BTreeMap::new();
     };
@@ -199,7 +201,7 @@ pub(crate) fn schematic_positions(
         return BTreeMap::new();
     };
     let root_id = form_atom(&root_sheet.document, "uuid", 1).map(str::to_owned);
-    let mut positions = BTreeMap::new();
+    let mut positions: BTreeMap<String, Vec<(String, [f64; 2])>> = BTreeMap::new();
     for (file, sheet) in sheets {
         let instances: BTreeSet<_> = sheet
             .paths
@@ -233,21 +235,14 @@ pub(crate) fn schematic_positions(
                     continue;
                 }
                 let position = (format!("{}\n{instance}", file.display()), at);
-                positions
-                    .entry(reference.to_owned())
-                    .and_modify(|seen: &mut Option<_>| {
-                        if seen.as_ref() != Some(&position) {
-                            *seen = None;
-                        }
-                    })
-                    .or_insert(Some(position));
+                let seen = positions.entry(reference.to_owned()).or_default();
+                if !seen.contains(&position) {
+                    seen.push(position);
+                }
             }
         }
     }
     positions
-        .into_iter()
-        .filter_map(|(reference, position)| Some((reference, position?)))
-        .collect()
 }
 
 fn property<'a>(form: &'a Expr, name: &str) -> Option<&'a str> {

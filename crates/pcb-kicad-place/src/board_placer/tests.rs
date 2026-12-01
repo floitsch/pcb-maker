@@ -1722,6 +1722,84 @@ fn a_decoupling_capacitor_is_near_every_supply_pin_of_its_rail_with_decoupling_n
 }
 
 #[test]
+fn a_fitted_capacitor_is_not_pulled_to_an_ic_that_is_not_fitted() {
+    // U1 fitted, U2 marked DNP, both on +3V3; C1 (fitted) lies at U2 and
+    // C2 is itself DNP. C1's only candidate is U1; C2 keeps both; the
+    // report has no row that says the empty U2 lacks a capacitor. With
+    // U1 not fitted either, C1 has both again: the footprint needs a seat.
+    let ic = |reference: &str, x: f64, attr: &str| {
+        format!(
+            r#"(footprint "SOIC" (layer "F.Cu") (at {x} 10) (property "Reference" "{reference}") {attr}
+            (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -1.5 0) (size 0.3 0.8) (layers "F.Cu") (net 1 "+3V3") (pintype "power_in"))
+            (pad "2" smd rect (at 1.5 0) (size 0.3 0.8) (layers "F.Cu") (net 2 "GND"))
+            (pad "3" smd rect (at 0 1.5) (size 0.8 0.3) (layers "F.Cu") (net 3 "A")))"#
+        )
+    };
+    let capacitor = |reference: &str, y: f64, attr: &str| {
+        format!(
+            r#"(footprint "C_0402" (layer "F.Cu") (at 35 {y}) (property "Reference" "{reference}")
+            (property "Value" "100n") {attr}
+            (fp_rect (start -0.9 -0.5) (end 0.9 0.5) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "GND"))
+            (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "+3V3")))"#
+        )
+    };
+    let dnp = "(attr smd exclude_from_pos_files dnp)";
+    let board = |first: &str| {
+        format!(
+            r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 40) (layer "Edge.Cuts"))
+        {} {} {} {})"#,
+            ic("U1", 10.0, first),
+            ic("U2", 40.0, dnp),
+            capacitor("C1", 10.0, "(attr smd)"),
+            capacitor("C2", 12.0, dnp),
+        )
+    };
+    let candidates = |text: &str| -> Vec<(String, Vec<String>)> {
+        let pcb = parse(text).unwrap();
+        let lowered = lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap();
+        decoupling_seats(&lowered, &lowered.problem.poses)
+            .iter()
+            .map(|seat| {
+                (
+                    seat.part.clone(),
+                    seat.candidates
+                        .iter()
+                        .map(|pin| pin.pin_of.clone())
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    let both = vec!["U1:1".to_string(), "U2:1".to_string()];
+    assert_eq!(
+        candidates(&board("(attr smd)")),
+        vec![
+            ("C1".to_string(), vec!["U1:1".to_string()]),
+            ("C2".to_string(), both.clone()),
+        ]
+    );
+    let pcb = parse(&board("(attr smd)")).unwrap();
+    let lowered = lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap();
+    let seats = decoupling_seats(&lowered, &lowered.problem.poses);
+    let fitted_only: Vec<_> = seats
+        .iter()
+        .filter(|seat| seat.part == "C1")
+        .cloned()
+        .collect();
+    let rows = decoupling_at_ics(&fitted_only);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].ic.as_str(), rows[0].capacitors), ("U1", 1));
+    assert_eq!(
+        candidates(&board(dnp)),
+        vec![("C1".to_string(), both.clone()), ("C2".to_string(), both)]
+    );
+}
+
+#[test]
 fn the_decoupling_report_names_each_capacitors_nearest_pin_and_the_ic_without_one() {
     // U1 and U2 on +3V3, C1 and C2 on it, both lying at U1: the report
     // gives U1 two capacitors and says U2 has none.
