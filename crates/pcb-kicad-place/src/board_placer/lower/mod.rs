@@ -528,9 +528,7 @@ fn net_weights(
         .zip(&names)
         .map(|(pins, name)| {
             let weight = net_weight(*pins);
-            if keep_short(name) {
-                KEEP_SHORT_WEIGHT * weight
-            } else if pair_nets.contains(*name) {
+            if keep_short(name) || pair_nets.contains(*name) {
                 KEEP_SHORT_WEIGHT * weight
             } else {
                 weight

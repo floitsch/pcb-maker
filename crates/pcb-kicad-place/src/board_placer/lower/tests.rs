@@ -192,6 +192,11 @@ fn a_net_designers_keep_short_weighs_three_times_its_pins_weight() {
     let components = [part(&[0, 1]), part(&[0, 1]), part(&[0, 0, 0])];
     let weights = net_weights(&net_ids, &components, &Default::default());
     assert_eq!(weights, vec![net_weight(5), 3.0 * net_weight(2)]);
+    // So does a net of a differential pair between two parts
+    // (`pair_chain_nets`), whatever its name.
+    let pair_nets = std::collections::BTreeSet::from(["GND".to_string()]);
+    let weights = net_weights(&net_ids, &components, &pair_nets);
+    assert_eq!(weights, vec![3.0 * net_weight(5), 3.0 * net_weight(2)]);
 }
 
 #[test]
