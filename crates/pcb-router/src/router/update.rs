@@ -13,6 +13,7 @@ impl Router {
     /// objects. Returns the number of nets rerouted. Everything else keeps
     /// its copper, occupancy, and history.
     pub fn update(&mut self, board: &Board) -> Result<usize, String> {
+        self.link_probe = None;
         // The nets given up so far are given up on the new board too.
         let board = self.with_releases(board);
         let (board, neck_of, class_rules) = Self::with_neck_classes(&board, &self.config);

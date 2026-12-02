@@ -889,10 +889,11 @@ fn a_link_is_a_net_with_launches_and_the_pairs_nets_end_beside_its_run() {
 fn a_link_given_up_gives_the_pairs_nets_their_pads_back() {
     use pcb_router::GiveUp;
     let (lowered_board, config) = lowered();
-    // Off by default: the plan offers no link to give up.
+    // Off by default: the plan offers its links to the link probe before
+    // the route only.
     let mut board = lowered_board.clone();
     plan_pairs(&mut board, &config);
-    assert!(board.attachment.give_up.is_none());
+    assert!(board.attachment.give_up.is_some() && board.attachment.give_up_in_probe_only);
     let config = KiCadBoardRouterConfig {
         diff_pair_give_up: Some(true),
         ..config
@@ -900,7 +901,7 @@ fn a_link_given_up_gives_the_pairs_nets_their_pads_back() {
     let mut board = lowered_board.clone();
     plan_pairs(&mut board, &config);
     let plan = plan_of(&board).unwrap();
-    assert!(board.attachment.give_up.is_some());
+    assert!(board.attachment.give_up.is_some() && !board.attachment.give_up_in_probe_only);
     let link = plan.links[0].net;
     assert!(plan.optional(link));
     assert!(!plan.optional(plan.pairs[0].positive));

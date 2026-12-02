@@ -434,6 +434,8 @@ impl Router {
             repair_failed: Vec::new(),
             open_reasons: Vec::new(),
             released: Vec::new(),
+            link_probe: None,
+            link_probe_seconds: 0.0,
             probe_shapes: Arc::default(),
             mem_token: Default::default(),
             _lattice_user: LatticeUser::new((cells * board.layer_count, cells)),

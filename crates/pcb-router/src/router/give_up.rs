@@ -150,6 +150,41 @@ impl GiveUpRecord {
     }
 }
 
+/// The link probe: a fresh router's negotiation with every optional net
+/// (`GiveUp::optional`: the pairs' links as planned) is at first a probe
+/// that names the nets without a path or without room (`GiveUpRule`, as
+/// in the route). Where the rule gives nets up after the first iteration,
+/// the route starts again from the router as it was before the probe,
+/// without them: the nets they stood in for are ordinary nets from the
+/// first round, where a net given up in the route joins a negotiation
+/// whose other nets have settled around it. A probe that gives nothing up
+/// is the route's own beginning and costs nothing. docs/router.md,
+/// "Giving up on a link".
+#[derive(Clone)]
+pub(super) struct LinkProbe {
+    /// The router before the negotiation (`saved_without`, its history
+    /// empty).
+    pristine: Router,
+    /// `Router::iterations` when the probe began, and when the price of
+    /// sharing first reached the rule's (`GiveUpRule::min_present`).
+    began: usize,
+    counted_from: Option<usize>,
+    /// The work (`negotiation_used`) when it began.
+    used_before: f64,
+}
+
+/// What a round means for the link probe (`Router::link_probe_round`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ProbeRound {
+    /// The probe goes on, or there is none.
+    Open,
+    /// The probe is over and the negotiation goes on as the route.
+    Over,
+    /// The router is back before the probe, without the nets given up:
+    /// the negotiation starts again.
+    Restart,
+}
+
 /// A net the negotiation gave up (`Diagnostics::released`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleasedNet {
@@ -178,6 +213,9 @@ impl Router {
         let Some(give_up) = self.board.attachment.give_up.clone() else {
             return;
         };
+        if self.board.attachment.give_up_in_probe_only && self.link_probe.is_none() {
+            return;
+        }
         let rule = self.config.give_up;
         let mut going = Vec::new();
         for &net in order {
@@ -211,6 +249,165 @@ impl Router {
             }
         }
         self.last_conflicted = conflicted.clone();
+    }
+
+    /// Begins the link probe where a fresh router has optional nets to
+    /// route (`LinkProbe`).
+    pub(super) fn begin_link_probe(&mut self) {
+        if self.iterations > 0 || self.link_probe.is_some() {
+            return;
+        }
+        let Some(give_up) = self.board.attachment.give_up.clone() else {
+            return;
+        };
+        let any = (0..self.nets.len()).any(|net| {
+            let state = &self.nets[net];
+            state.routable && !state.released && give_up.optional(net as NetId)
+        });
+        if !any {
+            return;
+        }
+        let pristine = self.saved_without(true);
+        self.link_probe = Some(Box::new(LinkProbe {
+            pristine,
+            began: self.iterations,
+            counted_from: None,
+            used_before: self.negotiation_used(),
+        }));
+    }
+
+    /// After `give_up_round` in the link probe (`LinkProbe`), at the price
+    /// of sharing `present`: the probe ends with the first round at the
+    /// rule's price (`GiveUpRule::min_present`) in which every optional
+    /// net still standing is settled, and at the latest `max_rounds`
+    /// rounds after that price was reached (a net unsettled then was
+    /// settled in between: the rule lets it stand, and so does the probe).
+    /// Where nets went after the probe's first iteration and `afford`
+    /// holds, the router goes back before the probe without them
+    /// (`restart_without`); a net that went with the first iteration (no
+    /// path) left the nets it stood in for a negotiation of one round at
+    /// the lowest price, the dearest round to route again.
+    pub(super) fn link_probe_round(&mut self, present: f32, afford: bool) -> ProbeRound {
+        let Some(probe) = self.link_probe.as_mut() else {
+            return ProbeRound::Open;
+        };
+        let rule = self.config.give_up;
+        if present < rule.min_present {
+            return ProbeRound::Open;
+        }
+        let iterations = self.iterations;
+        let counted_from = *probe.counted_from.get_or_insert(iterations);
+        let (began, used_before) = (probe.began, probe.used_before);
+        let Some(give_up) = self.board.attachment.give_up.clone() else {
+            self.link_probe = None;
+            return ProbeRound::Over;
+        };
+        let unsettled = (0..self.nets.len()).any(|net| {
+            let state = &self.nets[net];
+            state.routable
+                && !state.released
+                && give_up.optional(net as NetId)
+                && (!state.complete || !self.conflicts(net as NetId).is_empty())
+        });
+        if unsettled && iterations < counted_from + rule.max_rounds {
+            return ProbeRound::Open;
+        }
+        let late = self
+            .released
+            .iter()
+            .filter(|entry| entry.iteration > began + 1)
+            .count();
+        let Some(probe) = self.link_probe.take() else {
+            return ProbeRound::Over;
+        };
+        let spent = self.negotiation_used() - used_before;
+        if late == 0 || !afford {
+            if self.config.verbose || negotiate::link_trace() {
+                eprintln!(
+                    "link probe: over after iteration {iterations} ({:.1} s of work); {}",
+                    spent,
+                    if late == 0 {
+                        "no link went after its first round: the route goes on from it"
+                    } else {
+                        "the route has not the probe's work left to start again: it goes on from it"
+                    }
+                );
+            }
+            return ProbeRound::Over;
+        }
+        let records = self.released.clone();
+        if self.config.verbose || negotiate::link_trace() {
+            eprintln!(
+                "link probe: {} links given up in {iterations} iterations ({late} after the first, {:.1} s of work): the route starts again without them",
+                records.len(),
+                spent
+            );
+        }
+        self.restart_without(probe.pristine, give_up.as_ref(), records);
+        self.link_probe_seconds += spent;
+        ProbeRound::Restart
+    }
+
+    /// The link probe ends with the negotiation (`conflict_free`, stalled,
+    /// out of work) unless a caller's probe only pauses it (`in_probe`:
+    /// its `resume` goes on); a router that finishes or takes another
+    /// board has none (`finish_polished`, `update`).
+    pub(super) fn end_link_probe(&mut self) {
+        if !self.in_probe {
+            self.link_probe = None;
+        }
+    }
+
+    /// Goes back to `pristine` (this router before its negotiation,
+    /// `LinkProbe`) with the nets of `records` given up from the start:
+    /// the work done stays done, the history is empty again, the nets are
+    /// given up as `release` does it (the nets they stood in for
+    /// rewritten, what was planned for them off the board, the maps built
+    /// again) and keep their records.
+    fn restart_without(
+        &mut self,
+        pristine: Router,
+        give_up: &dyn GiveUp,
+        records: Vec<ReleasedNet>,
+    ) {
+        let scratch = std::mem::take(&mut self.scratch);
+        let spare_scratches = std::mem::take(&mut self.spare_scratches);
+        let profile = std::mem::take(&mut self.profile);
+        let config = self.config.clone();
+        let frame_hook = self.frame_hook.take();
+        let kept = (
+            self.search_seconds,
+            self.stamp_seconds,
+            self.iterations,
+            self.first_iteration_expansions,
+            self.in_probe,
+            self.link_probe_seconds,
+        );
+        self.restore_without(pristine, true);
+        for map in self.history.iter_mut().chain(&mut self.tile_history) {
+            map.fill(0.0);
+        }
+        self.scratch = scratch;
+        self.spare_scratches = spare_scratches;
+        self.profile = profile;
+        self.config = config;
+        self.frame_hook = frame_hook;
+        (
+            self.search_seconds,
+            self.stamp_seconds,
+            self.iterations,
+            self.first_iteration_expansions,
+            self.in_probe,
+            self.link_probe_seconds,
+        ) = kept;
+        let verbose = std::mem::replace(&mut self.config.verbose, false);
+        let going: Vec<(NetId, &'static str)> = records
+            .iter()
+            .map(|entry| (entry.net, entry.reason))
+            .collect();
+        self.release(give_up, &going);
+        self.config.verbose = verbose;
+        self.released = records;
     }
 
     /// Gives up `nets` (with their reasons): their copper goes, they are not
@@ -848,6 +1045,103 @@ mod tests {
         assert_ne!(result.status[1], NetStatus::Routed);
         assert_ne!(result.status[1], NetStatus::Trivial);
         assert!(!crosses(&result));
+    }
+
+    /// `wall_board_with_gap` at a gap the link's track passes alone, and
+    /// a net Q of class 0 with a pad on each side of the wall: the link
+    /// and Q have not both room in the gap, P and Q have.
+    fn contested_board() -> Board {
+        let mut board = wall_board_with_gap(true, 1.7);
+        for (x, label) in [(3.0, "Q.0"), (27.0, "Q.1")] {
+            let mut pad = board.obstacles[0].clone();
+            pad.shape = Shape::Circle {
+                center: [x, 4.0],
+                radius: 0.3,
+            };
+            pad.net = Some(2);
+            pad.label = label.into();
+            board.obstacles.push(pad);
+        }
+        let pads = board.obstacles.len();
+        let terminals = vec![
+            pad_terminal(&board, pads - 2, "Q.0"),
+            pad_terminal(&board, pads - 1, "Q.1"),
+        ];
+        board.nets.push(Net {
+            name: "Q".into(),
+            class: 0,
+            terminals,
+        });
+        board
+    }
+
+    /// The link probe (`LinkProbe`): a link that has a path but no room
+    /// beside Q goes after the first iteration, and the route starts again
+    /// from the router as it was before the probe: it is the route of a
+    /// fresh router on the board with the link given up from the start,
+    /// segment for segment, and the probe's work is reported. So it is
+    /// where the links go in the probe only.
+    #[test]
+    fn a_link_without_room_goes_in_the_probe_and_the_route_starts_again() {
+        let rule = GiveUpRule {
+            min_rounds: 2,
+            stall_rounds: 1,
+            pathless_rounds: 1,
+            max_rounds: 4,
+            min_present: 0.0,
+        };
+        let config = Config {
+            give_up: rule,
+            ..config()
+        };
+        let segments = |result: &RoutingResult| -> Vec<Vec<([f64; 2], [f64; 2])>> {
+            result
+                .routes
+                .iter()
+                .map(|route| {
+                    route
+                        .segments
+                        .iter()
+                        .map(|segment| (segment.start, segment.end))
+                        .collect()
+                })
+                .collect()
+        };
+        let mut routes = Vec::new();
+        for probe_only in [false, true] {
+            let mut board = contested_board();
+            board.attachment.give_up_in_probe_only = probe_only;
+            let mut router = Router::new(&board, &config);
+            let result = router.run_in_place();
+            assert_eq!(result.diagnostics.released.len(), 1);
+            let released = &result.diagnostics.released[0];
+            assert_eq!((released.net, released.reason), (1, NO_ROOM));
+            assert!(released.iteration > 1);
+            assert!(result.diagnostics.link_probe_seconds > 0.0);
+            assert_eq!(result.status[0], NetStatus::Routed);
+            assert_eq!(result.status[2], NetStatus::Routed);
+            assert!(router.link_probe.is_none());
+            routes.push(segments(&result));
+        }
+        assert_eq!(routes[0], routes[1]);
+        // The link given up from the start: P between its pads, the link
+        // without terminals.
+        let mut board = contested_board();
+        board.attachment = Default::default();
+        board.nets[0].terminals.remove(1);
+        board.merged_pads.clear();
+        board.terminal_copper.clear();
+        board.nets[1].terminals.clear();
+        let result = Router::new(&board, &config).run();
+        assert_eq!(result.diagnostics.link_probe_seconds, 0.0);
+        assert_eq!(segments(&result)[0], routes[0][0]);
+        assert_eq!(segments(&result)[2], routes[0][2]);
+        // A link that goes with the first iteration (no path) starts
+        // nothing again.
+        let board = wall_board(true);
+        let result = Router::new(&board, &config).run();
+        assert_eq!(result.diagnostics.released.len(), 1);
+        assert_eq!(result.diagnostics.link_probe_seconds, 0.0);
     }
 
     fn run(standings: &[Standing], rule: &GiveUpRule) -> Option<(usize, &'static str)> {

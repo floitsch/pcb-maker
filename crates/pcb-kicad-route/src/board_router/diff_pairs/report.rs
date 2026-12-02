@@ -64,6 +64,12 @@ pub struct KiCadDiffPairs {
     /// path".
     #[serde(default)]
     pub given_up: usize,
+    /// The work of the link probe before the route, in seconds, where
+    /// links went in it and the route started again without them
+    /// (docs/router.md, "Giving up on a link"): their pairs' nets were
+    /// ordinary nets of that route from its first round.
+    #[serde(default, skip_serializing_if = "is_no_seconds")]
+    pub link_probe_seconds: f64,
     /// Stubs routed after the attempt for links whose copper holds but
     /// whose pads' stubs did not reach the run (`repair_stubs`; before
     /// 2026-11-05 such a link fell back: "a pad's stub does not reach the
@@ -206,6 +212,10 @@ pub struct KiCadPairSkew {
 
 fn is_no_count(count: &usize) -> bool {
     *count == 0
+}
+
+fn is_no_seconds(seconds: &f64) -> bool {
+    *seconds == 0.0
 }
 
 /// Reports from before the switch's default by need were made with the

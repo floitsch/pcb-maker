@@ -326,6 +326,10 @@ impl Board {
 pub struct Attachment {
     pub data: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     pub give_up: Option<std::sync::Arc<dyn GiveUp>>,
+    /// Such nets are given up only in the link probe before the route
+    /// (`Router::link_probe_round`: the route then starts without them),
+    /// not in the route itself.
+    pub give_up_in_probe_only: bool,
     /// A coupled run's synthetic net inherits clearance rules from both
     /// original conductors, with each rule's item kinds and layers intact.
     pub clearance_aliases: std::collections::BTreeMap<NetId, [NetId; 2]>,
@@ -348,6 +352,7 @@ impl PartialEq for Attachment {
         }
         same_handle(&self.data, &other.data)
             && same_handle(&self.give_up, &other.give_up)
+            && self.give_up_in_probe_only == other.give_up_in_probe_only
             && self.clearance_aliases == other.clearance_aliases
             && self.verified_pair_track_gaps == other.verified_pair_track_gaps
     }

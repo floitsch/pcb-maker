@@ -4,6 +4,7 @@
 
 //! The negotiation (PathFinder style).
 
+use super::give_up::ProbeRound;
 use super::*;
 
 impl Router {
@@ -14,20 +15,50 @@ impl Router {
     }
 
     /// `negotiate`, with sharing priced at `present` from the start.
-    pub(super) fn negotiate_from(
+    pub(super) fn negotiate_from(&mut self, order: &[NetId], pending: Vec<NetId>, present: f32) {
+        let limits = PassLimits {
+            started: std::time::Instant::now(),
+            expansions_before: self.scratch.expansions,
+            used_before: self.negotiation_used(),
+        };
+        if !self.negotiate_pass(order, pending, present, &limits, false) {
+            return;
+        }
+        // The link probe gave links up (`link_probe_round`): the router is
+        // back before its negotiation without them, and the route begins
+        // as a fresh router's does, within the limits the probe began in.
+        let order = self.routing_order();
+        let started = std::time::Instant::now();
+        self.route_skeletons(&order);
+        self.fix_plane_stubs(&order);
+        self.profile.prepare += started.elapsed().as_secs_f64();
+        let present = self.config.present_factor as f32;
+        self.negotiate_pass(&order, order.clone(), present, &limits, true);
+    }
+
+    /// One negotiation (`negotiate_from`) within `limits`; `restarted`:
+    /// the route after a link probe, which negotiates at least once as a
+    /// fresh router does. Returns whether the link probe asks for the
+    /// route to start again (`ProbeRound::Restart`).
+    fn negotiate_pass(
         &mut self,
         order: &[NetId],
         mut pending: Vec<NetId>,
         present: f32,
-    ) {
-        let started = std::time::Instant::now();
-        let profile_started = started;
+        limits: &PassLimits,
+        restarted: bool,
+    ) -> bool {
+        let PassLimits {
+            started,
+            expansions_before,
+            used_before,
+        } = *limits;
+        let profile_started = std::time::Instant::now();
         // The via reduction negotiates too: its time is its own phase.
         let nested = self.in_via_reduction;
-        let expansions_before = self.scratch.expansions;
         let work_before = self.work_seconds();
-        let used_before = self.negotiation_used();
         let phase_mark = self.phase_mark();
+        let mut restart = false;
         let mut present = present;
         let mut best_conflicted = usize::MAX;
         let mut stalled = 0;
@@ -44,7 +75,10 @@ impl Router {
         // only the result is wanted (PolyKybd left in v16: three trials of
         // 60-200 s each after the deadline, killed at 1800 s). A fresh
         // router still negotiates once: without it there is no board.
-        let finishing = self.iterations > 0 && self.past_wall_deadline();
+        let finishing = self.iterations > 0 && !restarted && self.past_wall_deadline();
+        if !nested && !finishing {
+            self.begin_link_probe();
+        }
         // Why the negotiation ended (`RoutingResult::negotiation_stop`):
         // the iteration cap unless a reason below ends it sooner.
         let mut stop = if finishing {
@@ -139,6 +173,15 @@ impl Router {
                 self.end_iteration(order, iteration, pending.len(), present, started);
             if !nested {
                 self.give_up_round(order, &mut conflicted, present);
+                let afford = self.affords_restart(used_before, expansions_before);
+                match self.link_probe_round(present, afford) {
+                    ProbeRound::Restart => {
+                        restart = true;
+                        stop = "link_probe";
+                        break;
+                    }
+                    ProbeRound::Open | ProbeRound::Over => {}
+                }
             }
             if conflicted.is_empty() {
                 stop = "conflict_free";
@@ -286,10 +329,49 @@ impl Router {
         self.negotiation_seconds = self.work_seconds() - work_before;
         self.present_reached = present;
         if !nested {
+            if !restart {
+                self.end_link_probe();
+            }
             self.negotiation_stop = stop;
             self.profile.negotiation += profile_started.elapsed().as_secs_f64();
             self.phase_charge(0, phase_mark);
         }
+        restart
+    }
+
+    /// Whether the negotiation that began at `used_before` and
+    /// `expansions_before` has the work left to start again after the
+    /// link probe (`link_probe_round`): as much again as it has spent,
+    /// within its own limit and the router's work deadline, and the wall
+    /// deadline not passed. A caller's probe (`in_probe`) is a slice of a
+    /// route its `resume` continues: its limit does not count.
+    fn affords_restart(&self, used_before: f64, expansions_before: u64) -> bool {
+        if self.link_probe.is_none() {
+            return false;
+        }
+        if self
+            .config
+            .deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            return false;
+        }
+        let spent = self.negotiation_used() - used_before;
+        if let Some(limit) = self.config.deadline_work
+            && limit - self.deadline_used() < spent
+        {
+            return false;
+        }
+        if self.in_probe || self.config.negotiation_expansions == 0 {
+            return true;
+        }
+        let limit = self.config.negotiation_expansions as f64 / expansions_per_second();
+        let used = if self.config.limits_count_all {
+            spent
+        } else {
+            (self.scratch.expansions - expansions_before) as f64 / expansions_per_second()
+        };
+        limit - used >= used
     }
 
     /// Routes the rest of the iteration a probe's limit cut and ends it
@@ -464,6 +546,16 @@ impl Router {
                 self.scratch.expansions - expansions_before > self.config.negotiation_expansions
             }
     }
+}
+
+/// What a negotiation's limits count from (`negotiate_from`): its start
+/// on the wall clock and in work. A route started again after the link
+/// probe keeps the probe's.
+#[derive(Clone, Copy)]
+struct PassLimits {
+    started: std::time::Instant,
+    expansions_before: u64,
+    used_before: f64,
 }
 
 /// Whether the pairs' links are traced (`PCB_ROUTER_LINK_TRACE`): per
