@@ -39,6 +39,8 @@ mod hatched_neck;
 mod held_geometry;
 pub use held_geometry::{KiCadHeldPad, KiCadHeldPadShort};
 mod invalid_padstack;
+mod long_chains;
+pub(crate) use long_chains::LINE as LONG_CHAIN_LINE;
 mod mask_opening;
 mod outlines;
 mod parity;
@@ -1755,6 +1757,9 @@ pub struct KiCadRunFacts {
     /// A layout's parts inside the pads of a footprint without a
     /// courtyard, `(part, host)` (`courtless::parts_inside`).
     pub inside_courtless: Vec<(String, String)>,
+    /// A layout's differential pairs through series parts whose two
+    /// ends lie far apart (`long_chains::long_chains`).
+    pub long_pair_chains: Vec<long_chains::LongChain>,
     /// The differential pairs among the routed nets by KiCad's naming
     /// (`project_rules::diff_pair_of`, both nets routed), positive net
     /// first: what a run with `diff_pairs` off leaves as ordinary nets.
@@ -2890,6 +2895,7 @@ impl KiCadRunFacts {
             pin_rows_missed: None,
             pairs_by_name: Vec::new(),
             inside_courtless: Vec::new(),
+            long_pair_chains: Vec::new(),
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -4292,6 +4298,10 @@ fn next_actions(
     actions.extend(skeleton_budget_action(facts));
     actions.extend(pairs_line(facts, &actions));
     actions.extend(courtless::action(&facts.inside_courtless));
+    actions.extend(long_chains::action(
+        &facts.long_pair_chains,
+        &facts.fixed_parts,
+    ));
     actions.extend(
         facts
             .decoupling
@@ -6857,6 +6867,7 @@ pub fn route_facts(
         facts.board_outlines = outlines::of_board(&board, report.as_ref());
         if command == "layout-kicad-board" {
             facts.inside_courtless = courtless::parts_inside(&board);
+            facts.long_pair_chains = long_chains::long_chains(&board);
         }
         facts.outline_waists = outlines::waists_of_board(&board, report.as_ref());
         let project_exists = project.is_file();

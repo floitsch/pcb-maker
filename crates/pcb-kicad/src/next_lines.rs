@@ -171,6 +171,7 @@ fn rank(line: &str) -> Rank {
         || line.starts_with("classes went on layers ")
         || line.starts_with(crate::verdict::PAIRS_LINE)
         || line.starts_with(crate::verdict::COURTLESS_LINE)
+        || line.starts_with(crate::verdict::LONG_CHAIN_LINE)
     {
         return Rank::Quality;
     }
