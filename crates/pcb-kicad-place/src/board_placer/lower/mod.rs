@@ -341,10 +341,7 @@ pub fn lower_placement(
     obstacles::add_copper_graphics(&context, &mut builder)?;
     let marks = obstacles::add_board_marks(&context, &mut builder)?;
     let cutouts = obstacles::add_cutouts(&context, &mut builder);
-    let pair_nets = pair_chain_nets(&builder, config.router_rules.as_deref());
-    report_pair_nets(&pair_nets);
-    builder.problem.net_weights =
-        net_weights(&builder.net_ids, &builder.problem.components, &pair_nets);
+    builder.problem.net_weights = net_weights(&builder.net_ids, &builder.problem.components);
     board_constraints(&context, &mut builder.problem, &marks, cutouts.solid);
     holds::fix_default_parts(&context, &mut builder, &keepouts);
     let first_near = builder.problem.constraints.relations.len();
@@ -458,60 +455,9 @@ pub fn lower_placement(
     })
 }
 
-/// What a net designers keep short counts for in the wire cost, over its
-/// pins' weight (`net_weights`): a net named for it (`keep_short`) and
-/// the nets of a differential pair through series parts (`pair_chain_nets`).
-const KEEP_SHORT_WEIGHT: f64 = 3.0;
-
-/// The nets of the board's differential pairs that pass through series
-/// parts between two parts (`Chain::joins_parts` with `Chain::series`),
-/// every stage of their chains (`pair_rows::chains_of`). Those are the
-/// pairs our placements leave longer than designers do (1.27 of the
-/// designers' length over the sweep, against 0.88 for other small nets);
-/// a pair without series parts is as short as the designers' already
-/// (0.95), and weighing it only moves the board (RP2040_base, whose CAN
-/// buses it pulled about: docs/experiments/pair-placement.md).
-fn pair_chain_nets(
-    builder: &ProblemBuilder,
-    router_rules: Option<&crate::board_router::KiCadBoardRouterConfig>,
-) -> std::collections::BTreeSet<String> {
-    let footprints = &builder.footprints;
-    super::pair_rows::chains_of(
-        builder
-            .references
-            .iter()
-            .zip(&footprints.pad_nets)
-            .map(|(reference, pads)| (reference.as_str(), pads.as_slice())),
-        router_rules,
-    )
-    .into_iter()
-    .filter(|chain| chain.joins_parts() && !chain.series.is_empty())
-    .flat_map(|chain| chain.stages.into_iter().flat_map(|stage| stage.nets))
-    .collect()
-}
-
-/// Says once per lowering which pairs are kept short.
-fn report_pair_nets(pair_nets: &std::collections::BTreeSet<String>) {
-    if pair_nets.is_empty() {
-        return;
-    }
-    let names: Vec<&str> = pair_nets.iter().map(String::as_str).collect();
-    let shown = names[..names.len().min(8)].join(", ");
-    eprintln!(
-        "placer: pairs kept short: {} nets of differential pairs through series parts count {KEEP_SHORT_WEIGHT} times in the wire length ({shown}{})",
-        names.len(),
-        if names.len() > 8 { ", ..." } else { "" }
-    );
-}
-
 /// Each net's weight in the placer's wire cost, by id: `net_weight` of its
-/// pins on `components`, `KEEP_SHORT_WEIGHT` times that for a net
-/// designers keep short by its name or as a net of `pair_nets`.
-fn net_weights(
-    net_ids: &BTreeMap<String, usize>,
-    components: &[core::Component],
-    pair_nets: &std::collections::BTreeSet<String>,
-) -> Vec<f64> {
+/// pins on `components`, three times that for a net designers keep short.
+fn net_weights(net_ids: &BTreeMap<String, usize>, components: &[core::Component]) -> Vec<f64> {
     let mut pin_counts = vec![0usize; net_ids.len()];
     for component in components {
         for pin in &component.pins {
@@ -534,8 +480,8 @@ fn net_weights(
         .zip(&names)
         .map(|(pins, name)| {
             let weight = net_weight(*pins);
-            if keep_short(name) || pair_nets.contains(*name) {
-                KEEP_SHORT_WEIGHT * weight
+            if keep_short(name) {
+                3.0 * weight
             } else {
                 weight
             }

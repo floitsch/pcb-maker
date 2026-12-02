@@ -207,18 +207,10 @@ change the board before it is lowered.
 A net's weight in the wirelength is `min(1, 3 / (pins - 1))`
 (`board_placer::net_weight`): 1 up to four pins, 0.16 for a 20-pin rail,
 so that power nets do not collapse the layout. Nets designers keep short
-count three times (`KEEP_SHORT_WEIGHT`): by name (`keep_short`: a token
-for a switch node, feedback, bootstrap, RF or antenna feed, or a crystal
-pin), and the nets of a differential pair that passes through series
-parts (`pair_chain_nets`: every stage of a pair chain with series parts
-that two parts or more carry both lines of, "Pair chains" below), so that
-an FPGA with four pairs through series resistors to a connector ends
-beside it without a brief saying so. Those are the pairs our placements
-left longer than designers do (1.27 of the designers' length, other small
-nets 0.88); pairs without series parts are as short as theirs (0.95) and
-keep the plain weight. Nets named
+count three times (`keep_short`: names with a token for a switch node,
+feedback, bootstrap, RF or antenna feed, or a crystal pin). Nets named
 `unconnected-(...)` pull nothing (`placer_net`). The same weights hold in
-every stage. The log names the pair nets (`placer: pairs kept short`).
+every stage.
 
 ### The board's own texts and silkscreen graphics
 
@@ -333,11 +325,11 @@ of its lines or it leads on to such a stage: two lines that part ways
 behind their resistors are no pair there. Where a line has two candidate
 parts none is taken.
 
-The placer does two things with a chain, both from the netlist alone:
-
-- its nets count three times in the wire length where the chain has
-  series parts and joins parts ("Net weights"), and
-- its series parts are placed as **pair rows**.
+The placer places a chain's series parts as **pair rows**, from the
+netlist alone. It does not weigh the chain's nets: three times the weight
+(the class of the nets designers keep short) was measured and removed
+(docs/experiments/pair-placement.md: it did not bring the tester's FPGA to
+its socket and lengthened the chains at one seed of three).
 
 ### Pair rows
 

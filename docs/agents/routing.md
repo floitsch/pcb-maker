@@ -291,9 +291,7 @@ Entry point and cookbook: [../agents.md](../agents.md).
     series resistors; the nets behind them belong to the pair whatever
     their names, and the router couples them too) become a row of two
     when they share a face and have no authored position or rotation
-    constraints. Such a pair's nets also count three times in the placer's
-    wire length, so the parts at its two ends end close together
-    (stderr: `placer: pairs kept short: ...`). The row runs across their pads at the
+    constraints. The row runs across their pads at the
     pair's track width plus gap where the footprint allows it (else the
     courtyards' width), turned so that each side faces its own nets' far
     pins (the pair's source and destination; any quarter turn where they
