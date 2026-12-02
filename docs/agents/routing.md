@@ -319,8 +319,15 @@ Entry point and cookbook: [../agents.md](../agents.md).
     planar track lengths of simple pairs routed separately. Use those net
     names to scope a KiCad `skew` rule if the electrical brief specifies a
     timing limit. [Skew on separately routed pair members](../router.md#skew-on-separately-routed-pair-members)
+  - A link that cannot be coupled is dropped before the route: the
+    router's first rounds with the pairs are a probe, and where it finds a
+    link no path or no room the route starts again without it, its pair's
+    two nets ordinary nets from the first round (`diff_pairs.given_up`
+    counts them, `diff_pairs.link_probe_seconds` is what the probe cost).
+    Nothing to set.
   - `diff_pair_give_up` (default off; `PCB_ROUTER_DIFF_PAIRS_GIVE_UP=1`
-    where the settings name none): a link the negotiation finds no path
+    where the settings name none) goes on with it in the route: a link the
+    negotiation finds no path
     for, or whose conflicts stop falling once the price of sharing is high,
     is given up there; its pair's two nets route uncoupled from then on,
     in the same attempt, and the hard repair tries the link once more

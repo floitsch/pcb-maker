@@ -1159,13 +1159,36 @@ given up during the negotiation (`router/give_up.rs`;
 because ducktop2's left_io lost 3 of 6 coupled pairs while jetson stayed
 above its unplanned count. The hook is `Attachment::give_up` (`board.rs`).
 
+**The link probe.** Whatever `diff_pair_give_up` says, the first rounds
+of a fresh router's negotiation with links are a probe (`LinkProbe`,
+`link_probe_round`): the rule above names the links without a path (after
+the first round) and without room (eight to sixteen rounds from a price of
+100, about round 22 to 30). The probe ends with the first round at that
+price in which every link still standing is settled, and sixteen rounds
+after the price was reached at the latest. Where links went after the
+first round, the router goes back to what it was before the negotiation
+(`restart_without`: a copy taken then, an empty history), gives those
+links up there and negotiates from round one: their pairs' nets are
+ordinary nets of that route from its first round, where a net given up in
+the route joins a negotiation whose other nets have settled around it.
+A probe that gives nothing up, or only links without a path in its first
+round (their nets join in round two at the lowest price), is the route's
+own beginning and costs nothing; a restart costs the probe's work, which
+stays on the work clock (`diff_pairs.link_probe_seconds` in the report),
+and is taken only where the negotiation has that much work left. A unit
+test shows the restarted route equal, segment for segment, to a fresh
+router's on the board without the link. With `diff_pair_give_up` unset the
+links go in the probe only (`Attachment::give_up_in_probe_only`); with it
+the rule goes on in the route as before.
+
 What a link put on the board goes with it (`GiveUp::dropped_obstacles`,
 `Router::release`): its lead in front of the pads is copper of a net that
 routes no more, its stubs and stubs' ends are copper nobody writes, and
 left standing they walled the pair's own pads and their neighbours in.
 The router takes them off every layer, builds its maps again
 (`rebuild_on_board`, charged to the work clock) and the pair's nets route
-as nets that never were a link, but for starting later. Such a link is not
+as nets that never were a link (in the route itself: but for starting
+later). Such a link is not
 tried again in the hard repair (`retry_released`): its place is the
 others' by then.
 
