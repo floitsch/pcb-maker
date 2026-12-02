@@ -54,11 +54,22 @@ with two or three pads:
 | boards where the pairs do worse than the other nets by 10 % / better | 28 / 14 | |
 
 Main's placements are 12 % shorter than the designers' on ordinary small
-nets and 2 % longer on pairs: designers keep pairs shorter than our
-objective does, by about a sixth relative to other nets. That supports a
-weight above 1 for pair nets and not a large one; the objective already
-has one class of nets designers keep short (by name: switch nodes,
-feedback, crystals) at 3.
+nets and 2 % longer on pairs. Split by what the pair passes through
+(527 pairs between two parts, ours over the designers' length pooled):
+
+| | pairs | ours / designer's | median |
+| --- | ---: | ---: | ---: |
+| through series parts | 67 | 1.27 | 1.23 |
+| without series parts | 460 | 0.95 | 1.00 |
+| by the pads of the largest net: 2 / 3 / 4 and more | 396 / 49 / 82 | 0.97 / 1.13 / 1.05 | |
+
+The pairs our objective leaves long are the ones through series parts
+(1.27 against 0.88 for other nets: they need a factor of 0.7); pairs
+without series parts are within a tenth of the other nets already, and
+the pad count (a bus against a point-to-point pair) tells nothing. So the
+weight is for the chains with series parts; the objective already has one
+class of nets designers keep short (by name: switch nodes, feedback,
+crystals) at 3.
 
 ## What changed
 
@@ -78,8 +89,15 @@ feedback, crystals) at 3.
    switch that let it follow the router's `diff_pairs` is gone
    (`PAIR_ROWS_FOLLOW_DIFF_PAIRS`, `pair_rows_for`).
 4. **The placer's weight** (`board_placer/lower/mod.rs`): the nets of a
-   chain that joins parts count as the nets designers keep short
-   (`KEEP_SHORT_WEIGHT`, 3). On the tester's board at placer seed 1 the
+   chain with series parts that joins parts count as the nets designers
+   keep short (`KEEP_SHORT_WEIGHT`, 3). A first version weighed every
+   pair between two parts; RP2040_base (no rows: its USB parts are fixed,
+   only its two CAN buses move) lost connections at each of three seeds
+   with it (11 -> 48 unconnected), the CAN nets no shorter (129 -> 44, 86
+   -> 110, 69 -> 93 mm) and the opens on nets that have nothing to do with
+   them: the weight moved the board without a gain to show for it, and the
+   census has no gain to ask for there. At 3 the chains of the tester's
+   board come to 0.63 to 0.72 of main's length, the census's factor. On the tester's board at placer seed 1 the
    four TMDS chains' ends were 77 mm apart in sum on main, 75 with the
    rows alone, 61 at a weight of 2 and 60 at 3 (the tester's own board:
    38): the weight moves the FPGA, the value hardly matters between 2
