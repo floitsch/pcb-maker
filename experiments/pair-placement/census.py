@@ -271,6 +271,7 @@ def main():
         row["yardstick"] = [yardstick(parts, pins, pair_nets) for parts in boards]
         for chain in found:
             entry = {"stages": chain["stages"], "series": chain["series"], "ends": chain["ends"],
+                     "pads": max(len(pins.get(net, [])) for stage in chain["stages"] for net in stage),
                      "measures": [measure(parts, pins, chain) for parts in boards]}
             row["chains"].append(entry)
         rows.append(row)

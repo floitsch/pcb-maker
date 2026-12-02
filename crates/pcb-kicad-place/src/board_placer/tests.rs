@@ -3191,6 +3191,31 @@ fn a_pair_row_faces_its_pairs_two_ends() {
     };
     assert_eq!(names(&facing[0].nets[0]), ["TX_P", "TX_N"]);
     assert_eq!(names(&facing[0].nets[1]), ["HDMI_P", "HDMI_N"]);
+    // The chain's four nets count as the nets designers keep short (a
+    // pair through series parts between two parts); a pair without series
+    // parts keeps the plain weight (the same board without C1 and C2's far
+    // side: J2 on the TX nets).
+    for net in ["TX_P", "TX_N", "HDMI_P", "HDMI_N"] {
+        let id = lowered
+            .net_names
+            .iter()
+            .position(|name| name == net)
+            .unwrap();
+        assert_eq!(lowered.problem.net_weights[id], 3.0, "{net}");
+    }
+    let plain = lower_placement(
+        &parse(&board.replace("HDMI_P", "TX_P").replace("HDMI_N", "TX_N")).unwrap(),
+        &KiCadBoardPlacerConfig::default(),
+    )
+    .unwrap();
+    assert!(plain.pair_rows.is_empty());
+    assert!(
+        plain
+            .problem
+            .net_weights
+            .iter()
+            .all(|weight| *weight <= 1.0)
+    );
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

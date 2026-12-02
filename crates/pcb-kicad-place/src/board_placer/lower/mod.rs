@@ -460,12 +460,17 @@ pub fn lower_placement(
 
 /// What a net designers keep short counts for in the wire cost, over its
 /// pins' weight (`net_weights`): a net named for it (`keep_short`) and
-/// the nets of a differential pair between two parts (`pair_chain_nets`).
+/// the nets of a differential pair through series parts (`pair_chain_nets`).
 const KEEP_SHORT_WEIGHT: f64 = 3.0;
 
-/// The nets of the board's differential pairs that join parts (`Chain::
-/// joins_parts`: two parts or more carry both lines), every stage of
-/// their chains through series parts (`pair_rows::chains_of`).
+/// The nets of the board's differential pairs that pass through series
+/// parts between two parts (`Chain::joins_parts` with `Chain::series`),
+/// every stage of their chains (`pair_rows::chains_of`). Those are the
+/// pairs our placements leave longer than designers do (1.27 of the
+/// designers' length over the sweep, against 0.88 for other small nets);
+/// a pair without series parts is as short as the designers' already
+/// (0.95), and weighing it only moves the board (RP2040_base, whose CAN
+/// buses it pulled about: docs/experiments/pair-placement.md).
 fn pair_chain_nets(
     builder: &ProblemBuilder,
     router_rules: Option<&crate::board_router::KiCadBoardRouterConfig>,
@@ -480,7 +485,7 @@ fn pair_chain_nets(
         router_rules,
     )
     .into_iter()
-    .filter(|chain| chain.joins_parts())
+    .filter(|chain| chain.joins_parts() && !chain.series.is_empty())
     .flat_map(|chain| chain.stages.into_iter().flat_map(|stage| stage.nets))
     .collect()
 }
@@ -493,7 +498,7 @@ fn report_pair_nets(pair_nets: &std::collections::BTreeSet<String>) {
     let names: Vec<&str> = pair_nets.iter().map(String::as_str).collect();
     let shown = names[..names.len().min(8)].join(", ");
     eprintln!(
-        "placer: pairs kept short: {} nets of differential pairs between two parts count {KEEP_SHORT_WEIGHT} times in the wire length ({shown}{})",
+        "placer: pairs kept short: {} nets of differential pairs through series parts count {KEEP_SHORT_WEIGHT} times in the wire length ({shown}{})",
         names.len(),
         if names.len() > 8 { ", ..." } else { "" }
     );

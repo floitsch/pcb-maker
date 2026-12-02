@@ -209,10 +209,14 @@ A net's weight in the wirelength is `min(1, 3 / (pins - 1))`
 so that power nets do not collapse the layout. Nets designers keep short
 count three times (`KEEP_SHORT_WEIGHT`): by name (`keep_short`: a token
 for a switch node, feedback, bootstrap, RF or antenna feed, or a crystal
-pin), and the nets of a differential pair between two parts
-(`pair_chain_nets`: every stage of a pair chain that two parts or more
-carry both lines of, "Pair chains" below), so that an FPGA with four
-pairs to a connector ends beside it without a brief saying so. Nets named
+pin), and the nets of a differential pair that passes through series
+parts (`pair_chain_nets`: every stage of a pair chain with series parts
+that two parts or more carry both lines of, "Pair chains" below), so that
+an FPGA with four pairs through series resistors to a connector ends
+beside it without a brief saying so. Those are the pairs our placements
+left longer than designers do (1.27 of the designers' length, other small
+nets 0.88); pairs without series parts are as short as theirs (0.95) and
+keep the plain weight. Nets named
 `unconnected-(...)` pull nothing (`placer_net`). The same weights hold in
 every stage. The log names the pair nets (`placer: pairs kept short`).
 
@@ -331,8 +335,8 @@ parts none is taken.
 
 The placer does two things with a chain, both from the netlist alone:
 
-- its nets count three times in the wire length where the chain joins
-  parts ("Net weights"), and
+- its nets count three times in the wire length where the chain has
+  series parts and joins parts ("Net weights"), and
 - its series parts are placed as **pair rows**.
 
 ### Pair rows
