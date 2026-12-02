@@ -693,8 +693,14 @@ impl<'a> LaunchSearch<'a> {
         };
         let mut stubs = stubs;
         let mut knees = [None; 2];
-        let mut fixed =
-            self.want_fixed && stubs_clear(board, near, pair, stubs, ends, layers) && lead_clear();
+        let mut fixed = self.want_fixed
+            && stubs_clear(board, near, pair, stubs, ends, layers)
+            && self.stubs_clear_of_runs(
+                outward,
+                ends,
+                [&[(stubs[0], ends[0])], &[(stubs[1], ends[1])]],
+            )
+            && lead_clear();
         if !fixed
             && self.bent
             && self.want_fixed
@@ -720,6 +726,40 @@ impl<'a> LaunchSearch<'a> {
             knees,
             crossover: None,
             room: f64::INFINITY,
+        })
+    }
+
+    /// Whether each stub (its `pieces`, per net) keeps the pair's gap from
+    /// what the link writes for the other net at this launch: the jog from
+    /// its stub's end onto its track of the run (`ends_offset` against
+    /// `offset`) and the run's start along `outward`. A stub from between
+    /// the pads arrives from its own side and never comes near them; one
+    /// that passes the other net's end on its way (the run's line beside
+    /// the pads' middle, either net on either side) may, and its copper is
+    /// refused after the route (Sisu's two USB pairs: 0.100 mm between a
+    /// stub and the other net's run where the rule's gap is 0.11 to 0.13).
+    fn stubs_clear_of_runs(
+        &self,
+        outward: Point,
+        ends: [Point; 2],
+        pieces: [&[(Point, Point)]; 2],
+    ) -> bool {
+        let pair = self.pair;
+        let apart = pair.width + pair.gap.min(pair.clearance) - EPSILON;
+        let middle = scale(add(ends[0], ends[1]), 0.5);
+        let e = pair.ends_offset();
+        if e <= EPSILON {
+            return true;
+        }
+        (0..2).all(|polarity| {
+            let other = 1 - polarity;
+            // The other net's track of the run starts beside its end.
+            let run = add(middle, scale(sub(ends[other], middle), self.d / e));
+            let along = add(run, scale(outward, self.reserve));
+            pieces[polarity].iter().all(|&(from, to)| {
+                core::geometry::segment_segment_distance(from, to, ends[other], run) >= apart
+                    && core::geometry::segment_segment_distance(from, to, run, along) >= apart
+            })
         })
     }
 
@@ -794,7 +834,8 @@ impl<'a> LaunchSearch<'a> {
                     b.iter().all(|&(b0, b1)| {
                         core::geometry::segment_segment_distance(a0, a1, b0, b1) >= apart
                     })
-                }) {
+                }) && self.stubs_clear_of_runs(outward, ends, [&a, &b])
+                {
                     return Some(([p.0, n.0], [p.1, n.1]));
                 }
             }
