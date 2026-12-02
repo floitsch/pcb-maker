@@ -373,8 +373,17 @@ pub trait GiveUp: Send + Sync {
     /// The nets that change once every net of `released` is given up (all
     /// of them so far, in the order they went), as they become: their
     /// terminals, and every merged pad and terminal copper of theirs (which
-    /// replace the board's of those nets). The obstacles stay as they are.
+    /// replace the board's of those nets).
     fn released(&self, board: &Board, released: &[NetId]) -> Vec<NetRewrite>;
+    /// The obstacles that were put on the board for the nets of `released`
+    /// alone (a link's lead, its stubs and stubs' ends): given up, they go
+    /// (`Router::release` takes them off every layer and builds its maps
+    /// again), so that the nets they stood in for route as nets that never
+    /// had them. A net with such obstacles is not tried again
+    /// (`Router::retry_released`).
+    fn dropped_obstacles(&self, _released: &[NetId]) -> Vec<usize> {
+        Vec::new()
+    }
     /// The nets `net` stands in for, as they are with it standing again
     /// and every net of `released` (not `net`) given up.
     fn standing(&self, board: &Board, net: NetId, released: &[NetId]) -> Vec<NetRewrite>;

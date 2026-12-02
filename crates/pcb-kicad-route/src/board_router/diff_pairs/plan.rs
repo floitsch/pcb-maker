@@ -54,6 +54,10 @@ pub(super) struct LinkPlan {
     /// end (`plan_pairs`), for the nets as they are with the link given up
     /// (`GiveUp::released`: without it).
     pub runs: [[core::Terminal; 2]; 2],
+    /// The obstacles the link put on the board (its leads, the stubs it
+    /// carries, the stubs' ends, a crossover): they go with it when the
+    /// router gives it up (`GiveUp::dropped_obstacles`).
+    pub obstacles: std::ops::Range<usize>,
 }
 
 impl LinkPlan {

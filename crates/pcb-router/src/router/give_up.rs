@@ -256,7 +256,51 @@ impl Router {
             self.nets[net as usize] = fresh;
             changed.push(net);
         }
+        self.drop_released_obstacles(give_up, &released, &changed);
         changed
+    }
+
+    /// Takes what was put on the board for the nets of `released` alone
+    /// (`GiveUp::dropped_obstacles`) off every layer and builds the maps
+    /// again (`rebuild_on_board`), its work on the work clock: a link's
+    /// lead in front of its pads belongs to a net that routes no more and
+    /// its stubs to copper nobody writes; left standing they wall the
+    /// pair's own pads and their neighbours in. The nets `changed` (and
+    /// those given up) keep their counts.
+    fn drop_released_obstacles(
+        &mut self,
+        give_up: &dyn GiveUp,
+        released: &[NetId],
+        changed: &[NetId],
+    ) {
+        let dropped: Vec<usize> = give_up
+            .dropped_obstacles(released)
+            .into_iter()
+            .filter(|&index| self.board.obstacles[index].layers != 0)
+            .collect();
+        if dropped.is_empty() {
+            return;
+        }
+        for index in dropped {
+            self.board.obstacles[index].layers = 0;
+        }
+        let counts: Vec<(NetId, usize, u64)> = changed
+            .iter()
+            .chain(released)
+            .map(|&net| {
+                let state = &self.nets[net as usize];
+                (net, state.reroutes, state.expansions)
+            })
+            .collect();
+        self.rebuild_on_board();
+        for (net, reroutes, expansions) in counts {
+            let state = &mut self.nets[net as usize];
+            state.reroutes = reroutes;
+            state.expansions = expansions;
+        }
+        let work = (self.build_counts().work_seconds() * expansions_per_second()).round() as u64;
+        self.scratch.expansions += work;
+        super::note_live_expansions(work);
     }
 
     /// In the hard repair, once the nets in conflict are ripped up: each
@@ -288,6 +332,10 @@ impl Router {
         });
         let mut restored = 0;
         for entry in order {
+            // What was planned for it is off the board (`release`).
+            if !give_up.dropped_obstacles(&[entry.net]).is_empty() {
+                continue;
+            }
             if entry.reason == NO_PATH || self.spent(&clock, budget) {
                 if entry.reason != NO_PATH && negotiate::link_trace() {
                     eprintln!(
@@ -435,8 +483,12 @@ impl Router {
             (Some(give_up), false) => {
                 let released: Vec<NetId> = self.released.iter().map(|entry| entry.net).collect();
                 let rewrites = give_up.released(board, &released);
+                let dropped = give_up.dropped_obstacles(&released);
                 let mut board = board.clone();
                 board.rewrite_nets(&rewrites);
+                for index in dropped {
+                    board.obstacles[index].layers = 0;
+                }
                 std::borrow::Cow::Owned(board)
             }
             _ => std::borrow::Cow::Borrowed(board),
@@ -687,6 +739,80 @@ mod tests {
             pitches: vec![0.1],
             ..Config::default()
         }
+    }
+
+    /// `Link`, with copper of its own on the board that goes with it
+    /// (obstacle 8 of `walled_gap_board`).
+    struct LinkWithCopper;
+
+    impl GiveUp for LinkWithCopper {
+        fn optional(&self, net: NetId) -> bool {
+            Link.optional(net)
+        }
+
+        fn released(&self, board: &Board, released: &[NetId]) -> Vec<NetRewrite> {
+            Link.released(board, released)
+        }
+
+        fn standing(&self, board: &Board, net: NetId, released: &[NetId]) -> Vec<NetRewrite> {
+            Link.standing(board, net, released)
+        }
+
+        fn dropped_obstacles(&self, released: &[NetId]) -> Vec<usize> {
+            if released.contains(&1) {
+                vec![8]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    /// `wall_board` with copper of the link's net in the wall's gap (as a
+    /// link's lead stands in front of its pair's pads).
+    fn walled_gap_board(give_up: std::sync::Arc<dyn GiveUp>) -> Board {
+        let mut board = wall_board(false);
+        let mut lead = board.obstacles[4].clone();
+        lead.shape = Shape::Circle {
+            center: [15.0, 10.0],
+            radius: 0.3,
+        };
+        lead.label = "pair launch 1a".into();
+        board.obstacles.push(lead);
+        assert_eq!(board.obstacles.len(), 9);
+        board.attachment.give_up = Some(give_up);
+        board
+    }
+
+    /// What a link put on the board for itself goes with it when it is
+    /// given up (`GiveUp::dropped_obstacles`): its net routes no more, and
+    /// its copper left standing would wall in the nets it stood in for. P
+    /// passes the gap the link's copper stood in; with the copper left (a
+    /// plan that names none) it cannot. Such a link is not tried again.
+    #[test]
+    fn what_a_link_put_on_the_board_goes_with_it() {
+        let board = walled_gap_board(std::sync::Arc::new(Link));
+        let mut router = Router::new(&board, &config());
+        let result = router.run_in_place();
+        assert_eq!(result.diagnostics.released.len(), 1);
+        assert_ne!(result.status[0], NetStatus::Routed);
+
+        let board = walled_gap_board(std::sync::Arc::new(LinkWithCopper));
+        let mut router = Router::new(&board, &config());
+        let work_before = router.scratch.expansions;
+        let result = router.run_in_place();
+        assert_eq!(result.diagnostics.released.len(), 1);
+        assert_eq!(result.status[0], NetStatus::Routed);
+        assert_eq!(router.board.obstacles[8].layers, 0);
+        assert!(router.scratch.expansions > work_before);
+        // The other obstacles are as they were.
+        assert!(
+            router.board.obstacles[..8]
+                .iter()
+                .all(|obstacle| obstacle.layers == 1)
+        );
+        router.released[0].reason = NO_ROOM;
+        assert_eq!(router.retry_released(60.0), 0);
+        assert_eq!(router.released().len(), 1);
     }
 
     /// The link finds no path past the wall: the negotiation gives it up

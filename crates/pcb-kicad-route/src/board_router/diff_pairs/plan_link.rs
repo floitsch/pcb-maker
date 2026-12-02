@@ -112,9 +112,11 @@ pub(super) fn plan_link(
         stub_ends: [[[0.0; 2]; 2]; 2],
         runs: Default::default(),
     };
+    let first_obstacle = board.obstacles.len();
     for (end, found) in [&launch_a, &launch_b].into_iter().enumerate() {
         copper.add_end(board, site, end, found);
     }
+    let obstacles = first_obstacle..board.obstacles.len();
     let fixed = [launch_a.fixed, launch_b.fixed];
     if debug() {
         eprintln!(
@@ -183,6 +185,7 @@ pub(super) fn plan_link(
         knees: [launch_a.knees, launch_b.knees],
         crossovers: [launch_a.crossover, launch_b.crossover],
         runs: runs.map(|end| end.map(|run| run.expect("a run terminal per end and net"))),
+        obstacles,
     });
 }
 

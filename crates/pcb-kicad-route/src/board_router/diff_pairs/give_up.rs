@@ -105,6 +105,14 @@ impl core::GiveUp for PairPlan {
         rewrites
     }
 
+    fn dropped_obstacles(&self, released: &[core::NetId]) -> Vec<usize> {
+        self.links
+            .iter()
+            .filter(|link| released.contains(&link.net))
+            .flat_map(|link| link.obstacles.clone())
+            .collect()
+    }
+
     fn standing(
         &self,
         board: &core::Board,

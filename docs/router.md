@@ -1159,6 +1159,16 @@ given up during the negotiation (`router/give_up.rs`;
 because ducktop2's left_io lost 3 of 6 coupled pairs while jetson stayed
 above its unplanned count. The hook is `Attachment::give_up` (`board.rs`).
 
+What a link put on the board goes with it (`GiveUp::dropped_obstacles`,
+`Router::release`): its lead in front of the pads is copper of a net that
+routes no more, its stubs and stubs' ends are copper nobody writes, and
+left standing they walled the pair's own pads and their neighbours in.
+The router takes them off every layer, builds its maps again
+(`rebuild_on_board`, charged to the work clock) and the pair's nets route
+as nets that never were a link, but for starting later. Such a link is not
+tried again in the hard repair (`retry_released`): its place is the
+others' by then.
+
 ### The layout's own routes
 
 A layout plans pairs only with `diff_pairs` set: every routing stage then
