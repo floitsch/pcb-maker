@@ -201,7 +201,7 @@ What fixing that would take (not started):
    the ladder's probes run already) would name the links in conflict
    beyond a bound; the real route then plans only the others, so that the
    rest are ordinary nets from the first round. Cost: one probe's work
-   per attempt with pairs (about a tenth of an attempt here), and the
+   per attempt with pairs (not measured), and the
    plan must be redone without the dropped links (the launches of the
    kept ones stay).
 2. Or restart the negotiation's prices when links go: the history and the
@@ -245,10 +245,11 @@ fresh (`experiments/keep-arrangement/judge.py`), main -> branch:
 | 201 | 282 -> 289 | 8 -> 7 | 428 -> 433 |
 | pooled | 867 -> 864 | 22 -> 20 | 1116 -> 1103 |
 
-Eleven boards have the same count at every seed (ten of them have no
-chain with series parts free to move and place as main does:
-RP2040_base 5, 5, 1 on both sides, Batch_1, glasgow, OpenRX, protoesp
-and the passing ones). The boards with rows:
+Eleven boards have the same count at every seed (RP2040_base 5, 5, 1 on
+both sides, Batch_1, glasgow, OpenRX, protoesp and six passing ones:
+without a chain with series parts free to move a board gets no weight
+and no row; that they place byte for byte as main does was not checked
+again with this binary). The boards with rows:
 
 | board | seed 1 | seed 101 | seed 201 | strict passes |
 | --- | --- | --- | --- | --- |
