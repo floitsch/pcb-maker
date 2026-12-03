@@ -1566,6 +1566,38 @@ pub fn layout_kicad_board(
         ));
     }
     let moved_against = (prior.as_path(), board_id);
+    // The layout from nothing of this request: on the previous board's
+    // outline where the request does not change it, as the continuation
+    // is (`incremental::from_nothing`).
+    let from_nothing = |config: &KiCadBoardLayoutConfig| -> Result<Once, String> {
+        match incremental::from_nothing(
+            source_directory,
+            board_id,
+            output_directory,
+            config,
+            router_config,
+            prior.as_path(),
+        ) {
+            Some(plan) => {
+                let once = layout_once(
+                    &plan.input,
+                    board_id,
+                    output_directory,
+                    &plan.config,
+                    router_config,
+                );
+                plan.remove();
+                once
+            }
+            None => layout_once(
+                source_directory,
+                board_id,
+                output_directory,
+                config,
+                router_config,
+            ),
+        }
+    };
     let mut config = config.clone();
     let (parity_work, blocked) = reuse::parity_block(
         source_directory,
@@ -1593,14 +1625,7 @@ pub fn layout_kicad_board(
             work_seconds: parity_work,
             compared: None,
         });
-        return layout_once(
-            source_directory,
-            board_id,
-            output_directory,
-            &config,
-            router_config,
-        )
-        .map(Once::done);
+        return from_nothing(&config).map(Once::done);
     }
     match incremental::plan(
         source_directory,
@@ -1677,14 +1702,7 @@ pub fn layout_kicad_board(
                     )
                 })?;
             }
-            let from_nothing = layout_once(
-                source_directory,
-                board_id,
-                output_directory,
-                &config,
-                router_config,
-            )
-            .map(Once::done);
+            let from_nothing = from_nothing(&config).map(Once::done);
             let Some(continued) = contested else {
                 if attempt_directory.exists() && output_directory.is_dir() {
                     let _ = fs::rename(&attempt_directory, output_directory.join("reuse-attempt"));
@@ -1770,24 +1788,10 @@ pub fn layout_kicad_board(
                 skipped.reason.as_deref().unwrap_or_default()
             );
             config.incremental_reuse = Some(skipped);
-            layout_once(
-                source_directory,
-                board_id,
-                output_directory,
-                &config,
-                router_config,
-            )
-            .map(Once::done)
+            from_nothing(&config).map(Once::done)
         }
         // The layout from nothing reports what is wrong with the input.
-        Err(_) => layout_once(
-            source_directory,
-            board_id,
-            output_directory,
-            &config,
-            router_config,
-        )
-        .map(Once::done),
+        Err(_) => from_nothing(&config).map(Once::done),
     }
 }
 

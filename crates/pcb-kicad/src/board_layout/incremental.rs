@@ -493,18 +493,88 @@ fn is_edge_cut(item: &Expr) -> bool {
         && form_atom(item, "layer", 1) == Some("Edge.Cuts")
 }
 
-/// The previous board's outline is the outline where the request gives
-/// none: an `outline` entry that leaves the size to the parts (an import's
-/// starter has `"outline": {}`), or no entry and a board without an
-/// outline. `board` then gets the previous board's Edge.Cuts graphics in
-/// place of its own and the constraints lose the entry (so nothing sizes
-/// the outline again). Returns whether it did.
+/// What the previous board gave the outline (`take_previous_outline`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PreviousOutline {
+    /// Its Edge.Cuts graphics: the request gives no outline.
+    Drawn,
+    /// Its corner: the request gives the size the previous board has.
+    Placed,
+}
+
+impl PreviousOutline {
+    fn why(self) -> &'static str {
+        match self {
+            Self::Drawn => "the constraints give none",
+            Self::Placed => "the constraints give its size, so it stays where it is",
+        }
+    }
+}
+
+/// The box of the previous board's outline, mm.
+fn outline_box(previous: &Expr) -> Option<[f64; 4]> {
+    let loops = crate::outline::board_loops(previous).ok()?;
+    let bounds = loops.outline.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |bounds, point| {
+            [
+                bounds[0].min(point[0]),
+                bounds[1].min(point[1]),
+                bounds[2].max(point[0]),
+                bounds[3].max(point[1]),
+            ]
+        },
+    );
+    bounds
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(bounds)
+}
+
+/// The previous board's outline is the outline where the request does
+/// not change it:
+///
+/// - the request gives none: an `outline` entry that leaves the size to
+///   the parts (an import's starter has `"outline": {}`), or no entry and
+///   a board without an outline. `board` then gets the previous board's
+///   Edge.Cuts graphics in place of its own and the constraints lose the
+///   entry (so nothing sizes the outline again);
+/// - the request gives a size without a corner, and it is the size of the
+///   previous board's outline: the entry gets the previous outline's
+///   corner. (Without it the outline is drawn from the corner of the
+///   input board's outline, an import's, and lies elsewhere under the
+///   previous parts and copper: 3.56 mm to the left on cynthion-hardware,
+///   where the kept connectors then broke the edge clearance.)
+///
+/// Returns which it did.
 pub(super) fn take_previous_outline(
     previous: &Expr,
     board: &mut Expr,
     constraints: &mut Option<KiCadConstraintsSource>,
-) -> bool {
+) -> Option<PreviousOutline> {
     let own = board.children().iter().any(is_edge_cut);
+    if let Some(KiCadConstraintsSource::Inline(constraints)) = constraints
+        && let Some(outline) = &mut constraints.outline
+        && let (Some(width), Some(height), None, None) =
+            (outline.width, outline.height, outline.x, outline.y)
+        && outline.polygon.is_none()
+        && outline.pieces.is_empty()
+    {
+        let bounds = outline_box(previous)?;
+        if (bounds[2] - bounds[0] - width).abs() > 1.0e-3
+            || (bounds[3] - bounds[1] - height).abs() > 1.0e-3
+        {
+            return None;
+        }
+        outline.x = Some(bounds[0]);
+        outline.y = Some(bounds[1]);
+        return Some(PreviousOutline::Placed);
+    }
     let given = match constraints {
         Some(KiCadConstraintsSource::Inline(constraints)) => match &constraints.outline {
             Some(outline) => {
@@ -527,10 +597,10 @@ pub(super) fn take_previous_outline(
         .cloned()
         .collect();
     if given || cuts.is_empty() {
-        return false;
+        return None;
     }
     let Expr::List(items) = board else {
-        return false;
+        return None;
     };
     let at = items.iter().position(is_edge_cut).unwrap_or(items.len());
     items.retain(|item| !is_edge_cut(item));
@@ -539,7 +609,61 @@ pub(super) fn take_previous_outline(
     if let Some(KiCadConstraintsSource::Inline(constraints)) = constraints {
         constraints.outline = None;
     }
-    true
+    Some(PreviousOutline::Drawn)
+}
+
+/// The layout from nothing of a request with `--reuse-routes` (the
+/// previous board was not continued) keeps the previous board's outline
+/// as the continuation does (`take_previous_outline`): a copy of the
+/// project with it, beside the output directory, and the settings to lay
+/// it out with. `None` where the previous board gives the outline nothing
+/// (the request has its own) or the copy cannot be made: the source
+/// project is laid out as it is.
+pub(super) fn from_nothing(
+    source_directory: &Path,
+    board_id: &str,
+    output_directory: &Path,
+    config: &KiCadBoardLayoutConfig,
+    router_config: &KiCadBoardRouterConfig,
+    prior: &Path,
+) -> Option<Plan> {
+    let previous = read_route_reuse(prior).ok()?.board;
+    let board_settings = router_config
+        .with_board_settings(source_directory, board_id)
+        .ok()?;
+    let mut placer_config =
+        layout_placer_config(config, board_settings.as_ref(), source_directory).ok()?;
+    let source_board = source_directory.join(format!("{board_id}.kicad_pcb"));
+    let mut board =
+        crate::canonical_order::parse_board(&fs::read_to_string(source_board).ok()?).ok()?;
+    let kept = take_previous_outline(&previous, &mut board, &mut placer_config.constraints)?;
+    let bounds = outline_box(&previous)?;
+    let name = output_directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "layout".into());
+    let input = output_directory.with_file_name(format!("{name}.reuse-outline"));
+    let _ = fs::remove_dir_all(&input);
+    let staged = copy_directory_tree(source_directory, &input).and_then(|()| {
+        fs::write(
+            input.join(format!("{board_id}.kicad_pcb")),
+            format!("{}\n", encode(&board)),
+        )
+        .map_err(|error| error.to_string())
+    });
+    if staged.is_err() {
+        let _ = fs::remove_dir_all(&input);
+        return None;
+    }
+    eprintln!(
+        "layout: reuse: the layout from nothing keeps the previous board's outline, {:.1} x {:.1} mm ({})",
+        bounds[2] - bounds[0],
+        bounds[3] - bounds[1],
+        kept.why()
+    );
+    let mut config = config.clone();
+    config.placer.constraints = placer_config.constraints;
+    Some(Plan { input, config })
 }
 
 /// `placer_config` without its entries on `"edge": "any"` (`None`: it has
@@ -1064,8 +1188,8 @@ fn plan_in(
         fs::write(&input_board, format!("{}\n", encode(board)))
             .map_err(|error| format!("failed to write the reuse input board: {error}"))
     };
-    let mut rewritten = outline_taken;
-    if outline_taken {
+    let mut rewritten = outline_taken == Some(PreviousOutline::Drawn);
+    if rewritten {
         write(&board)?;
     }
     let edges = match without_any_edges(&placer_config) {
@@ -1076,12 +1200,13 @@ fn plan_in(
         None => BTreeMap::new(),
     };
     let prepared = crate::board_placer::prepare_board(input, board_id, &placer_config, None)?;
-    let outline = outline_taken.then(|| {
+    let outline = outline_taken.map(|kept| {
         let bounds = prepared.lowered.problem.bounds();
         format!(
-            "the previous board's, {:.1} x {:.1} mm (the constraints give none)",
+            "the previous board's, {:.1} x {:.1} mm ({})",
             bounds[2] - bounds[0],
-            bounds[3] - bounds[1]
+            bounds[3] - bounds[1],
+            kept.why()
         )
     });
     // (The board as the placer lowers it: a part the request's `back` or
@@ -1244,7 +1369,7 @@ fn plan_in(
     if rewritten {
         write(&board)?;
     }
-    if outline_taken || !edges.is_empty() {
+    if outline_taken.is_some() || !edges.is_empty() {
         config.placer.constraints = placer_config.constraints.clone();
     }
     config.placer.kept_poses = decision
@@ -1472,7 +1597,11 @@ mod tests {
             let Some(KiCadConstraintsSource::Inline(constraints)) = constraints else {
                 panic!("inline constraints");
             };
-            (taken, encode(&board), constraints.outline.is_some())
+            (
+                taken == Some(PreviousOutline::Drawn),
+                encode(&board),
+                constraints.outline.is_some(),
+            )
         };
         // Sized from the parts: the previous board's, and nothing sizes it.
         let (took, board, entry) = taken(&import, r#"{"version": 1, "outline": {}}"#);
@@ -1481,6 +1610,7 @@ mod tests {
         // A size, a factor or `shrink` is the request's.
         for brief in [
             r#"{"version": 1, "outline": {"width": 40, "height": 30}}"#,
+            r#"{"version": 1, "outline": {"width": 30, "height": 20, "x": 5, "y": 5}}"#,
             r#"{"version": 1, "outline": {"area_factor": 3}}"#,
             r#"{"version": 1, "outline": {"shrink": true}}"#,
         ] {
@@ -1498,6 +1628,30 @@ mod tests {
         );
         let (took, board, _) = taken(&bare, r#"{"version": 1}"#);
         assert!(took && board.contains("(end 30 20)"));
+    }
+
+    /// Trial 2026-12-03, finding 4: the size the previous board has, given
+    /// again, drew the outline from the import's corner, 3.56 mm beside
+    /// the previous one under the kept parts.
+    #[test]
+    fn a_size_the_previous_board_has_keeps_the_previous_corner() {
+        let previous =
+            parse(&BOARD.replace("(start 0 0) (end 30 20)", "(start 4 6) (end 34 26)")).unwrap();
+        let mut board = parse(&BOARD.replace("(end 30 20)", "(end 60 50)")).unwrap();
+        let before = encode(&board);
+        let mut constraints =
+            config(r#"{"version": 1, "outline": {"width": 30, "height": 20}}"#).constraints;
+        assert_eq!(
+            take_previous_outline(&previous, &mut board, &mut constraints),
+            Some(PreviousOutline::Placed)
+        );
+        let Some(KiCadConstraintsSource::Inline(constraints)) = constraints else {
+            panic!("inline constraints");
+        };
+        let outline = constraints.outline.unwrap();
+        assert_eq!((outline.x, outline.y), (Some(4.0), Some(6.0)));
+        assert_eq!((outline.width, outline.height), (Some(30.0), Some(20.0)));
+        assert_eq!(encode(&board), before);
     }
 
     /// Finding 2: J1 on `"edge": "any"` went from the bottom edge to the
