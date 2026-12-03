@@ -326,6 +326,10 @@ impl Board {
 pub struct Attachment {
     pub data: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     pub give_up: Option<std::sync::Arc<dyn GiveUp>>,
+    /// Such nets are given up only in the link probe before the route
+    /// (`Router::link_probe_round`: the route then starts without them),
+    /// not in the route itself.
+    pub give_up_in_probe_only: bool,
     /// A coupled run's synthetic net inherits clearance rules from both
     /// original conductors, with each rule's item kinds and layers intact.
     pub clearance_aliases: std::collections::BTreeMap<NetId, [NetId; 2]>,
@@ -348,6 +352,7 @@ impl PartialEq for Attachment {
         }
         same_handle(&self.data, &other.data)
             && same_handle(&self.give_up, &other.give_up)
+            && self.give_up_in_probe_only == other.give_up_in_probe_only
             && self.clearance_aliases == other.clearance_aliases
             && self.verified_pair_track_gaps == other.verified_pair_track_gaps
     }
@@ -373,8 +378,17 @@ pub trait GiveUp: Send + Sync {
     /// The nets that change once every net of `released` is given up (all
     /// of them so far, in the order they went), as they become: their
     /// terminals, and every merged pad and terminal copper of theirs (which
-    /// replace the board's of those nets). The obstacles stay as they are.
+    /// replace the board's of those nets).
     fn released(&self, board: &Board, released: &[NetId]) -> Vec<NetRewrite>;
+    /// The obstacles that were put on the board for the nets of `released`
+    /// alone (a link's lead, its stubs and stubs' ends): given up, they go
+    /// (`Router::release` takes them off every layer and builds its maps
+    /// again), so that the nets they stood in for route as nets that never
+    /// had them. A net with such obstacles is not tried again
+    /// (`Router::retry_released`).
+    fn dropped_obstacles(&self, _released: &[NetId]) -> Vec<usize> {
+        Vec::new()
+    }
     /// The nets `net` stands in for, as they are with it standing again
     /// and every net of `released` (not `net`) given up.
     fn standing(&self, board: &Board, net: NetId, released: &[NetId]) -> Vec<NetRewrite>;

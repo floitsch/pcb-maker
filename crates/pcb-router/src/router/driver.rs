@@ -404,6 +404,7 @@ impl Router {
     /// `finish`, skipping the clean-up and the via reduction without
     /// `polish`.
     pub(super) fn finish_polished(&mut self, order: &[NetId], polish: bool) -> RoutingResult {
+        self.link_probe = None;
         self.mem_update();
         let (cleanup, rounds) = (self.config.cleanup_passes, self.config.via_reduction_rounds);
         if !polish {
@@ -514,6 +515,7 @@ impl Router {
             hot_spots,
             repair: self.repair_entries.clone(),
             released: self.released.clone(),
+            link_probe_seconds: self.link_probe_seconds,
             // `finish` fills it in (open.rs).
             open: Vec::new(),
         }

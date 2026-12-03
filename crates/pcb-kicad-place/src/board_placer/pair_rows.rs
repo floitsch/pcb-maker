@@ -18,6 +18,7 @@
 use super::PairGeometry;
 use crate::board_router::KiCadBoardRouterConfig;
 use crate::placement_constraints::KiCadRowConstraint;
+use pcb_kicad_route::pair_chains::Chain;
 use pcb_placer as core;
 use std::collections::BTreeMap;
 
@@ -301,98 +302,107 @@ fn strings_of(value: &serde_json::Value, into: &mut Vec<String>) {
 /// them overlap.
 const PAIR_ROW_MARGIN_MM: f64 = 0.01;
 
+/// The pair chains of a board's footprints (`pair_chains`): `references`
+/// with their pads with nets. A reference several footprints share (a
+/// panel's copies) is left out: which is meant is not told.
+pub(crate) fn chains_of<'a>(
+    parts: impl Iterator<Item = (&'a str, &'a [PadNet])>,
+    router_rules: Option<&KiCadBoardRouterConfig>,
+) -> Vec<Chain> {
+    let mut by_reference: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let mut shared: Vec<String> = Vec::new();
+    for (reference, pads) in parts {
+        let pads = pads
+            .iter()
+            .map(|pad| (pad.0.clone(), pad.1.clone()))
+            .collect();
+        if by_reference.insert(reference.to_string(), pads).is_some() {
+            shared.push(reference.to_string());
+        }
+    }
+    for reference in shared {
+        by_reference.remove(&reference);
+    }
+    pcb_kicad_route::pair_chains::pair_chains(&by_reference, &|first, second| {
+        router_rules.is_some_and(|rules| rules.excludes_diff_pair(first, second))
+    })
+}
+
 /// The pair rows of `candidates` (each part in one at most), in the order
 /// of their first parts' references, at their pairs' pitch (`geometry` by
-/// positive net).
+/// positive net): the two series parts between two stages of a pair chain
+/// (`chains_of`), where both are free, of one footprint and on one side.
 pub(crate) fn pair_rows(
     candidates: &[PairCandidate],
     geometry: &BTreeMap<String, PairGeometry>,
     router_rules: Option<&KiCadBoardRouterConfig>,
 ) -> Vec<PairRow> {
-    let excluded = |first: &str, second: &str| {
-        router_rules.is_some_and(|rules| rules.excludes_diff_pair(first, second))
+    let chains = chains_of(
+        candidates
+            .iter()
+            .map(|candidate| (candidate.reference.as_str(), candidate.pads.as_slice())),
+        router_rules,
+    );
+    let by_reference = |reference: &str| {
+        let mut found = candidates
+            .iter()
+            .filter(|candidate| candidate.reference == reference);
+        found.next().filter(|_| found.next().is_none())
     };
-    let two_pads = |candidate: &PairCandidate| {
-        candidate.free
-            && candidate.pads.len() == 2
-            && candidate.pads[0].0 != candidate.pads[1].0
-            && candidate.pads[0].1 != candidate.pads[1].1
-    };
-    let mut order: Vec<usize> = (0..candidates.len())
-        .filter(|index| two_pads(&candidates[*index]))
-        .collect();
-    order.sort_by(|a, b| {
-        crate::canonical_order::natural_cmp(&candidates[*a].reference, &candidates[*b].reference)
-    });
-    let mut used = vec![false; candidates.len()];
     let mut rows = Vec::new();
-    for &positive in &order {
-        if used[positive] {
-            continue;
-        }
-        let part = &candidates[positive];
-        for (number, net, at, _) in &part.pads {
-            let Some((complement, _, true)) = crate::project_rules::diff_pair_of(net) else {
+    for chain in &chains {
+        for series in &chain.series {
+            let (Some(positive), Some(negative)) = (
+                by_reference(&series.parts[0]),
+                by_reference(&series.parts[1]),
+            ) else {
                 continue;
             };
-            if excluded(net, &complement) {
+            if !positive.free
+                || !negative.free
+                || positive.footprint != negative.footprint
+                || positive.side != negative.side
+            {
                 continue;
             }
-            // The one other part of the footprint with the same pad on the
-            // pair's other net; two such parts: no row (which is meant is
-            // not told).
-            let partners: Vec<usize> = order
+            // The row's first side is its first part's first pad's.
+            let (mut near, mut far) = (
+                &chain.stages[series.stages[0]],
+                &chain.stages[series.stages[1]],
+            );
+            if positive
+                .pads
+                .first()
+                .is_some_and(|pad| pad.1 == far.nets[0])
+            {
+                (near, far) = (far, near);
+            }
+            let Some(at) = positive
+                .pads
                 .iter()
-                .copied()
-                .filter(|other| {
-                    let candidate = &candidates[*other];
-                    *other != positive
-                        && !used[*other]
-                        && candidate.footprint == part.footprint
-                        && candidate.side == part.side
-                        && candidate
-                            .pads
-                            .iter()
-                            .any(|pad| &pad.0 == number && pad.1 == complement)
-                })
-                .collect();
-            let [negative] = partners[..] else {
-                continue;
-            };
-            // Series parts: their other pads lie on two nets (not both on
-            // one rail, as a pair's ESD diodes or terminations do).
-            let other_net = |candidate: &PairCandidate| {
-                candidate
-                    .pads
-                    .iter()
-                    .find(|pad| &pad.0 != number)
-                    .map(|pad| pad.1.clone())
-            };
-            let (Some(far_positive), Some(far_negative)) =
-                (other_net(part), other_net(&candidates[negative]))
+                .find(|pad| pad.1 == near.nets[0])
+                .map(|pad| pad.2)
             else {
                 continue;
             };
-            if far_positive == far_negative || excluded(&far_positive, &far_negative) {
-                continue;
-            }
-            let Some((row, detail)) = pair_row(part, &candidates[negative], *at, geometry.get(net))
-            else {
+            // The pitch of the chain's pair the rules know (by its
+            // positive net's name).
+            let pair = near
+                .nets
+                .iter()
+                .chain(&far.nets)
+                .find_map(|net| geometry.get(net));
+            let Some((row, detail)) = pair_row(positive, negative, at, pair) else {
                 continue;
             };
-            used[positive] = true;
-            used[negative] = true;
             rows.push(PairRow {
                 row,
-                nets: [
-                    [net.clone(), complement.clone()],
-                    [far_positive, far_negative],
-                ],
+                nets: [near.nets.clone(), far.nets.clone()],
                 detail,
             });
-            break;
         }
     }
+    rows.sort_by(|a, b| crate::canonical_order::natural_cmp(&a.row.parts[0], &b.row.parts[0]));
     rows
 }
 
@@ -681,9 +691,13 @@ mod tests {
         let parts = vec![
             capacitor("R5", ["Net-(U1-DP)", "USB_DP"], 0.0),
             capacitor("R6", ["Net-(U1-DN)", "USB_DN"], 0.0),
+            capacitor("U1", ["Net-(U1-DP)", "Net-(U1-DN)"], 0.0),
         ];
         let rows = rows_of(&parts);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].parts, vec!["R5", "R6"]);
+        // Without a part that carries both lines behind the resistors
+        // (two lines that part ways there) they are no pair's.
+        assert!(rows_of(&parts[..2]).is_empty());
     }
 }

@@ -265,7 +265,9 @@ impl Router {
         let stamp_mark = std::mem::take(&mut self.stamp_mark);
         let occupancy = std::mem::take(&mut self.occupancy);
         let tile_claimed = std::mem::take(&mut self.tile_claimed);
+        let link_probe = self.link_probe.take();
         let snapshot = self.clone();
+        self.link_probe = link_probe;
         self.statics = statics;
         self.scratch = scratch;
         self.hot = hot;
@@ -317,7 +319,11 @@ impl Router {
                 std::mem::take(&mut self.tile_history),
             )
         });
+        // (A copy carries no link probe: the probe's own copy would go
+        // with it.)
+        let link_probe = self.link_probe.take();
         let copy = self.clone();
+        self.link_probe = link_probe;
         self.hot = hot;
         self.stamp_mark = stamp_mark;
         self.occupancy = occupancy;
@@ -349,7 +355,10 @@ impl Router {
                 std::mem::take(&mut self.tile_history),
             )
         });
+        // A link probe under way goes on (`saved_without` leaves it out).
+        let link_probe = self.link_probe.take();
         *self = saved;
+        self.link_probe = link_probe;
         self.occupancy = occupancy;
         self.tile_claimed = tile_claimed;
         self.stamp_mark = stamp_mark;
@@ -382,7 +391,9 @@ impl Router {
         // The time spent stays spent.
         let profile = std::mem::take(&mut self.profile);
         let (search_seconds, stamp_seconds) = (self.search_seconds, self.stamp_seconds);
+        let link_probe = self.link_probe.take();
         *self = snapshot;
+        self.link_probe = link_probe;
         self.profile = profile;
         (self.search_seconds, self.stamp_seconds) = (search_seconds, stamp_seconds);
         self.statics = statics;

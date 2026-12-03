@@ -54,6 +54,10 @@ pub(super) struct LinkPlan {
     /// end (`plan_pairs`), for the nets as they are with the link given up
     /// (`GiveUp::released`: without it).
     pub runs: [[core::Terminal; 2]; 2],
+    /// The obstacles the link put on the board (its leads, the stubs it
+    /// carries, the stubs' ends, a crossover): they go with it when the
+    /// router gives it up (`GiveUp::dropped_obstacles`).
+    pub obstacles: std::ops::Range<usize>,
 }
 
 impl LinkPlan {
@@ -203,7 +207,11 @@ pub(crate) fn plan_pairs(board: &mut core::Board, config: &KiCadBoardRouterConfi
         .collect();
     board.attachment = core::Attachment {
         data: Some(plan.clone()),
-        give_up: give_up_links(config).then_some(plan),
+        // The links may go in the link probe before the route whatever
+        // the settings say (`core::Attachment::give_up_in_probe_only`): a
+        // link that cannot be coupled then costs its nets nothing.
+        give_up: Some(plan),
+        give_up_in_probe_only: !give_up_links(config),
         clearance_aliases,
         ..core::Attachment::default()
     };

@@ -2002,6 +2002,11 @@ pub struct Router {
     /// The nets the negotiation gave up (`give_up_round`), in the order
     /// they went (`Diagnostics::released`).
     released: Vec<ReleasedNet>,
+    /// The link probe while it runs (`give_up.rs`, `LinkProbe`).
+    link_probe: Option<Box<give_up::LinkProbe>>,
+    /// The work of a link probe whose route started again (`restart_without`):
+    /// what it cost to learn which links stand.
+    link_probe_seconds: f64,
     /// Called after every negotiation iteration with the routing as it
     /// stands (animations, diagnostics).
     frame_hook: Option<FrameHook>,

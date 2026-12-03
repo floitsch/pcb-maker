@@ -48,6 +48,7 @@ pub mod necks;
 pub mod net_classes;
 pub mod open_repair;
 mod pad_path;
+pub mod pair_chains;
 pub mod pin_swap;
 pub mod project_rules;
 pub mod quality;

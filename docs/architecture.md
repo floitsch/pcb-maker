@@ -272,8 +272,7 @@ top-level keys and the groups in separate tables.
 - **The topological engine** (`tuning.engine: "topological"`, pcb-topo) and
   `tuning.tighten`.
 - **Pad exits** (`pad_exits`, pcb-placer exits.rs, board_placer/exits.rs,
-  pcb-router router/pad_exits.rs), **pair rows** (`pair_rows`,
-  board_placer/pair_rows.rs, pcb-placer facing.rs), **length minima**
+  pcb-router router/pad_exits.rs), **length minima**
   (`length_minima`), **the length reroute** (`length_reroute`), **blind
   vias** (`blind_vias`, board_router/via_spans.rs).
 
@@ -295,7 +294,7 @@ git history has the code.
 | Exit codes, next actions, `verdict.json` | exit.rs (`EXIT_*`, `input_error`), verdict.rs (`judge`), src/agent_cli.rs |
 | The input checks before a run | src/agent_cli.rs (`check_project`, `check_constraints`, `check_pours`, `check_kicad`) |
 | Panels | board_placer/panel.rs (copies), outline_pieces.rs and sub_boards.rs (different boards) |
-| Differential pairs | board_router/diff_pairs/; pcb-router give_up.rs |
+| Differential pairs | board_router/diff_pairs/; pcb-kicad-route pair_chains.rs (the pairs with their series parts, read by the router and the placer); board_placer/pair_rows.rs, pcb-placer facing.rs (the series parts as rows); pcb-router give_up.rs |
 | Length and skew rules | board_router/lengths.rs, meander.rs, layer_preference.rs |
 | BGA fan-outs, vias in pads, via spans | board_router/bga_fanout.rs, via_in_pad.rs, via_spans.rs |
 | Lattice lines at pin rows | pcb-router pin_lines.rs; `race_lines_probe` in board_layout.rs; the ladder's probes in ladder.rs |

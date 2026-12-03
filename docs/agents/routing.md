@@ -284,11 +284,13 @@ Entry point and cookbook: [../agents.md](../agents.md).
     parts ... side by side"): a `row`
     of the two (`{"parts": ["C150", "C151"], "pitch_mm":
     1.0, "axis": "y"}`, a pitch no shorter than the parts along the axis)
-    keeps them side by side. The placer's `pair_rows` (layout.json
-    `{"placer": {"pair_rows": true}}`, off by default)
-    makes those rows itself: two free parts of one footprint with two pads
-    each, whose pads of one number lie on the two nets of a pair (the
-    pair's AC-coupling capacitors or series resistors) become a row of two
+    keeps them side by side. The placer makes those rows itself
+    (`pair_rows`: on with `diff_pairs`, off without; layout.json
+    `{"placer": {"pair_rows": true}}` or `false` sets it): two free parts of one footprint with two pads
+    each on the two lines of a pair (the pair's AC-coupling capacitors or
+    series resistors; the nets behind them are named by the chain
+    whatever they are called, and the router routes them as ordinary
+    nets) become a row of two
     when they share a face and have no authored position or rotation
     constraints. The row runs across their pads at the
     pair's track width plus gap where the footprint allows it (else the
@@ -307,9 +309,9 @@ Entry point and cookbook: [../agents.md](../agents.md).
     run where only the first route ran and left pairs uncoupled says so
     in one next action (`diff_pairs: only the first route ran ...`) with
     the lever. The price: the links are nets of every route, and on a
-    dense board with many pairs they cost connections (docs/placer.md, "Following diff_pairs"):
-    compare with a layout without it, and with `diff_pair_give_up` below. `pair_rows` does not follow
-    `diff_pairs`; set it where the rows help.
+    dense board with many pairs they cost connections
+    (docs/experiments/pair-coupling.md):
+    compare with a layout without it, and with `diff_pair_give_up` below.
     A `diff_pair_*` finding's next action says which of these happened:
     the setting where the pairs were off, else the counts and, per pair,
     why the links fell back (board-router.json `diff_pairs.pairs[].why`).
@@ -318,8 +320,15 @@ Entry point and cookbook: [../agents.md](../agents.md).
     planar track lengths of simple pairs routed separately. Use those net
     names to scope a KiCad `skew` rule if the electrical brief specifies a
     timing limit. [Skew on separately routed pair members](../router.md#skew-on-separately-routed-pair-members)
+  - A link that cannot be coupled is dropped before the route: the
+    router's first rounds with the pairs are a probe, and where it finds a
+    link no path or no room the route starts again without it, its pair's
+    two nets ordinary nets from the first round (`diff_pairs.given_up`
+    counts them, `diff_pairs.link_probe_seconds` is what the probe cost).
+    Nothing to set.
   - `diff_pair_give_up` (default off; `PCB_ROUTER_DIFF_PAIRS_GIVE_UP=1`
-    where the settings name none): a link the negotiation finds no path
+    where the settings name none) goes on with it in the route: a link the
+    negotiation finds no path
     for, or whose conflicts stop falling once the price of sharing is high,
     is given up there; its pair's two nets route uncoupled from then on,
     in the same attempt, and the hard repair tries the link once more

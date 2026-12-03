@@ -172,7 +172,12 @@ pub(super) type PairGeometry = (f64, f64, core::LayerMask, String);
 /// `kinds`, `links`).
 type PairPoints = (Vec<(usize, usize)>, Vec<PointKind>, Vec<(usize, usize)>);
 
-/// The pairs of a lowered board, by name, with their rules.
+/// The pairs of a lowered board with their rules: those KiCad's name
+/// rule pairs. The stages behind their series parts (`pair_chains`:
+/// `/tmds_d2_p` and `/tmds_d2_n` behind the series resistors of
+/// `/HDMI_D2_P` and `/HDMI_D2_N`) are no pairs here: the placer rows the
+/// series parts by them, the router routes their nets as ordinary nets
+/// (docs/experiments/pair-placement.md, "Third package").
 pub(super) fn find_pairs(board: &core::Board, config: &KiCadBoardRouterConfig) -> Vec<Pair> {
     let ids: BTreeMap<&str, core::NetId> = board
         .nets
@@ -192,49 +197,61 @@ pub(super) fn find_pairs(board: &core::Board, config: &KiCadBoardRouterConfig) -
         let Some(&negative) = ids.get(partner.as_str()) else {
             continue;
         };
-        let positive = index as core::NetId;
-        let (p, n) = (&board.nets[index], &board.nets[negative as usize]);
-        if p.terminals.is_empty() || n.terminals.is_empty() {
-            continue;
-        }
-        let (class_p, class_n) = (board.classes[p.class], board.classes[n.class]);
-        let clearance = pair_clearance(
+        pairs.extend(pair_of_nets(
+            board,
             config,
-            [n.name.as_str(), net.name.as_str()],
-            class_p.clearance.max(class_n.clearance),
-        );
-        let (max_skew, length) = config
-            .diff_pair_rules
-            .get(&net.name)
-            .map_or((None, None), |rule| (rule.max_skew, rule.length));
-        let (width, gap, layers, source) =
-            pair_geometry(board, config, &net.name, class_p.trace_width, clearance);
-        let uncoupled_limit = config
-            .diff_pair_rules
-            .get(&net.name)
-            .and_then(|rule| rule.max_uncoupled);
-        let (points, kinds, links) =
-            pair_points(board, &parts, [positive, negative], uncoupled_limit);
-        pairs.push(Pair {
-            positive,
-            negative,
-            width,
-            gap,
-            layers,
-            source,
-            clearance,
-            via_diameter: class_p.via_diameter.max(class_n.via_diameter),
-            via_drill: class_p.via_drill.max(class_n.via_drill),
-            hole_clearance: board.hole_clearance,
-            hole_to_hole: board.hole_to_hole,
-            points,
-            kinds,
-            links,
-            max_skew,
-            length,
-        });
+            &parts,
+            [index as core::NetId, negative],
+        ));
     }
     pairs
+}
+
+/// The pair of the nets `positive` and `negative` (KiCad's name rule
+/// pairs them) with its rules: `None` where a net has no pad.
+fn pair_of_nets(
+    board: &core::Board,
+    config: &KiCadBoardRouterConfig,
+    parts: &BTreeMap<String, Vec<Point>>,
+    [positive, negative]: [core::NetId; 2],
+) -> Option<Pair> {
+    let (p, n) = (
+        &board.nets[positive as usize],
+        &board.nets[negative as usize],
+    );
+    if p.terminals.is_empty() || n.terminals.is_empty() {
+        return None;
+    }
+    let (class_p, class_n) = (board.classes[p.class], board.classes[n.class]);
+    let clearance = pair_clearance(
+        config,
+        [n.name.as_str(), p.name.as_str()],
+        class_p.clearance.max(class_n.clearance),
+    );
+    let rule = config.diff_pair_rules.get(&p.name);
+    let (max_skew, length) = rule.map_or((None, None), |rule| (rule.max_skew, rule.length));
+    let (width, gap, layers, source) =
+        pair_geometry(board, config, &p.name, class_p.trace_width, clearance);
+    let uncoupled_limit = rule.and_then(|rule| rule.max_uncoupled);
+    let (points, kinds, links) = pair_points(board, parts, [positive, negative], uncoupled_limit);
+    Some(Pair {
+        positive,
+        negative,
+        width,
+        gap,
+        layers,
+        source,
+        clearance,
+        via_diameter: class_p.via_diameter.max(class_n.via_diameter),
+        via_drill: class_p.via_drill.max(class_n.via_drill),
+        hole_clearance: board.hole_clearance,
+        hole_to_hole: board.hole_to_hole,
+        points,
+        kinds,
+        links,
+        max_skew,
+        length,
+    })
 }
 
 /// Per part (its reference): its pads' centres.

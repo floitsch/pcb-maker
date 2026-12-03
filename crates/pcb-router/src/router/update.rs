@@ -13,6 +13,7 @@ impl Router {
     /// objects. Returns the number of nets rerouted. Everything else keeps
     /// its copper, occupancy, and history.
     pub fn update(&mut self, board: &Board) -> Result<usize, String> {
+        self.link_probe = None;
         // The nets given up so far are given up on the new board too.
         let board = self.with_releases(board);
         let (board, neck_of, class_rules) = Self::with_neck_classes(&board, &self.config);
@@ -40,17 +41,27 @@ impl Router {
         {
             return Err(UPDATE_NEEDS_SAME_NETS.into());
         }
+        self.board = board.clone();
+        self.class_rules = class_rules;
+        self.searched = searched_classes(&self.board, &self.neck_of);
+        Ok(self.rebuild_on_board())
+    }
+
+    /// Builds everything that follows from the board's fixed objects again
+    /// on `self.board` as it is now (`update`; a link given up, whose
+    /// planned copper went: `release`): the static maps and what is
+    /// derived from them, every net prepared again. A net whose terminals
+    /// are where they were and whose copper is still legal keeps it;
+    /// returns how many routable nets do not.
+    pub(super) fn rebuild_on_board(&mut self) -> usize {
         let previous: Vec<NetState> = std::mem::take(&mut self.nets);
         // Occupancy is rebuilt from the retained branches below.
         self.occupancy.clear();
         for map in &mut self.tile_claimed {
             map.fill(0);
         }
-        self.board = board.clone();
         // The plan's capacities are the old board's.
         self.probe_shapes = Arc::default();
-        self.class_rules = class_rules;
-        self.searched = searched_classes(&self.board, &self.neck_of);
         self.statics_shared = false;
         self.statics_key = None;
         self.pour_masks_key = std::sync::OnceLock::new();
@@ -124,7 +135,7 @@ impl Router {
                 rerouted += 1;
             }
         }
-        Ok(rerouted)
+        rerouted
     }
 
     /// Terminals not connected to their net, over every routable net, and

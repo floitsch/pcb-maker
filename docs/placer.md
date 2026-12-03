@@ -311,17 +311,39 @@ part right after its anchor. An RP2350 board's capacitors within 3 mm of a
 pin went from 14 % to 50 %, but the dense boards routed no better and the
 OpenESC boards' capacitors moved away.
 
+### Pair chains
+
+A differential pair is two nets KiCad's name rule pairs, and the *chain*
+they belong to (`pcb_kicad_route::pair_chains`; the verdict's long-chain
+line uses it too, the router plans named pairs only): the pair continues through a series part on each line
+(two two-pad parts of one kind by their references' letters, the same pad
+on the pair, the nets behind them two more lines with at most six pads
+each) to the nets behind them, whatever those are called (`/HDMI_D2_P` at
+the socket, `/tmds_d2_p` at the FPGA), and on through further series
+parts. A stage behind series parts counts only where a part carries both
+of its lines or it leads on to such a stage: two lines that part ways
+behind their resistors are no pair there. Where a line has two candidate
+parts none is taken.
+
+The placer places a chain's series parts as **pair rows**, from the
+netlist alone. It does not weigh the chain's nets: three times the weight
+(the class of the nets designers keep short) was measured and removed
+(docs/experiments/pair-placement.md: it did not bring the tester's FPGA to
+its socket and lengthened the chains at one seed of three).
+
 ### Pair rows
 
-`pair_rows` (off; `board_placer/pair_rows.rs`, `facing.rs`) places a
-differential pair's two series parts (AC-coupling capacitors, series
-resistors: two free two-pad parts of one footprint on the two nets of a
-pair KiCad pairs by name) as a `row` of two, so that the router can couple
-the pair through them. The pitch is the pair's track width plus gap, at
-least the courtyards' width; after the refinement each row turns to face
-its pair's source and destination (`facing::face`). On the measured boards
-the pairs without two parts side by side fell from 14 to 3, but the pairs
-coupled barely changed and the connections moved both ways.
+`pair_rows` (unset: on where the router's `diff_pairs` is on, `pair_rows_with`; `board_placer/pair_rows.rs`, `facing.rs`) places the two
+series parts between two stages of a pair chain (AC-coupling capacitors,
+series resistors, ferrites: two free parts of one footprint on one side)
+as a `row` of two, as designers do (over the 109 sweep boards the two
+parts are 1.1 mm apart in the median on the designers' boards and within
+3 mm for 84 %; without rows ours were 5.1 mm apart and within 3 mm for
+23 %: [pair-placement.md](experiments/pair-placement.md)), and so that
+the router can couple the pair through them. The pitch is the pair's
+track width plus gap, at least the courtyards' width; after the
+refinement each row turns to face its pair's source and destination
+(`facing::face`).
 
 Pair rows use mobility after the brief takes effect, including
 `move_all` for footprints parked outside the outline after import.
@@ -330,12 +352,6 @@ holds and other authored placement relations keep parts out of inferred
 rows. The layout carries the placed row definitions
 through routing. Each `pair_row` status checks the saved origins and
 relative angle, and `distance_mm` gives their measured separation.
-
-### Following diff_pairs
-
-`PAIR_ROWS_FOLLOW_DIFF_PAIRS` (false) keeps an unset `pair_rows` off
-where the router plans pairs (`pair_rows_for`): following coupled no more
-pairs and cost connections on two boards.
 
 ## Global placement
 
@@ -1052,7 +1068,7 @@ that the switch off places byte for byte as before.
 
 One line each: what it was and why it failed. Code for removed switches is
 in git history. The switches still in the code that stay off (bus groups,
-`decoupling_near`, pair rows, length minima, pad exits, the race's route
+`decoupling_near`, length minima, pad exits, the race's route
 probe) say why in their sections above; so do the density target, the
 greedy legaliser and `tuning.whitespace_fill`.
 

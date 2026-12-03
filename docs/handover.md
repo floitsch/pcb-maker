@@ -53,7 +53,7 @@ room ([router.md](router.md), "Supply widths").
 Off by default, each a setting: blind, buried and micro vias
 (`blind_vias`), differential pairs in a layout (`diff_pairs`; route mode
 turns them on where the project's rules ask for pairs), `pad_exits`,
-`pair_rows`, `length_minima`, `length_reroute`, the topological engine
+`length_minima`, `length_reroute`, the topological engine
 (`tuning.engine: "topological"`). [config-reference.md](config-reference.md)
 has each setting with its doc comment.
 
@@ -317,8 +317,6 @@ The code and the measurements are in git history (`git log -S <name>`).
   are glued.
 - Without the passives' stall stop: -2.2 %, p 0.17 (null).
 - A per-board first level for the passives: no rule found.
-- Pair rows that follow `diff_pairs`: more pairs coupled, more
-  connections open.
 - The placer's floor for length minima: lengths gained, connections
   lost; the length reroute: no length finding went.
 - More placer seeds: no seed holds the designer's arrangement.
