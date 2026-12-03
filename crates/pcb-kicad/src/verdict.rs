@@ -3750,7 +3750,7 @@ fn next_actions(
         if let Some(retry) = &facts.automatic_rear_retry {
             let edit = serde_json::json!({ "front": [&retry.front_part] });
             actions.push(format!(
-                "{} was assigned to the rear by placer.allow_back and lacks a legal pose. Add its reference to front in the placement constraints (merge {edit}) and retry with the existing placer.allow_back permissions if front mounting is permitted.",
+                "{} was put on the back by the tool's choice of sides and lacks a legal pose. Add its reference to front in the placement constraints (merge {edit}) and retry, with placer.allow_back as it is, if front mounting is permitted.",
                 retry.front_part,
             ));
         }
