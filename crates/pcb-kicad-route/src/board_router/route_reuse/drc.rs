@@ -716,7 +716,9 @@ mod tests {
         ]);
         let refusal = input_refusal(&widths).unwrap_err();
         assert!(refusal.contains("the current input reached the DRC finding cap for track_width"));
-        let refusal = compare_reports(&baseline, &widths, 0).err().unwrap();
+        let Err(refusal) = compare_reports(&baseline, &widths, 0) else {
+            panic!("a capped type copper changes");
+        };
         assert_eq!(
             refusal,
             "KiCad's seeded trial reached the DRC finding cap for track_width"

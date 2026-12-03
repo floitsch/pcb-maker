@@ -159,9 +159,8 @@ the request starts from, and the request changes what it names.
   which. The work that is left goes to that layout, without a second
   trial on its new placement. A refused attempt's files are in
   `<out-dir>/reuse-attempt/`. The verdict then prints, among its first
-  `next:` lines, `--reuse-routes: the previous board was not continued,
-  every part and track is new (N s of work went into the attempt):
-  <reason>`.
+  `next:` lines, `--reuse-routes: not continued (N s of work lost, every
+  part and track is new): <reason>`.
 
 KiCad's findings that copper cannot change (`lib_footprint_issues`,
 `lib_footprint_mismatch`, `text_height`, `text_thickness`) are not

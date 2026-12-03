@@ -1583,13 +1583,13 @@ impl KiCadRouteReuseOutcome {
 
 /// The start of the line of a request with `--reuse-routes` whose
 /// previous board was not continued.
-pub const REUSE_REFUSED: &str = "--reuse-routes: the previous board was not continued";
+pub const REUSE_REFUSED: &str = "--reuse-routes: not continued";
 
 /// That line: what happened and what the attempt cost first (a printed
 /// line is cut at `NEXT_LINE_CHARS`), then why.
 pub fn reuse_refused_line(reason: &str, work_seconds: f64) -> String {
     format!(
-        "{REUSE_REFUSED}, every part and track is new ({work_seconds:.0} s of work went into the attempt): {reason} (route_reuse.incremental)"
+        "{REUSE_REFUSED} ({work_seconds:.0} s of work lost, every part and track is new): {reason} (route_reuse.incremental)"
     )
 }
 

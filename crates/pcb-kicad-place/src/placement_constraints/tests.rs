@@ -766,7 +766,7 @@ fn an_exact_place_off_the_board_is_refused_before_the_run() {
             "board coordinates",
         ),
     ] {
-        let refusal = apply(brief).err().expect(brief);
+        let refusal = apply(brief).expect_err(brief);
         assert!(refusal.starts_with("place C1: "), "{refusal}");
         assert!(refusal.contains("puts the part off the board"), "{refusal}");
         assert!(refusal.contains(origin), "{refusal}");

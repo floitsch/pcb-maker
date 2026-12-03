@@ -505,7 +505,7 @@ mod tests {
         );
         let printed = lines(&["connections are open: 11 nets", &refused]);
         assert!(printed[0].starts_with(crate::verdict::REUSE_REFUSED));
-        assert!(printed[0].contains("every part and track is new (559 s of work"));
+        assert!(printed[0].contains("(559 s of work lost, every part and track is new): "));
         assert!(printed[0].contains("KiCad's check of the current input"));
         assert!(refused.contains("finding cap for clearance"));
     }
