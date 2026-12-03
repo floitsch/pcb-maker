@@ -319,7 +319,7 @@ pub(super) fn propose(
     mode: SearchMode<'_>,
 ) -> Result<(Vec<Relocation>, AutomaticSearch), String> {
     let started = Instant::now();
-    let deadline = (started + SEARCH_TIME).min(mode.deadline);
+    let deadline = (started + pcb_router::router::safety_cap(SEARCH_TIME)).min(mode.deadline);
     let mut report = AutomaticSearch::default();
     let mut candidates = Vec::new();
     let editable = editable(source, placed)?;

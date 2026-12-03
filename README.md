@@ -39,9 +39,11 @@ what works today and what does not.
   error); `verdict.json` has the details. `status.json` in the output
   directory shows phase and progress while a run lasts.
 - **Budgets in work, not wall time.** A layout gets 1500 s of work by
-  default (`total_seconds`), counted at rates the binary measures at its
-  start, so a loaded machine or fewer threads (`RAYON_NUM_THREADS`)
-  change the wall clock, not the result.
+  default (`total_seconds`): the work a reference machine (a Ryzen 5950X,
+  idle) does in 1500 s, the same amount on every machine. A slower or
+  loaded machine or fewer threads (`RAYON_NUM_THREADS`) change the wall
+  clock, not the result; the run measures the machine at its start and
+  says how long the budget will take there.
 - **Defaults a designer would expect.** Ground and supply nets without a
   class width are widened to twice their class's width where the track
   has room. A board with four or more copper layers and no pours gets a

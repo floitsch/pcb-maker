@@ -75,7 +75,8 @@ pub fn publish_routed_fill(
         return None;
     }
     let charge = check_seconds(check_inputs(&pcb));
-    let estimated_wall = Instant::now() + Duration::from_secs_f64(8.0 * charge);
+    let estimated_wall =
+        Instant::now() + pcb_router::router::safety_cap(Duration::from_secs_f64(8.0 * charge));
     let deadline = wall_deadline.map_or(estimated_wall, |deadline| deadline.min(estimated_wall));
     if work_remaining < 2.0 * charge || Instant::now() >= deadline {
         let mut fill = FillPublication::skipped(

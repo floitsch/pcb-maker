@@ -197,7 +197,7 @@ fn route_pair(
     rules.diff_pairs = Some(true);
     rules.diff_pair_return_vias = Some(false);
     rules.diff_pair_give_up = Some(false);
-    rules.deadline = Some(Instant::now() + local::LOCAL_WALL);
+    rules.deadline = Some(Instant::now() + pcb_router::router::safety_cap(local::LOCAL_WALL));
     let names = NetNames::of(pcb);
     let keys = nets.map(|net| names.normalize(net));
     if keys[0] == keys[1] || rules.excludes_diff_pair(keys[0], keys[1]) {

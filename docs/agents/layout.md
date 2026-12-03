@@ -94,14 +94,10 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      of work by default), the race's 16 seeds and the escape demand
      measured with the router config the layout will take (`--router
      <router.json>`, default `auto`: the project's rules); a file holding
-     only the placer object works too. It pins the reference's work rates
-     (`3.15e6,150e6`, `work_rate_source` `pinned reference`) unless
-     `PCB_WORK_RATE` or `--measure-work-rate` says otherwise, so that its
-     answer repeats on a loaded machine; at the same rates its placement
-     is the layout's byte for byte. A layout
-     measures its rates: when its parts find no place, its verdict names
-     the rates it placed at and the `PCB_WORK_RATE` that repeats its
-     placement. The check takes what the layout's placement takes (the
+     only the placer object works too. It places at the reference
+     machine's work rates, as the layout does (`work_rate_source`
+     `reference`), so its answer repeats on a loaded machine and its
+     placement is the layout's byte for byte. The check takes what the layout's placement takes (the
      seeds' pool), about a minute to several on a large board. What cannot fit is said at once, with exit
      2: a `region` smaller than its part, a `row` longer than the outline
      (as it may turn), a `row` whose pitch puts two of its parts' pads on
@@ -213,25 +209,34 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      at most 600 s while connections are open and 60 s
      (`polish_seconds`) once everything is routed.
   - **The budget.** `total_seconds` in `layout.json` (default 1500) is
-    the layout's whole budget in seconds of work (search expansions and
-    placement units at rates the binary measures on this machine at its
-    start, so a second of work is about a second of its wall clock; the
-    run is the same on a loaded machine for the same rates): the placement
+    the layout's whole budget in seconds of work: search expansions and
+    placement units at the reference machine's rates (a Ryzen 5950X,
+    idle), so 1500 is the work that machine does in 1500 s, the same
+    amount on every machine and under any load. How long it takes here
+    is said at the start (`layout: a budget of 1500 s of work ...: expect
+    about 2100 to 3900 s of wall clock ...`, and `predicted_wall_seconds`
+    in `status.json`), from the machine's speed measured in the run's
+    first second; a busier machine takes longer and lays out the same
+    board. The placement
     race stops at 40 % of it, the moves at 65 %, the final route gets
     the rest. A small board needs far less: `"total_seconds": 30` lays
-    out a 68-net keyboard in about 15 s. The wall clock guards it at
-    `wall_guard` times (default 2; exit 3, `cut`);
-    `PCB_ROUTER_NO_WALL_GUARD=1` leaves it to the work alone.
+    out a 68-net keyboard in about 15 s. The wall clock only stops a
+    run that is stuck: at `wall_guard` times the budget (default 8),
+    times how much slower than the reference the machine measured at
+    the start (up to 4). A run it stops says so loudly (`wall guard: the
+    wall clock cut the run short ...`, exit 3, `cut` in the verdict):
+    its result depends on the load and is not the one another run would
+    give. `PCB_ROUTER_NO_WALL_GUARD=1` leaves it to the work alone.
   - **The work rates.** The first line on stderr is `work rate: ...`: the
-    rates applied and what the start-up calibration measured (about a
-    second; `work_rate`, `work_rate_source`, `work_rate_measured` in the
-    verdict). Results depend on the measured rates. To repeat a run
-    exactly, here or on another machine, pin the rates it recorded:
-    `PCB_WORK_RATE=<work_rate>,<placer_work_rate>` (the reference's:
-    `3.15e6,150e6`, which the benchmark tiers use), or the router
-    settings `work_rate` and `placer_work_rate`. `place-kicad-board`
-    pins the reference's by default (a check should not depend on the
-    load; `--measure-work-rate` measures as a layout does).
+    rates applied (the reference's, `3.15e6,150e6`, `work_rate_source`
+    `reference`) and what the machine measured at the start (about a
+    second; `work_rate_measured` in the verdict). The measurement only
+    predicts the wall clock and stretches the wall-clock guard; the
+    result does not depend on it, so there is nothing to pin to repeat
+    a run. `PCB_WORK_RATE=<expansions/s>,<placer units/s>` and the
+    router settings `work_rate` and `placer_work_rate` apply other
+    rates for an experiment (less or more work for the same budget); a
+    run's verdict records them.
   - **The threads.** `RAYON_NUM_THREADS=<n>` caps the router's search
     threads and the placer's seed pool (default: every core), for a
     machine shared with other work; the result does not depend on it (the
@@ -247,7 +252,10 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     reduction`, the ladder's `3 rungs side by side`), `waiting` (what the run waits
     for outside its work: the machine's memory ledger while other runs
     hold the memory; `null` otherwise), `work_seconds` of
-    `work_budget_seconds` (work units, as the budgets) and
+    `work_budget_seconds` (work units, as the budgets; `work_seconds`
+    never runs back), `predicted_wall_seconds` (a layout: from and to,
+    the wall clock the whole budget is expected to take on this machine
+    as measured at the start; a prediction, not a limit) and
     `work_seconds_counted`, `attempts_judged`, `first_route_router_open_terminals`,
     `best_attempt` (the ladder's best so far: `kicad_unconnected_items`
     where KiCad checked it, `router_unconnected_terminals`,

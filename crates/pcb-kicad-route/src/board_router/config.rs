@@ -328,10 +328,10 @@ pub struct KiCadBoardRouterConfig {
     /// a limit (the intake's 3 GiB).
     #[serde(default)]
     pub memory_mb: Option<f64>,
-    /// The search expansions a second of work stands for, pinned instead
-    /// of measured at the start (`work_rate` in a verdict: for reproducing
-    /// a run on another machine with the rate it recorded; docs/router.md,
-    /// "Determinism and the wall clock"). `PCB_WORK_RATE` wins over it.
+    /// The search expansions a second of work stands for, instead of the
+    /// reference's 3.15e6 (an experiment: the same budget then buys other
+    /// work; docs/router.md, "Determinism and the wall clock").
+    /// `PCB_WORK_RATE` wins over it.
     #[serde(default)]
     pub work_rate: Option<f64>,
     /// With `work_rate`: the placement units a second stands for (default:

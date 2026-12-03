@@ -621,14 +621,17 @@ fn a_route_kicad_did_not_check_is_never_complete() {
     assert_eq!(verdict["open_connections"], 0);
     assert_eq!(verdict["cut"], serde_json::json!([]));
     assert!(verdict["work_seconds"].as_f64().is_some());
-    // The rates were measured at the start, and recorded.
-    assert_eq!(verdict["work_rate_source"], "measured");
-    assert!(verdict["work_rate"].as_f64().is_some_and(|rate| rate > 0.0));
-    assert_eq!(verdict["work_rate"], verdict["work_rate_measured"]);
-    assert_eq!(
-        verdict["placer_work_rate"],
-        verdict["placer_work_rate_measured"]
-    );
+    // The reference's rates are applied whatever the machine measured
+    // at the start; the measurement is recorded beside them.
+    assert_eq!(verdict["work_rate_source"], "reference");
+    assert_eq!(verdict["work_rate"], 3.15e6);
+    assert_eq!(verdict["placer_work_rate"], 150e6);
+    for measured in ["work_rate_measured", "placer_work_rate_measured"] {
+        assert!(
+            verdict[measured].as_f64().is_some_and(|rate| rate > 0.0),
+            "{measured}"
+        );
+    }
     assert!(verdict["work_wall_ratio"].as_f64().is_some());
     assert!(
         stderr(&output).contains("work rate: "),

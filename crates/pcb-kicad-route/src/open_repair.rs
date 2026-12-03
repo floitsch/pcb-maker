@@ -1067,7 +1067,7 @@ fn repair_in_copy(
                 .map(|(net, _)| names.normalize(net).to_owned())
                 .collect();
             if !selected.is_empty() {
-                let limit = Instant::now() + local::LOCAL_WALL;
+                let limit = Instant::now() + pcb_router::router::safety_cap(local::LOCAL_WALL);
                 zone_open_pads = locate_zone_open_pads(board, pcb, &native, &selected, || {
                     Instant::now() >= limit
                 })

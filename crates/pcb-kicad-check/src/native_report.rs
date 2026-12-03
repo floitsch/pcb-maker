@@ -1102,7 +1102,7 @@ fn bounded_native_board_probe(
         .arg(version);
     let (status, log) = crate::ledger::kicad_check(|| {
         run_bounded_unreserved(&mut command, &scratch.0, || {
-            expired() || started.elapsed() >= Duration::from_secs(8)
+            expired() || started.elapsed() >= pcb_router::router::safety_cap(Duration::from_secs(8))
         })
     })
     .map_err(|error| format!("native KiCad {name} probe unavailable: {error}"))?;

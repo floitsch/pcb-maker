@@ -102,9 +102,9 @@ pub struct KiCadBoardLayoutConfig {
     pub total_seconds: f64,
     /// How far past `total_seconds` (counted in work) the wall clock may
     /// run before the layout's phases are cut short, as a factor of it
-    /// (default 2: the layout stops at `total_seconds` of work; the wall
-    /// clock only guards against a machine far busier or slower than the
-    /// work rates say: `wall_guard_seconds`). A load margin, not a budget.
+    /// (default 8: the layout stops at `total_seconds` of work; the wall
+    /// clock only stops a run that is stuck: `wall_guard_seconds`). A
+    /// safety stop, not a budget.
     pub wall_guard: f64,
     /// The settings of the layout's placement (as place-kicad-board's
     /// placer config; its constraints relative to the source directory).
@@ -739,21 +739,22 @@ pub struct KiCadOutlineTrial {
 }
 
 /// How far past its total budget (counted in work) a layout may run on the
-/// wall clock, on a busy or slow machine, before its phases are cut short
-/// (`wall_guard`'s default; verification and writing the result follow).
-/// It is a margin for load, not a budget: the work ends the layout, at
-/// `total_seconds`, and since the work rates are measured at the start a
-/// second of work is about a second of this machine's wall clock, so on a
-/// machine as fast as its calibration the guard never fires. It was 1.1
-/// with the reference's rates fixed: any machine slower than a 5950X core
-/// by more than a tenth (a laptop, a CI runner, this one above load 45)
-/// had every non-trivial layout cut (exit 3; 0xcb-static at 40 s pinned
-/// to one CPU: 16.6 s of work at 48 s of wall). Twice the budget leaves
-/// room for what the work does not count (KiCad's checks beyond their
-/// model, the measured rate's drift with the load during a run) while a
-/// run that hangs still ends; the harness's timeout follows it (run.py:
-/// the budget times the guard plus 300 s, at least 1800 s).
-pub const DEFAULT_WALL_GUARD: f64 = 2.0;
+/// wall clock before its phases are cut short (`wall_guard`'s default;
+/// verification and writing the result follow). It is a safety stop for a
+/// run that is stuck, not a budget and not a load margin to be used: the
+/// work ends the layout, at `total_seconds` of the reference machine's
+/// work, and what the guard cuts depends on the machine's load, which the
+/// result must not. The guard stretches by what the machine measured at
+/// its start against the reference (`KiCadWorkRate::wall_stretch`, up to
+/// 4), so the factor is for what comes after: 8 leaves a machine that
+/// turns four times slower during the run (other jobs on every core)
+/// twice the wall clock its work then takes, which covers what the work
+/// does not count (KiCad's checks beyond their model, waiting in the
+/// memory ledger). It was 1.1 and then 2: at 2 two layouts started
+/// together at load 77 measured 0.35 and 0.16 of the reference, and the
+/// designer tier of 2026-12-03 was cut on three boards. A harness that
+/// kills a run before this guard decides for itself how long it waits.
+pub const DEFAULT_WALL_GUARD: f64 = 8.0;
 
 /// The wall clock a layout of `total_seconds` of work may take before its
 /// phases are cut short (`wall_guard` times the budget). A guard below 1
@@ -1685,6 +1686,8 @@ pub fn layout_kicad_board(
                 (config.total_seconds - work).max(0.0)
             );
             config.total_seconds = (config.total_seconds - work).max(0.0);
+            // The layout from nothing counts its work from nothing.
+            crate::run_status::carry_work(work);
             config.incremental_reuse = Some(report);
             config.refused_reuse = evidence.map(|mut evidence| {
                 evidence.status = "fallback".into();
@@ -2374,13 +2377,15 @@ mod budget_tests {
 
     #[test]
     fn the_wall_guard_is_a_factor_of_the_budget() {
-        // The default: twice the budget, a load margin.
+        // The default: eight times the budget, a safety stop that a
+        // machine four times slower than at its start does not reach.
         let config = KiCadBoardLayoutConfig::default();
-        assert_eq!(config.wall_guard, 2.0);
+        assert_eq!(config.wall_guard, 8.0);
         assert_eq!(
             wall_guard_seconds(config.total_seconds, config.wall_guard),
-            Ok(3000.0)
+            Ok(12000.0)
         );
+        assert!(config.wall_guard >= 2.0 * 4.0);
         assert_eq!(wall_guard_seconds(40.0, 1.1), Ok(44.0));
         assert_eq!(wall_guard_seconds(40.0, 1.0), Ok(40.0));
         // A negative budget guards nothing beyond its start.

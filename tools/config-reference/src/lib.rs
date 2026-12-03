@@ -75,7 +75,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_WORK_RATE",
         Kind::User,
-        "`<expansions/s>[,<placer units/s>]`: the work rates pinned instead of measured at the start (a verdict's `work_rate` and `placer_work_rate` repeat its run; `3.15e6,150e6` is the reference's, run.py's default); wins over the router settings `work_rate` and `placer_work_rate`. `place-kicad-board` pins the reference's unless this or `--measure-work-rate` says otherwise. `pcb-maker calibrate-work-rate [rounds]` prints the measurement alone.",
+        "`<expansions/s>[,<placer units/s>]`: other work rates than the reference's (`3.15e6,150e6`, the default of every run: a budget is the same work on any machine and under any load), for an experiment; wins over the router settings `work_rate` and `placer_work_rate`. `pcb-maker calibrate-work-rate [rounds]` prints this machine's measurement alone.",
     ),
     (
         "PCB_ROUTER_SEEDS",
