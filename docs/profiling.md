@@ -75,15 +75,14 @@ are those without it. `check_mode_places_as_without_it`
 ## The work clock
 
 Every budget is work: search expansions at `expansions_per_second` and placer
-units. Where the rates are pinned (`PCB_WORK_RATE`, as every tier and run.py
-pin them at the reference's 3.15e6 and 150e6), a faster binary does the same
-work in less CPU. Where they are measured (`calibrate` in
-crates/pcb-kicad-check/src/work_rate.rs), the rate is the reference's scaled by a
-canned search's speed against `REFERENCE_CANNED_EXPANSIONS_PER_SECOND` (6.9e6):
-a router change that speeds up the canned search raises the measured rate, and
-an unpinned run spends the saving on more search, with other results. The
-first router round raised it by 12 to 16 %, the third by about 2 %, the
-second not at all. `calibrate-work-rate` measures it.
+units, at the reference's rates (3.15e6 and 150e6) in every run, so a faster
+binary does the same work in less CPU. The machine's speed is measured beside
+them (`measure` in crates/pcb-kicad-check/src/work_rate.rs: a canned search's
+speed against `REFERENCE_CANNED_EXPANSIONS_PER_SECOND`, 6.9e6) for the log
+and the wall-clock guards only: a router change that speeds up the canned
+search raises the measured rate (the first router round by 12 to 16 %, the
+third by about 2 %, the second not at all) and changes no result.
+`calibrate-work-rate` measures it.
 
 ## Where the route's CPU goes
 

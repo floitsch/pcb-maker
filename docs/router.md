@@ -829,8 +829,8 @@ and completed no board, so it was dropped.
 
 Every budget is *work*, not wall time, so a busy machine routes the same
 way. A second of work is `expansions_per_second()` search expansions
-(`REFERENCE_EXPANSIONS_PER_SECOND` 3.15e6, a 5950X core) or the rate set at
-start-up; placement has its own rate (150e6). Results depend on the board,
+(`REFERENCE_EXPANSIONS_PER_SECOND` 3.15e6, a 5950X core) unless an
+experiment pins another rate; placement has its own rate (150e6). Results depend on the board,
 config, seeds and work rates. The thread count only changes how many
 routers run side by side: probes, rungs and seeds are judged and charged in
 order as if run one after another, and a rung the order never reached
@@ -840,13 +840,24 @@ limits gate probes and finer pitches. A debug flag only prints
 
 ### The machine's rates
 
-`crates/pcb-kicad-check/src/work_rate.rs`: route and layout runs measure the
-machine at start-up (a canned search, five rounds, the fastest counted
-because other jobs' bursts halve a round) and scale the reference rates.
-`PCB_WORK_RATE=<exp/s>[,<placer/s>]` pins them over the settings
-`work_rate` and `placer_work_rate`; the tiers pin `3.15e6,150e6`.
-`place-kicad-board` uses the reference rates unless pinned or given
-`--measure-work-rate`. Verdicts carry the rates, so a run can be repeated.
+`crates/pcb-kicad-check/src/work_rate.rs`: every run applies the reference
+rates (`work_rate_source` `reference`), so a budget is the same work on
+every machine and under any load. Place, route and layout runs still
+measure the machine at start-up (a canned search, five rounds, the fastest
+counted because other jobs' bursts halve a round; a canned placement): the
+measurement is printed, predicts the wall clock (`wall_seconds`, a
+layout's `predicted_wall_seconds` in `status.json`) and stretches the
+wall-clock guards (`wall_stretch`, at most 4), and decides nothing else.
+From 2026-10-21 to 2026-12-03 the measured rates were applied, and the
+load of the first second decided how much work a budget bought.
+`PCB_WORK_RATE=<exp/s>[,<placer/s>]` pins other rates over the settings
+`work_rate` and `placer_work_rate` (an experiment's).
+
+The wall clock is a safety stop: `GUARD` (8) times a route-mode phase's
+work, a layout's `wall_guard` (8) times its budget, both times the
+stretch; fixed caps of single steps go through `safety_cap` (4 times the
+idle allowance, times the stretch). A cut by a router's deadline or guard
+is noted (`note_wall_cut`: the log, the verdict's `cut`, exit 3).
 
 ### All the work charged
 

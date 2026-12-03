@@ -80,7 +80,7 @@ pub use verification::{
 };
 pub use work_rate::{
     KiCadMeasuredRate, KiCadWorkRate, WORK_RATE_VARIABLE, calibrate as calibrate_work_rate,
-    calibrate_reference_by_default, measure as measure_work_rate, parse_work_rate, work_rate,
+    measure as measure_work_rate, parse_work_rate, work_rate,
 };
 
 // A board routed (pcb-kicad-route).

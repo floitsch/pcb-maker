@@ -370,7 +370,7 @@ pub fn route_candidate_ranker(
         let mut checks = 0;
         let reference = baseline.get_or_init(|| {
             let board = reference.as_ref()?;
-            let cap = Instant::now() + Duration::from_secs(20);
+            let cap = Instant::now() + pcb_router::router::safety_cap(Duration::from_secs(20));
             let deadline = deadline.map_or(cap, |deadline| deadline.min(cap));
             if Instant::now() >= deadline {
                 return None;
@@ -3099,26 +3099,28 @@ pub struct KiCadVerdict {
     /// work nor its load (trial 5: three runs waited 5 minutes each, and
     /// nothing in the verdict said so).
     pub ledger_wait_seconds: f64,
-    /// `work_seconds` over `wall_seconds`: about 1 where the work rates
-    /// fit the machine (they are measured at the start unless pinned),
-    /// lower where the wall clock ran ahead of the work (load, KiCad's
-    /// checks beyond their model, a pinned rate faster than the machine,
-    /// the waits in the memory ledger: `ledger_wait_seconds`).
+    /// `work_seconds` over `wall_seconds`: about 1 on an idle machine as
+    /// fast as the reference (the work rates are the reference's unless
+    /// pinned), lower where the wall clock ran ahead of the work (a
+    /// slower machine, load, KiCad's checks beyond their model, the waits
+    /// in the memory ledger: `ledger_wait_seconds`).
     pub work_wall_ratio: Option<f64>,
     /// The search expansions a second of work stood for (`work_rate`).
     pub work_rate: f64,
     /// The placement units a second of work stood for.
     pub placer_work_rate: f64,
-    /// Where the rates came from: `measured` (the start-up calibration),
-    /// `PCB_WORK_RATE`, `config` (the router settings `work_rate`,
-    /// `placer_work_rate`) or `reference` (none calibrated).
+    /// Where the rates came from: `reference` (the default: the same
+    /// work for a budget on every machine and under any load),
+    /// `PCB_WORK_RATE` or `config` (the router settings `work_rate`,
+    /// `placer_work_rate`).
     pub work_rate_source: String,
-    /// What the start-up calibration measured, also beside a pinned rate.
+    /// What this machine measured at the start (its speed: reported, and
+    /// used for the wall-clock guards' stretch only).
     pub work_rate_measured: Option<f64>,
     pub placer_work_rate_measured: Option<f64>,
-    /// How many times the wall-clock guards stretched for pinned rates
-    /// faster than the machine measured (`KiCadWorkRate::wall_stretch`; 1
-    /// with the rates measured).
+    /// How many times the wall-clock guards stretched for rates faster
+    /// than the machine measured (`KiCadWorkRate::wall_stretch`; 1 on a
+    /// machine as fast as the rates).
     pub wall_stretch: f64,
     /// Where the results are: `project`, `board`, `drc`, `report`, ...
     pub outputs: BTreeMap<String, String>,
@@ -3847,7 +3849,7 @@ fn next_actions(
     {
         actions.push(line);
     }
-    // A search at under half the reference's rate whose first route took
+    // A search pinned under half the reference's rate whose first route took
     // the whole budget (no move, no final ladder ran): the rate decided
     // the open connections, and its action comes before them (trial 5's
     // SmartSpin2k: 475 unconnected at 0.39 of the reference's rate, 51 at
@@ -5973,50 +5975,47 @@ pub fn custom_rules_line(
 }
 
 /// The next action an outline suggestion makes: the size to try, and why.
-/// A layout whose placement left parts without a place at the rates it
-/// measured: what the place check differs in. `place-kicad-board` places
-/// as the layout does (`placement_check_config`) at the reference's rates
-/// unless told otherwise; at the layout's rates it repeats the layout's
-/// placement (the OpenESC panel: the check placed every part, the layout,
-/// at 0.84 of the reference's placer rate and with the escape demand
-/// measured, left 8 without a place).
+/// A layout whose placement left parts without a place at work rates
+/// other than the reference's (`PCB_WORK_RATE`, the router settings
+/// `work_rate` and `placer_work_rate`: an experiment's): what the default
+/// differs in. On a board this full the rates decide which parts find a
+/// place (the OpenESC panel: every part placed at the reference's rates,
+/// 8 without a place at 0.84 of its placer rate).
 fn placement_rates_action(command: &str, rate: &crate::work_rate::KiCadWorkRate) -> Option<String> {
-    if !command.starts_with("layout") || rate.source != "measured" {
+    if !command.starts_with("layout") || rate.source == "reference" {
         return None;
     }
     Some(format!(
-        "this layout placed at the work rates measured at its start ({:.4e} expansions/s, {:.4e} placer units/s; {:.2} and {:.2} of the reference's): on a board this full the rates decide which parts find a place; place-kicad-board places as the layout does but at the reference's rates by default, and PCB_WORK_RATE={:.4e},{:.4e} repeats this placement, with place-kicad-board (the same layout config) or with the layout",
+        "this layout placed at the work rates {} set ({:.4e} expansions/s, {:.4e} placer units/s; {:.2} and {:.2} of the reference's): on a board this full the rates decide which parts find a place; without that setting the layout and place-kicad-board place at the reference's rates",
+        rate.source,
         rate.expansions_per_second,
         rate.placer_work_per_second,
         rate.expansions_per_second / pcb_router::router::REFERENCE_EXPANSIONS_PER_SECOND,
         rate.placer_work_per_second / pcb_placer::REFERENCE_WORK_PER_SECOND,
-        rate.expansions_per_second,
-        rate.placer_work_per_second,
     ))
 }
 
-/// A route or layout that left connections open at measured work rates
-/// under half the reference's (a loaded machine): its budget of seconds
-/// of work bought that share of the search the benchmarks' runs (pinned
-/// at the reference's rates) make, which the agent cannot tell from the
-/// result. Trial 4's Quanta75 layout measured 0.37 of the reference at
-/// load 30 and left 3 open where the nightly left 4 at full rates.
+/// A route or layout that left connections open at a search rate pinned
+/// under half the reference's (`PCB_WORK_RATE`, the router setting
+/// `work_rate`): its budget of seconds of work bought that share of the
+/// search a default run makes, which the agent cannot tell from the
+/// result. (Until 2026-12-03 the rates were measured at the start: trial
+/// 4's Quanta75 layout measured 0.37 of the reference at load 30 and left
+/// 3 open where the nightly left 4 at full rates.)
 fn search_rate_action(command: &str, rate: &crate::work_rate::KiCadWorkRate) -> Option<String> {
     let share = rate.expansions_per_second / pcb_router::router::REFERENCE_EXPANSIONS_PER_SECOND;
     if !(command.starts_with("layout") || command.starts_with("route"))
-        || rate.source != "measured"
+        || rate.source == "reference"
         || share >= 0.5
     {
         return None;
     }
     Some(format!(
-        "this run searched at {:.2} of the reference's rate ({:.4e} expansions/s measured at its start: a loaded machine), so its seconds of work bought {:.0} % of the search the benchmarks' runs make; rerun on an idle machine, or pin the reference's rates (PCB_WORK_RATE={:.4e},{:.4e}: the same work, about {:.1} times the wall here) before changing the design",
+        "this run searched at {:.2} of the reference's rate ({:.4e} expansions/s, set by {}), so its seconds of work bought {:.0} % of the search a default run makes; rerun without that setting (the reference's rates: the same board on any machine and under any load) before changing the design",
         share,
         rate.expansions_per_second,
+        rate.source,
         share * 100.0,
-        pcb_router::router::REFERENCE_EXPANSIONS_PER_SECOND,
-        pcb_placer::REFERENCE_WORK_PER_SECOND,
-        1.0 / share.max(1.0e-9),
     ))
 }
 
@@ -9313,29 +9312,30 @@ mod tests {
 
     #[test]
     fn a_layout_without_a_place_for_its_parts_says_the_rates_it_placed_at() {
-        let measured = crate::work_rate::KiCadWorkRate {
+        let pinned = crate::work_rate::KiCadWorkRate {
             expansions_per_second: 2.4041e6,
             placer_work_per_second: 1.2539e8,
-            source: "measured".into(),
+            source: "PCB_WORK_RATE".into(),
             measured: None,
         };
-        let action = placement_rates_action("layout-kicad-board", &measured).unwrap();
+        let action = placement_rates_action("layout-kicad-board", &pinned).unwrap();
         assert!(
-            action.contains("PCB_WORK_RATE=2.4041e6,1.2539e8 repeats this placement"),
+            action.contains("the work rates PCB_WORK_RATE set (2.4041e6 expansions/s"),
             "{action}"
         );
         assert!(
             action.contains("0.76 and 0.84 of the reference's"),
             "{action}"
         );
-        // Pinned rates repeat by themselves, and a placement is the check.
-        let pinned = crate::work_rate::KiCadWorkRate {
-            source: "PCB_WORK_RATE".into(),
-            ..measured.clone()
-        };
-        assert_eq!(placement_rates_action("layout-kicad-board", &pinned), None);
-        assert_eq!(search_rate_action("layout-kicad-board", &pinned), None);
-        assert_eq!(placement_rates_action("place-kicad-board", &measured), None);
+        // The default says nothing, whatever the machine measured, and a
+        // placement is the check.
+        let reference = crate::work_rate::KiCadWorkRate::reference();
+        assert_eq!(
+            placement_rates_action("layout-kicad-board", &reference),
+            None
+        );
+        assert_eq!(search_rate_action("layout-kicad-board", &reference), None);
+        assert_eq!(placement_rates_action("place-kicad-board", &pinned), None);
     }
 
     #[test]
@@ -9677,7 +9677,7 @@ mod tests {
         let slow = crate::work_rate::KiCadWorkRate {
             expansions_per_second: 1.1644e6,
             placer_work_per_second: 4.8911e7,
-            source: "measured".into(),
+            source: "PCB_WORK_RATE".into(),
             measured: None,
         };
         let action = search_rate_action("layout-kicad-board", &slow).unwrap();
@@ -9685,10 +9685,7 @@ mod tests {
             action.contains("searched at 0.37 of the reference's rate"),
             "{action}"
         );
-        assert!(
-            action.contains("PCB_WORK_RATE=3.1500e6,1.5000e8"),
-            "{action}"
-        );
+        assert!(action.contains("set by PCB_WORK_RATE"), "{action}");
         assert!(search_rate_action("route-kicad-board", &slow).is_some());
         // Near the reference, or a placement: nothing to say.
         let near = crate::work_rate::KiCadWorkRate {
@@ -9771,7 +9768,7 @@ mod tests {
         let slow = crate::work_rate::KiCadWorkRate {
             expansions_per_second: 1.2193e6,
             placer_work_per_second: 6.4965e7,
-            source: "measured".into(),
+            source: "config".into(),
             measured: None,
         };
         let mut facts = open_layout();

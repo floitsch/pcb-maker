@@ -713,7 +713,7 @@ fn repair_relocation(
         let project = project_inputs(stage)?;
         let parity = incumbent.with_extension("kicad_sch").is_file()
             || incumbent.with_extension("sch").is_file();
-        let deadline = started + NATIVE_DEADLINE;
+        let deadline = started + pcb_router::router::safety_cap(NATIVE_DEADLINE);
         let deadline = budget
             .deadline
             .map_or(deadline, |other| other.min(deadline));

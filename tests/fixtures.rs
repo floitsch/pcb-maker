@@ -1392,11 +1392,13 @@ fn a_plane_pour_and_a_keepout_over_a_fixed_part() {
 }
 
 #[test]
-fn the_place_check_pins_the_reference_rates_unless_told_to_measure() {
-    // place-kicad-board is a check: its answer should not depend on the
-    // machine's load (the trial's framework C1 missed by 1.60 mm on one run
-    // and 4.33 mm on another, the rates measured under load). It takes a
-    // layout config (the layout's placement budget and race) as well.
+fn the_place_check_applies_the_reference_rates_whatever_the_load_and_threads() {
+    // A run's answer should not depend on the machine's load (the trial's
+    // framework C1 missed by 1.60 mm on one run and 4.33 mm on another,
+    // the rates measured under load): the reference's rates are applied,
+    // the machine's are only recorded, and the placed board is the same
+    // at another thread count. It takes a layout config (the layout's
+    // placement budget and race) as well.
     let root = scratch("place-rates");
     let source = project("f1", &root);
     let layout = root.join("layout.json");
@@ -1405,9 +1407,9 @@ fn the_place_check_pins_the_reference_rates_unless_told_to_measure() {
         json!({"total_seconds": 30, "placer": {"fixed_patterns": ["*"]}}).to_string(),
     )
     .unwrap();
-    let place = |name: &str, extra: &[&str]| {
+    let place = |name: &str, threads: usize| {
         let out = root.join(name);
-        let mut command = binary(2);
+        let mut command = binary(threads);
         command.env_remove("PCB_WORK_RATE").args([
             "place-kicad-board",
             &source.display().to_string(),
@@ -1415,17 +1417,25 @@ fn the_place_check_pins_the_reference_rates_unless_told_to_measure() {
             &out.display().to_string(),
             &layout.display().to_string(),
         ]);
-        let output = command.args(extra).output().unwrap();
+        let output = command.output().unwrap();
         assert!(matches!(code(&output), 0 | 1), "{}", stderr(&output));
-        read_json(&out.join("verdict.json"))
+        (
+            read_json(&out.join("verdict.json")),
+            fs::read(out.join("f1.kicad_pcb")).unwrap(),
+        )
     };
-    let pinned = place("pinned", &[]);
-    assert_eq!(pinned["work_rate_source"], "pinned reference", "{pinned}");
-    assert_eq!(pinned["work_rate"], 3.15e6);
-    assert_eq!(pinned["placer_work_rate"], 150e6);
-    assert!(pinned["work_rate_measured"].as_f64().is_some());
-    let measured = place("measured", &["--measure-work-rate"]);
-    assert_eq!(measured["work_rate_source"], "measured", "{measured}");
+    let (two, board_two) = place("two", 2);
+    assert_eq!(two["work_rate_source"], "reference", "{two}");
+    assert_eq!(two["work_rate"], 3.15e6);
+    assert_eq!(two["placer_work_rate"], 150e6);
+    assert!(two["work_rate_measured"].as_f64().is_some());
+    let (five, board_five) = place("five", 5);
+    assert_eq!(five["work_rate_source"], "reference", "{five}");
+    assert_eq!(five["work_rate"], 3.15e6);
+    assert!(
+        board_two == board_five,
+        "the placed board differs between 2 and 5 threads"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

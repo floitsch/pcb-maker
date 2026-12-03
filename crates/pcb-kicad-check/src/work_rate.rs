@@ -1,37 +1,42 @@
 // Copyright (C) 2026 Toit contributors.
 
-//! The machine's work rates: how much work a second of a budget stands for.
+//! The work rates: how much work a second of a budget stands for.
 //!
 //! Every budget is work (search expansions, placement units), so that the
-//! same input gives the same board however busy the machine is. The rates
-//! that turn seconds into work were the reference's (the 5950X idle:
-//! `REFERENCE_EXPANSIONS_PER_SECOND`, `REFERENCE_WORK_PER_SECOND`), so a
-//! slower machine (a laptop, a CI runner, the macOS snapshot's, this one
-//! under load) spent longer than its budget on the wall clock and the
-//! layout's wall guard cut it (exit 3). At its start a command that places
-//! or routes measures this machine's rates instead (`calibrate`): a fixed
-//! search on a canned lattice on one thread, and a fixed placement, as
-//! many copies at once as the placement race's first batch (3), on the
-//! process's threads. Each rate is the reference's scaled by the canned
-//! workload's speed here against its speed on the reference, so a second
-//! of work is about a second of this machine's wall clock.
+//! same input gives the same board however busy the machine is and however
+//! fast it is. The rates that turn seconds into work are the reference's
+//! (the 5950X idle: `REFERENCE_EXPANSIONS_PER_SECOND`,
+//! `REFERENCE_WORK_PER_SECOND`): a budget of 1500 s is the work the
+//! reference does in 1500 s, on every machine.
 //!
-//! The work counters stay as they are: a run is byte-identical for given
-//! rates, and its results depend on the measured rates unless they are
-//! pinned (`PCB_WORK_RATE=<expansions per second>[,<placer units per
-//! second>]`, or the router settings `work_rate` and `placer_work_rate`),
-//! as the tiers pin them at the reference's. Every verdict records the
-//! rates applied and measured (docs/router.md, "Determinism and the wall
+//! From 2026-10-21 to 2026-12-03 a command applied the rates it measured
+//! at its start instead, so that a second of work was about a second of
+//! this machine's wall clock. The measurement takes a second and follows
+//! the load of that second: two layouts of one board started together
+//! measured 0.35 and 0.16 of the reference and placed with that share of
+//! the work, and the same binary and inputs gave 2 unconnected one day and
+//! 14 the next. The measurement (`measure`: a fixed search on a canned
+//! lattice on one thread, and a fixed placement, as many copies at once as
+//! the placement race's first batch, on the process's threads) is still
+//! taken: it reports the machine's speed, predicts the wall clock
+//! (`KiCadWorkRate::wall_seconds`) and stretches the wall-clock guards
+//! (`KiCadWorkRate::wall_stretch`). It decides nothing else.
+//!
+//! Other rates are an experiment's: `PCB_WORK_RATE=<expansions per
+//! second>[,<placer units per second>]`, or the router settings
+//! `work_rate` and `placer_work_rate`. Every verdict records the rates
+//! applied and measured (docs/router.md, "Determinism and the wall
 //! clock").
 
 use pcb_placer as placer;
 use pcb_router as core;
 use serde::Serialize;
 
-/// The most the wall-clock guards stretch for a pinned rate faster than
-/// the machine (`KiCadWorkRate::wall_stretch`): a machine at a quarter of
-/// the pinned rate still ends its runs where the work does; a slower one
-/// is cut as before, and a run that hangs still ends.
+/// The most the wall-clock guards stretch for rates faster than the
+/// machine measured (`KiCadWorkRate::wall_stretch`): a machine at a
+/// quarter of the applied rate at its start still has the guards' whole
+/// margin for load that comes later; a slower one has less, and a run that
+/// hangs still ends.
 pub const MAX_WALL_STRETCH: f64 = 4.0;
 
 /// The variable that sets another cap than `MAX_WALL_STRETCH` (1: no
@@ -102,9 +107,8 @@ pub struct KiCadWorkRate {
     pub expansions_per_second: f64,
     /// Placement units a second of work stands for.
     pub placer_work_per_second: f64,
-    /// `measured`, `PCB_WORK_RATE`, `config` (the router settings
-    /// `work_rate` and `placer_work_rate`) or `reference` (nothing
-    /// calibrated: a library call, a test).
+    /// `reference` (the default), `PCB_WORK_RATE` or `config` (the router
+    /// settings `work_rate` and `placer_work_rate`).
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measured: Option<KiCadMeasuredRate>,
@@ -122,25 +126,27 @@ impl KiCadWorkRate {
     }
 
     /// How many times longer than the applied rates say this machine
-    /// takes a second of work: the applied rate over the measured one where
-    /// the rates are pinned (`PCB_WORK_RATE`, the router settings) faster
-    /// than the machine measured at the start, at least 1 and at most
-    /// `MAX_WALL_STRETCH` (`PCB_WALL_STRETCH_MAX`); 1 with the rates
-    /// measured. The search's rate, and with `placement` the larger of it
-    /// and the placer's. The wall-clock guards (route mode's
-    /// `deadline_seconds`, the layout's `wall_guard`, `GUARD`) stretch by
-    /// it: they are a margin for load and for what the work does not
-    /// count, and a pinned rate the machine does not reach is neither (the
-    /// tiers pin the reference's; at load 60 this machine measures 0.3 to
-    /// 0.4 of it, and the 90 s guard of a 30 s budget cut every board that
-    /// used its budget).
+    /// takes a second of work, as measured at the start: the applied rate
+    /// over the measured one, at least 1 and at most `MAX_WALL_STRETCH`
+    /// (`PCB_WALL_STRETCH_MAX`); 1 with nothing measured. The search's
+    /// rate, and with `placement` the larger of it and the placer's. The
+    /// wall-clock guards (route mode's `deadline_seconds`, the layout's
+    /// `wall_guard`, `GUARD`) stretch by it: they are a margin for load
+    /// that comes after the start and for what the work does not count,
+    /// and a rate the machine does not reach is neither (at load 60 the
+    /// reference machine measures 0.3 to 0.4 of its rate, and the 90 s
+    /// guard of a 30 s budget cut every board that used its budget).
     pub fn wall_stretch(&self, placement: bool) -> f64 {
-        let Some(measured) = &self.measured else {
-            return 1.0;
-        };
-        if self.source == "measured" || self.source == "reference" {
-            return 1.0;
-        }
+        self.slowdown(placement)
+            .map_or(1.0, |slowdown| slowdown.clamp(1.0, wall_stretch_cap()))
+    }
+
+    /// The applied rate over the measured one (the search's, and with
+    /// `placement` the larger of it and the placer's), unclamped: under 1
+    /// on a machine faster than the applied rates. None with nothing
+    /// measured.
+    fn slowdown(&self, placement: bool) -> Option<f64> {
+        let measured = self.measured.as_ref()?;
         let ratio = |applied: f64, measured: f64| {
             if measured > 0.0 && applied.is_finite() {
                 applied / measured
@@ -149,15 +155,41 @@ impl KiCadWorkRate {
             }
         };
         let search = ratio(self.expansions_per_second, measured.expansions_per_second);
-        let stretch = if placement {
+        Some(if placement {
             search.max(ratio(
                 self.placer_work_per_second,
                 measured.placer_work_per_second,
             ))
         } else {
             search
+        })
+    }
+
+    /// The wall clock `work_seconds` of a budget take on this machine as
+    /// it measured at its start, from the faster to the slower of the
+    /// search's and the placer's rates (a route searches only: one figure
+    /// twice). A prediction for the agent that waits, never a limit: the
+    /// load of the start may not last, and work that runs side by side
+    /// (the placement's seeds, the ladder's rungs) counts each thread's.
+    /// None with nothing measured.
+    pub fn wall_seconds(&self, work_seconds: f64, placement: bool) -> Option<(f64, f64)> {
+        let search = self.slowdown(false)?;
+        let slowest = self.slowdown(placement)?;
+        let work = work_seconds.max(0.0);
+        Some((work * search.min(slowest), work * slowest))
+    }
+
+    /// `wall_seconds` as the log says it.
+    pub fn wall_line(&self, work_seconds: f64, placement: bool) -> Option<String> {
+        let (low, high) = self.wall_seconds(work_seconds, placement)?;
+        let wall = if (high - low).abs() < 0.5 {
+            format!("about {low:.0} s")
+        } else {
+            format!("about {low:.0} to {high:.0} s")
         };
-        stretch.clamp(1.0, wall_stretch_cap())
+        Some(format!(
+            "a budget of {work_seconds:.0} s of work is the reference machine's {work_seconds:.0} s: expect {wall} of wall clock for all of it on this machine as it measured at the start (load changes the wall clock, not the result)"
+        ))
     }
 
     /// One line for the log.
@@ -178,7 +210,7 @@ impl KiCadWorkRate {
         };
         let stretch = if self.wall_stretch(true) > 1.0 {
             format!(
-                "; the wall-clock guards stretch {:.2} times (a layout's {:.2}: the pinned rate over the measured, at most {})",
+                "; the wall-clock guards stretch {:.2} times (a layout's {:.2}: the applied rate over the measured, at most {})",
                 self.wall_stretch(false),
                 self.wall_stretch(true),
                 wall_stretch_cap()
@@ -230,7 +262,8 @@ fn placer_rate_for(expansions: f64, placer: Option<f64>) -> f64 {
 }
 
 /// The rates to apply: `PCB_WORK_RATE` (`variable`) first, then the router
-/// settings (`config`), then the measurement, else the reference's.
+/// settings (`config`), else the reference's. The measurement is recorded
+/// beside them and never applied.
 pub(crate) fn resolve(
     variable: Option<&str>,
     config: Option<(f64, Option<f64>)>,
@@ -258,21 +291,19 @@ pub(crate) fn resolve(
             source: source.into(),
             measured,
         },
-        (None, Some(measured)) => KiCadWorkRate {
-            expansions_per_second: measured.expansions_per_second,
-            placer_work_per_second: measured.placer_work_per_second,
-            source: "measured".into(),
-            measured: Some(measured),
+        (None, measured) => KiCadWorkRate {
+            measured,
+            ..KiCadWorkRate::reference()
         },
-        (None, None) => KiCadWorkRate::reference(),
     })
 }
 
 static APPLIED: std::sync::OnceLock<KiCadWorkRate> = std::sync::OnceLock::new();
 
-/// Measures this machine's rates and applies them, or the pinned ones
-/// (`PCB_WORK_RATE`, else `config`: the router settings `work_rate` and
-/// `placer_work_rate`), for the rest of the process, before any work.
+/// Applies the reference's rates, or the pinned ones (`PCB_WORK_RATE`,
+/// else `config`: the router settings `work_rate` and `placer_work_rate`),
+/// for the rest of the process, before any work, and measures this
+/// machine's speed for the log, the verdict and the wall-clock guards.
 /// Once per process: a later call returns what the first applied.
 pub fn calibrate(config: Option<(f64, Option<f64>)>) -> Result<KiCadWorkRate, String> {
     if let Some(applied) = APPLIED.get() {
@@ -291,47 +322,8 @@ pub fn calibrate(config: Option<(f64, Option<f64>)>) -> Result<KiCadWorkRate, St
     Ok(applied.clone())
 }
 
-/// The `source` of the reference's rates pinned by default
-/// (`calibrate_reference_by_default`).
-pub const PINNED_REFERENCE: &str = "pinned reference";
-
-/// As `calibrate`, but where nothing pins the rates (`PCB_WORK_RATE`, the
-/// router settings) the reference's are applied instead of the
-/// measurement (`source` `pinned reference`; the measurement is still
-/// taken, for the log and the verdict): `place-kicad-board`, a check whose
-/// answer should not depend on the machine's load (framework's C1 missed
-/// its near constraint by 1.60 mm on one run and 4.33 mm on another, the
-/// placer's rate measured at 2.23e6 and 1.36e6 expansions a second).
-pub fn calibrate_reference_by_default(
-    config: Option<(f64, Option<f64>)>,
-) -> Result<KiCadWorkRate, String> {
-    if let Some(applied) = APPLIED.get() {
-        return Ok(applied.clone());
-    }
-    let variable = std::env::var(WORK_RATE_VARIABLE).ok();
-    if variable.is_some() || config.is_some() {
-        return calibrate(config);
-    }
-    let mut rate = resolve(
-        None,
-        Some((
-            core::router::REFERENCE_EXPANSIONS_PER_SECOND,
-            Some(placer::REFERENCE_WORK_PER_SECOND),
-        )),
-        Some(measure()),
-    )
-    .map_err(crate::exit::input_error)?;
-    rate.source = PINNED_REFERENCE.into();
-    core::router::set_expansions_per_second(rate.expansions_per_second);
-    placer::set_work_per_second(rate.placer_work_per_second);
-    core::router::set_wall_stretch(rate.wall_stretch(false));
-    let applied = APPLIED.get_or_init(|| rate);
-    eprintln!("{}", applied.line());
-    Ok(applied.clone())
-}
-
-/// The rates this process applies (the reference's when nothing was
-/// calibrated).
+/// The rates this process applies (the reference's, unmeasured, when
+/// nothing was calibrated: a library call, a test).
 pub fn work_rate() -> KiCadWorkRate {
     APPLIED
         .get()
@@ -657,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn the_variable_wins_over_the_config_and_the_config_over_the_measurement() {
+    fn the_variable_wins_over_the_config_and_the_measurement_is_never_applied() {
         let rate = resolve(Some("3.15e6,150e6"), Some((1.0e6, None)), Some(measured())).unwrap();
         assert_eq!(rate.expansions_per_second, 3.15e6);
         assert_eq!(rate.placer_work_per_second, 150.0e6);
@@ -670,12 +662,27 @@ mod tests {
             (1.0e6, 7.0e7)
         );
         assert_eq!(rate.source, "config");
-        let rate = resolve(None, None, Some(measured())).unwrap();
-        assert_eq!(
-            (rate.expansions_per_second, rate.placer_work_per_second),
-            (2.5e6, 100e6)
-        );
-        assert_eq!(rate.source, "measured");
+        // Nothing pinned: the reference's, whatever the machine measured,
+        // so that the same budget is the same work under any load.
+        for measurement in [
+            measured(),
+            KiCadMeasuredRate {
+                expansions_per_second: 0.5e6,
+                placer_work_per_second: 20e6,
+                ..measured()
+            },
+        ] {
+            let rate = resolve(None, None, Some(measurement.clone())).unwrap();
+            assert_eq!(
+                (rate.expansions_per_second, rate.placer_work_per_second),
+                (
+                    core::router::REFERENCE_EXPANSIONS_PER_SECOND,
+                    placer::REFERENCE_WORK_PER_SECOND
+                )
+            );
+            assert_eq!(rate.source, "reference");
+            assert_eq!(rate.measured, Some(measurement));
+        }
         assert_eq!(
             resolve(None, None, None).unwrap(),
             KiCadWorkRate::reference()
@@ -686,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn the_guards_stretch_for_a_pinned_rate_faster_than_the_machine() {
+    fn the_guards_stretch_for_a_rate_faster_than_the_machine() {
         // Measured 2.5e6 and 100e6 against the reference's 3.15e6 and 150e6.
         let pinned = resolve(Some("3.15e6,150e6"), None, Some(measured())).unwrap();
         assert!((pinned.wall_stretch(false) - 1.26).abs() < 1e-9);
@@ -698,13 +705,47 @@ mod tests {
         };
         let pinned = resolve(Some("3.15e6"), None, Some(slow)).unwrap();
         assert_eq!(pinned.wall_stretch(false), MAX_WALL_STRETCH);
-        // A pinned rate slower than the machine, the rates measured, or
-        // nothing measured: no stretch.
+        // A pinned rate slower than the machine, or nothing measured: no
+        // stretch.
         let pinned = resolve(Some("1e6,50e6"), None, Some(measured())).unwrap();
         assert_eq!(pinned.wall_stretch(true), 1.0);
-        let applied = resolve(None, None, Some(measured())).unwrap();
-        assert_eq!(applied.wall_stretch(true), 1.0);
         assert_eq!(KiCadWorkRate::reference().wall_stretch(true), 1.0);
+        // The default stretches as a pinned reference does.
+        let applied = resolve(None, None, Some(measured())).unwrap();
+        assert!((applied.wall_stretch(false) - 1.26).abs() < 1e-9);
+        assert!((applied.wall_stretch(true) - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_wall_clock_is_predicted_from_the_measurement() {
+        // 0.794 of the reference's search rate, 0.667 of its placer rate.
+        let rate = resolve(None, None, Some(measured())).unwrap();
+        let (low, high) = rate.wall_seconds(1500.0, true).unwrap();
+        assert!((low - 1890.0).abs() < 1e-6, "{low}");
+        assert!((high - 2250.0).abs() < 1e-6, "{high}");
+        assert_eq!(rate.wall_seconds(100.0, false), Some((126.0, 126.0)));
+        let line = rate.wall_line(1500.0, true).unwrap();
+        assert!(
+            line.contains("expect about 1890 to 2250 s of wall clock"),
+            "{line}"
+        );
+        // A machine faster than the reference: less wall than budget, and
+        // beyond the guards' cap the prediction still follows the machine.
+        let fast = KiCadMeasuredRate {
+            expansions_per_second: 6.3e6,
+            placer_work_per_second: 300e6,
+            ..measured()
+        };
+        let rate = resolve(None, None, Some(fast)).unwrap();
+        assert_eq!(rate.wall_seconds(100.0, true), Some((50.0, 50.0)));
+        let slow = KiCadMeasuredRate {
+            expansions_per_second: 3.15e5,
+            placer_work_per_second: 15e6,
+            ..measured()
+        };
+        let rate = resolve(None, None, Some(slow)).unwrap();
+        assert_eq!(rate.wall_seconds(100.0, true), Some((1000.0, 1000.0)));
+        assert_eq!(KiCadWorkRate::reference().wall_seconds(100.0, true), None);
     }
 
     #[test]
@@ -752,7 +793,7 @@ mod tests {
         let line = rate.line();
         assert!(
             line.starts_with(
-                "work rate: 2.5000e6 expansions/s, 1.0000e8 placer units/s (measured); measured"
+                "work rate: 3.1500e6 expansions/s, 1.5000e8 placer units/s (reference); measured"
             ),
             "{line}"
         );

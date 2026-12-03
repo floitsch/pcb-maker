@@ -827,14 +827,16 @@ whatever its thread count, unless the wall clock cuts it (such rows carry
 `cut`). One run per side answers a quality question; a repeat gives the
 same rows.
 
-- **Pinned work rates.** Budgets are in seconds of work, not wall time.
-  run.py pins `PCB_WORK_RATE=3.15e6,150e6` (the reference) for every
-  board, so rows compare across machines and loads; `--work-rate
-  measured` lets each binary measure its machine instead, which ties the
-  rows to the machine and its load. The wall-clock guards stretch by the
-  pinned rate over the measured one (at most four times,
-  `PCB_WALL_STRETCH_MAX`), so a loaded machine takes longer instead of
-  cutting rows; a row is cut only below a quarter of the reference rate.
+- **Reference work rates.** Budgets are in seconds of work, not wall time,
+  at the reference's rates (3.15e6 expansions and 150e6 placer units a
+  second), which the binary applies by itself since 2026-12-03; run.py
+  still sets `PCB_WORK_RATE=3.15e6,150e6` for every board, which older
+  binaries need (they applied what they measured at the start). Rows
+  compare across machines and loads. The wall-clock guards are safety
+  stops (8 times the work, stretched by the reference rate over the
+  measured one, at most four times, `PCB_WALL_STRETCH_MAX`): a loaded
+  machine takes longer instead of cutting rows, and run.py's own timeout
+  ends a run before the binary's guard does.
 - **Tests pin the rates too.** Every test run of the fixtures, the
   walkthrough, the fingerprints and the hostile inputs sets
   `PCB_WORK_RATE=3.15e6,150e6` and `PCB_ROUTER_NO_WALL_GUARD=1` (and the

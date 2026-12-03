@@ -340,9 +340,11 @@ fn a_tiny_budget_has_the_guard_floor_before_its_wall_guard() {
     assert!(!budget_guard_fires(0.9, 0.2));
     assert!(!budget_guard_fires(BUDGET_GUARD_FLOOR, 0.0));
     assert!(budget_guard_fires(BUDGET_GUARD_FLOOR + 0.1, 0.0));
-    // A budget above the floor keeps its four times.
-    assert!(!budget_guard_fires(39.0, 10.0));
-    assert!(budget_guard_fires(41.0, 10.0));
+    // A budget above the floor keeps its eight times: a machine four
+    // times slower than its work rate says is not cut.
+    assert!(!budget_guard_fires(4.0 * 10.0, 10.0));
+    assert!(!budget_guard_fires(79.0, 10.0));
+    assert!(budget_guard_fires(81.0, 10.0));
 }
 
 #[test]

@@ -1,8 +1,43 @@
-# The machine: memory ledger and KiCad's DRC cache
+# The machine: speed and load, memory ledger and KiCad's DRC cache
 
 Answers: why a run waits (`memory ledger: waiting to reserve ...`), how runs on one machine share its memory, where KiCad's DRC results are cached and how to turn the cache off, and why KiCad's checks run without the user's global libraries.
 
 Entry point and cookbook: [../agents.md](../agents.md).
+
+## Speed and load
+
+Budgets are work, in seconds of a reference machine (a Ryzen 5950X,
+idle): `total_seconds` 1500 is the work that machine does in 1500 s. The
+same inputs give the same board on a slower machine, on a loaded one and
+at any thread count (`RAYON_NUM_THREADS`); only the wall clock differs.
+Nothing has to be set for that.
+
+- A run measures the machine in its first second and prints it (`work
+  rate: ... (reference); measured ... 0.35 and 0.16 of the reference`).
+  A layout then says how long its budget will take here (`layout: a
+  budget of 1500 s of work ...: expect about 4300 to 9400 s of wall
+  clock`; `predicted_wall_seconds` in `status.json`). The measurement
+  follows the load of that second, so the prediction is rough; the
+  result does not depend on it.
+- The wall clock stops only a run that is stuck: a layout at
+  `wall_guard` (8) times its budget, times the slowdown measured at the
+  start (at most 4); route mode's phases at 8 times their work, likewise
+  stretched; fixed caps of single steps (KiCad's check of an input, a
+  local repair's search) at 4 times their idle allowance, likewise
+  stretched. A machine that turns four times slower during a run stays
+  inside them. A run that is cut says `wall guard: the wall clock cut
+  the run short`, exits 3 and lists the cut in the verdict (`cut`): do
+  not compare its board with another run's.
+- Waiting in the memory ledger (below) is wall clock, not work: it
+  changes when a run ends, not what it produces (`ledger_wait_seconds`).
+- What still depends on the machine: a board whose router needs more
+  memory than the machine has is refused (an input error, not another
+  board); `layout-kicad-board` with a free dimension probes as many
+  sizes side by side as memory and threads allow, which decides which
+  sizes it tries.
+- `PCB_WORK_RATE=<expansions/s>[,<placer units/s>]` applies other rates
+  than the reference's (an experiment: the same budget then buys other
+  work, and another board).
 
 ## The memory ledger
 

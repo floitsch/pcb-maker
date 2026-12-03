@@ -520,7 +520,8 @@ pub fn repair_kicad_via_short(
                 let version = stored["kicad_version"]
                     .as_str()
                     .ok_or("missing native version")?;
-                let partition_limit = Instant::now() + std::time::Duration::from_secs(20);
+                let partition_limit = Instant::now()
+                    + pcb_router::router::safety_cap(std::time::Duration::from_secs(20));
                 let partition_expired = || expired() || Instant::now() >= partition_limit;
                 let mut partition = |expected: &str| {
                     if partition_expired() {

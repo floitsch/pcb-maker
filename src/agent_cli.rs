@@ -356,10 +356,12 @@ fn classify(error: String) -> Failure {
     }
 }
 
-/// The machine's work rates for this run, before any work
-/// (`pcb_kicad::calibrate_work_rate`): measured, or pinned by
+/// The work rates for this run, before any work
+/// (`pcb_kicad::calibrate_work_rate`): the reference's, or pinned by
 /// `PCB_WORK_RATE` or the router settings `work_rate` and
-/// `placer_work_rate`. Printed, and written into the verdict.
+/// `placer_work_rate`; the machine's speed is measured beside them for the
+/// log, the verdict and the wall-clock guards. Printed, and written into
+/// the verdict.
 fn calibrate_work_rate(router: Option<&pcb_kicad::KiCadBoardRouterConfig>) -> Result<(), Failure> {
     let pinned = match router.map(|config| (config.work_rate, config.placer_work_rate)) {
         Some((Some(expansions), placer)) => Some((expansions, placer)),
@@ -609,7 +611,7 @@ fn override_warnings(config: &pcb_kicad::KiCadBoardRouterConfig) -> Vec<String> 
 
 const ROUTE_USAGE: &str = "usage: pcb-maker route-kicad-board <project-dir> <board-id> <out-dir> [router-config.json|auto] [--reference <project-dir>|none] [--reuse-routes <previous.kicad_pcb>] [--compare-incumbent <project-dir>] [--strip]";
 const LAYOUT_USAGE: &str = "usage: pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> [router-config.json|auto] [layout-config.json] [--reference <project-dir>|none] [--reuse-routes <previous.kicad_pcb>] [--placement-seed N] [--check-sub-boards]";
-const PLACE_USAGE: &str = "usage: pcb-maker place-kicad-board <project-dir> <board-id> <out-dir> [layout-config.json|placer-config.json] [--reference <project-dir>] [--router <router-config.json|auto>] [--measure-work-rate]";
+const PLACE_USAGE: &str = "usage: pcb-maker place-kicad-board <project-dir> <board-id> <out-dir> [layout-config.json|placer-config.json] [--reference <project-dir>] [--router <router-config.json|auto>]";
 
 fn note_second_ring_retry(
     verdict: &mut KiCadVerdict,
@@ -1651,6 +1653,15 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         "layout",
         Some(config.total_seconds),
     );
+    // What the agent waits for: the budget is the reference machine's
+    // seconds, and this machine's speed says how long they take here.
+    let rate = pcb_kicad::work_rate();
+    if let Some((low, high)) = rate.wall_seconds(config.total_seconds, true) {
+        pcb_kicad::run_status::predicted_wall(low, high);
+    }
+    if let Some(line) = rate.wall_line(config.total_seconds, true) {
+        eprintln!("layout: {line}");
+    }
     let result = match pcb_kicad::layout_kicad_board(
         Path::new(source),
         board_id,
@@ -2079,15 +2090,6 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
 
 fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let command = "place-kicad-board";
-    // --measure-work-rate: the rates measured at the start, as a layout
-    // takes them (default: the reference's, pinned).
-    let measure = arguments
-        .iter()
-        .any(|argument| argument == "--measure-work-rate");
-    let arguments = arguments
-        .into_iter()
-        .filter(|argument| argument != "--measure-work-rate")
-        .collect();
     let (positional, values) = split_flags(arguments, &["--reference", "--router"], PLACE_USAGE)?;
     positional_count(&positional, 3..=4, PLACE_USAGE)?;
     let (source, board_id, output) = (&positional[0], &positional[1], &positional[2]);
@@ -2127,20 +2129,7 @@ fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     input_warnings.extend(check_kicad(true)?);
     // The rates first: the escape demand's measurements and the
     // placement's budget count work.
-    if measure {
-        calibrate_work_rate(Some(&router))?;
-    } else {
-        let pinned = match (router.work_rate, router.placer_work_rate) {
-            (Some(expansions), placer) => Some((expansions, placer)),
-            (None, Some(_)) => {
-                return Err(Failure::Usage(
-                    "the router setting placer_work_rate needs work_rate beside it".into(),
-                ));
-            }
-            (None, None) => None,
-        };
-        pcb_kicad::calibrate_reference_by_default(pinned).map_err(Failure::Usage)?;
-    }
+    calibrate_work_rate(Some(&router))?;
     // What the layout of this config places with (the layout's share of
     // its budget, 600 s of work by default; the race's seeds; the escape
     // demand measured with the router's rules), so that the check's yes is
@@ -3844,7 +3833,7 @@ free_dimension (chosen, probes, reason).";
 const PLACE_HELP: &str = "\
 Places a KiCad board's movable parts (no routing): for checking constraints in seconds.
 
-usage: pcb-maker place-kicad-board <project-dir> <board-id> <out-dir> [layout-config.json|placer-config.json] [--reference <project-dir>] [--router <router-config.json|auto>] [--measure-work-rate]
+usage: pcb-maker place-kicad-board <project-dir> <board-id> <out-dir> [layout-config.json|placer-config.json] [--reference <project-dir>] [--router <router-config.json|auto>]
 
   <project-dir>        the KiCad project directory holding <board-id>.kicad_pcb (and .kicad_pro).
   <board-id>           the board's file stem: myboard for myboard.kicad_pcb.
@@ -3860,10 +3849,8 @@ usage: pcb-maker place-kicad-board <project-dir> <board-id> <out-dir> [layout-co
                        (verdict.sub_boards); default none: the fixed parts and the nets tell.
   --router <file|auto> the router config the layout will take (default auto: the project's rules):
                        its clearances, and the escape demand's measurements route with it.
-  --measure-work-rate  measure the work rates at the start, as a layout does (default: the
-                       reference's 3.15e6,150e6 pinned, so that the check repeats on a loaded
-                       machine; PCB_WORK_RATE pins others). A layout's verdict gives the rates it
-                       ran at: PCB_WORK_RATE=<work_rate>,<placer_work_rate> repeats its placement.
+The check places with the reference machine's work rates, as a layout does: the same inputs
+give the same placement on any machine and under any load.
 
 A board with room places in seconds. What cannot fit is an input error at once (exit 2): a region
 smaller than its part, a row longer than the outline, parts held at one edge that need more length
