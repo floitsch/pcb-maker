@@ -159,6 +159,9 @@ pub(super) fn new_finding_nets(
     let mut nets = std::collections::BTreeSet::new();
     let mut unnamed = 0;
     for finding in findings(candidate, "violations")? {
+        if withholds_nothing(finding) {
+            continue;
+        }
         if let Some(count) = counts
             .get_mut(&finding_key(finding))
             .filter(|count| **count != 0)
@@ -193,6 +196,53 @@ pub(super) fn new_finding_nets(
         nets.extend(named.into_iter().map(str::to_string));
     }
     Ok((nets, unnamed))
+}
+
+/// Whether a new finding of the board with the prior copper withholds no
+/// net's copper: one a board's verdict does not count against it
+/// (`native_report::count_scoped_drc_errors`: a warning, an excluded
+/// finding, a type that is never counted: silkscreen, texts, library
+/// comparisons). The continued board is judged by the errors it adds
+/// (`Delta::errors`), so only those cost a net its copper; a warning the
+/// previous board was accepted with comes back with the kept copper and
+/// is reported (`new_findings`). On cynthion-hardware, whose custom rules
+/// keep silkscreen off vias, 32 `silk_overlap` warnings at vias the
+/// previous board has too withheld the copper of 30 nets for one
+/// resistor's footprint (28 unconnected items against the previous 8),
+/// and one dangling plane stub of the previous board, a warning, all of
+/// GND's.
+fn withholds_nothing(finding: &Value) -> bool {
+    finding["severity"] != "error"
+        || finding["excluded"].as_bool() == Some(true)
+        || finding["type"]
+            .as_str()
+            .is_some_and(pcb_kicad_check::native_report::is_cosmetic_drc)
+}
+
+/// Why the report of the current input without the prior copper already
+/// rules the trial out, before anything is routed: a severity it does not
+/// cover, or a finding type copper can change at KiCad's cap (the trial's
+/// report has at least as many, and its comparison would refuse the board
+/// after the whole route).
+pub(super) fn input_refusal(baseline: &Value) -> Result<(), String> {
+    covers_all_severities(baseline)?;
+    match crate::open_repair::copper_finding_types_at_cap(baseline).first() {
+        Some(kind) => Err(format!(
+            "KiCad's check of the current input reached the DRC finding cap for {kind}: what the prior copper adds cannot be told"
+        )),
+        None => Ok(()),
+    }
+}
+
+fn covers_all_severities(report: &Value) -> Result<(), String> {
+    let severities = findings(report, "included_severities")?;
+    if ["error", "warning", "exclusion"]
+        .iter()
+        .any(|severity| !severities.iter().any(|known| known == *severity))
+    {
+        return Err("KiCad's reuse check did not cover all DRC severities".into());
+    }
+    Ok(())
 }
 
 fn finding_key(finding: &Value) -> String {
@@ -272,13 +322,7 @@ pub(super) fn blamed_nets(
 
 fn compare_reports(baseline: &Value, trial: &Value, allowed_open: usize) -> Result<Delta, String> {
     for report in [baseline, trial] {
-        let severities = findings(report, "included_severities")?;
-        if ["error", "warning", "exclusion"]
-            .iter()
-            .any(|severity| !severities.iter().any(|known| known == *severity))
-        {
-            return Err("KiCad's reuse check did not cover all DRC severities".into());
-        }
+        covers_all_severities(report)?;
     }
     let open = unconnected_count(trial)?;
     if open > allowed_open {
@@ -295,25 +339,27 @@ fn compare_reports(baseline: &Value, trial: &Value, allowed_open: usize) -> Resu
             "KiCad found schematic parity issues in the current input or seeded trial".into(),
         );
     }
+    // The findings copper cannot change (`COPPER_INDEPENDENT_TYPES`) are
+    // not compared and their cap refuses nothing, as in the open repairs:
+    // where KiCad caps them, two checks may list different ones.
+    let copper =
+        |item: &&Value| !pcb_kicad_check::native_report::is_copper_independent_finding(item);
+    if let Some(kind) = crate::open_repair::copper_finding_types_at_cap(trial).first() {
+        return Err(format!(
+            "KiCad's seeded trial reached the DRC finding cap for {kind}"
+        ));
+    }
     let mut counts = BTreeMap::<String, usize>::new();
-    for item in findings(baseline, "violations")? {
+    for item in findings(baseline, "violations")?.iter().filter(copper) {
         *counts.entry(finding_key(item)).or_default() += 1;
     }
     let metric = trial["coordinate_units"] == "mm";
     let mut delta = Delta::default();
     let mut extra_examples = Vec::new();
-    let mut seen = BTreeMap::<&str, usize>::new();
-    for item in findings(trial, "violations")? {
+    for item in findings(trial, "violations")?.iter().filter(copper) {
         let kind = item["type"]
             .as_str()
             .ok_or("KiCad DRC finding has no type")?;
-        let occurrences = seen.entry(kind).or_default();
-        *occurrences += 1;
-        if *occurrences >= 199 {
-            return Err(format!(
-                "KiCad's seeded trial reached the DRC finding cap for {kind}"
-            ));
-        }
         if let Some(count) = counts
             .get_mut(&finding_key(item))
             .filter(|count| **count != 0)
@@ -476,7 +522,8 @@ mod tests {
         .unwrap();
         let neck = |first: &str, second: &str| {
             json!({
-                "type": "connection_width", "severity": "warning",
+                // (An error: a warning withholds no copper.)
+                "type": "connection_width", "severity": "error",
                 "description": "Copper connection too narrow (rule min 0.2 mm; actual 0.09 mm)",
                 "items": [
                     {"description": "Track [+3V3] on F.Cu", "uuid": first, "pos": {"x": 1, "y": 1}},
@@ -636,6 +683,83 @@ mod tests {
         assert_eq!(unnamed, 1);
         let (nets, unnamed) = new_finding_nets(&candidate, &candidate).unwrap();
         assert!(nets.is_empty() && unnamed == 0);
+    }
+
+    /// Trial 2026-12-03 (cynthion-hardware, 348 footprints): the checks
+    /// run without the user's libraries, so every footprint has a library
+    /// warning and the type is at KiCad's cap on the input and the trial
+    /// alike. The trial's own cap test refused the continued board after
+    /// its whole route.
+    #[test]
+    fn the_cap_of_findings_copper_cannot_change_refuses_nothing() {
+        let library = |first: usize| -> Vec<Value> {
+            (first..first + 199)
+                .map(|index| {
+                    json!({"type": "lib_footprint_issues", "severity": "warning",
+                        "description": "library", "items": [{"uuid": index.to_string()}]})
+                })
+                .collect()
+        };
+        // Two checks list different findings of the capped type.
+        let baseline = report(library(0));
+        let trial = report(library(100));
+        let delta = compare_reports(&baseline, &trial, 0).unwrap();
+        assert!(delta.counts.is_empty() && delta.errors.is_empty());
+        assert!(input_refusal(&baseline).is_ok());
+        let (nets, unnamed) = new_finding_nets(&baseline, &trial).unwrap();
+        assert!(nets.is_empty() && unnamed == 0);
+        // A type copper changes at its cap is told at once, on the input.
+        let widths = report(vec![
+            json!({"type": "track_width", "severity": "error",
+                "description": "width", "items": []});
+            199
+        ]);
+        let refusal = input_refusal(&widths).unwrap_err();
+        assert!(refusal.contains("the current input reached the DRC finding cap for track_width"));
+        let refusal = compare_reports(&baseline, &widths, 0).err().unwrap();
+        assert_eq!(
+            refusal,
+            "KiCad's seeded trial reached the DRC finding cap for track_width"
+        );
+    }
+
+    /// Same trial: the board's custom rules keep silkscreen off vias, the
+    /// previous board has 61 such warnings, and the 32 at kept vias gave
+    /// up the copper of 30 nets for one resistor's footprint.
+    #[test]
+    fn a_finding_no_verdict_counts_withholds_no_copper() {
+        let silk = json!({
+            "type": "silk_overlap", "severity": "warning",
+            "description": "Silkscreen clearance (rule 'silk_graphic_over_via')",
+            "items": [
+                {"description": "Segment of J8 on F.Silkscreen", "pos": {"x": 1, "y": 2}},
+                {"description": "Via [/B7] on F.Cu - B.Cu", "pos": {"x": 1, "y": 2}},
+            ],
+        });
+        let clearance = json!({
+            "type": "clearance", "severity": "error", "description": "Clearance violation",
+            "items": [
+                {"description": "Via [/B8] on F.Cu - B.Cu", "pos": {"x": 3, "y": 4}},
+                {"description": "Pad 1 [GND] of R30 on F.Cu", "pos": {"x": 3, "y": 4}},
+            ],
+        });
+        // The previous board's own dangling plane stub, a warning.
+        let dangling = json!({
+            "type": "track_dangling", "severity": "warning",
+            "description": "Track has unconnected end",
+            "items": [{"description": "Track [GND] on In1.Cu, length 0.9899 mm",
+                "pos": {"x": 5, "y": 6}}],
+        });
+        let mut excluded = clearance.clone();
+        excluded["excluded"] = json!(true);
+        excluded["items"][0]["description"] = json!("Via [/B9] on F.Cu - B.Cu");
+        let (nets, unnamed) = new_finding_nets(
+            &report(vec![]),
+            &report(vec![silk, clearance, dangling, excluded]),
+        )
+        .unwrap();
+        assert_eq!(nets.into_iter().collect::<Vec<_>>(), ["/B8".to_string()]);
+        assert_eq!(unnamed, 0);
     }
 
     #[test]
