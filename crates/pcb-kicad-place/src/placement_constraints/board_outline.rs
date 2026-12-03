@@ -17,16 +17,17 @@ pub struct KiCadOutlineConstraint {
     pub height: Option<f64>,
     /// Board area per unit of part area when sizing automatically.
     /// Default: 2 on two layers, 1.5 on more, the median of 616 open-source
-    /// boards (1.9 and 1.4); `layout-kicad-board` grows it while the parts
-    /// do not fit or the first route leaves connections open.
+    /// boards (1.9 and 1.4), each side raised to what the parts need
+    /// beside area (`KiCadSettledOutline`): one size for the project.
     #[serde(default)]
     pub area_factor: Option<f64>,
     /// Width over height when sizing automatically (default 1.5).
     #[serde(default)]
     pub aspect: Option<f64>,
-    /// When sizing automatically, `layout-kicad-board` goes on shrinking the
-    /// board by a fifth while a quick route still completes: the smallest
-    /// board that routes.
+    /// When sizing automatically, `layout-kicad-board` places and routes a
+    /// quick probe at the area's size and goes on shrinking the board by a
+    /// fifth while the probe still completes: the smallest board that
+    /// routes. Its trials take their work out of the placement's share.
     #[serde(default)]
     pub shrink: bool,
     /// Top-left corner in board coordinates. Default: the old outline's

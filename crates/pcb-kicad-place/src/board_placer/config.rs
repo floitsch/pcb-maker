@@ -65,7 +65,7 @@ pub struct KiCadBoardPlacerConfig {
     #[serde(skip)]
     pub work_seconds: Option<f64>,
     /// Of the layout's placement budget, the work spent before this
-    /// placement (sizing the outline from the parts): `work_seconds` is
+    /// placement (an outline with `shrink`, sized by trial placements): `work_seconds` is
     /// what it left. Only said (the race over skeletons' summary).
     #[serde(skip)]
     pub work_seconds_taken: f64,
