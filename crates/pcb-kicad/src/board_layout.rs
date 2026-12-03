@@ -664,8 +664,8 @@ pub struct KiCadBoardLayoutResult {
     /// `score-kicad-board` reports them).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quality: Option<crate::quality::KiCadQualityReport>,
-    /// Outline sizes tried when the outline is sized from the parts,
-    /// smallest first.
+    /// Outline sizes tried when the outline is sized from the parts with
+    /// `shrink`, in the order tried.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outline_sizing: Vec<KiCadOutlineTrial>,
     /// Nets unfinished after an equal probe of the kept placement and of
@@ -767,11 +767,12 @@ pub fn wall_guard_seconds(total_seconds: f64, wall_guard: f64) -> Result<f64, St
     Ok(wall_guard * total_seconds.max(0.0))
 }
 
-/// For an outline sized from the parts (no size, no `area_factor`): starts
-/// at the size designers use and grows it by a quarter while the parts do
-/// not fit or a quick route leaves connections open; with `shrink`, when
-/// the first size routes, shrinks it by a fifth while it still does. Sets
-/// the chosen factor in `placer_config` and returns the sizes tried.
+/// For an outline sized from the parts with `shrink`: places and routes a
+/// quick probe at the size the parts' area gives and, when that routes,
+/// shrinks it by a fifth while it still does. Sets the chosen factor in
+/// `placer_config` and returns the sizes tried. Its trial placements take
+/// their work out of the placement's share. Without `shrink` the placer
+/// settles the size alone (`KiCadSizedOutline`), and this does nothing.
 #[allow(
     clippy::too_many_arguments,
     reason = "the layout's work accounts (work, its deadline, the pool's excess) are threaded through by reference"
@@ -786,9 +787,9 @@ fn size_outline(
     work_deadline: f64,
     pool_excess: &mut f64,
 ) -> Result<Vec<KiCadOutlineTrial>, String> {
-    let Some(shrink) = automatic_outline(placer_config).map(|outline| outline.shrink) else {
+    if !automatic_outline(placer_config).is_some_and(|outline| outline.shrink) {
         return Ok(Vec::new());
-    };
+    }
     let board = source_directory.join(format!("{board_id}.kicad_pcb"));
     let start = default_area_factor(&crate::canonical_order::parse_board(
         &fs::read_to_string(&board)
@@ -799,25 +800,21 @@ fn size_outline(
     quick.negotiation_seconds = quick.negotiation_seconds.min(60.0);
     quick.cleanup_passes = 0;
     quick.via_reduction_rounds = 0;
+    eprintln!("layout: sizing the outline (shrink)");
+    crate::run_status::phase("sizing the outline", Some(*work));
     let sizing = output_directory.join("sizing");
     fs::create_dir_all(&sizing)
         .map_err(|error| format!("failed to create {}: {error}", sizing.display()))?;
     let mut trials = Vec::new();
     let mut chosen = None;
-    // Grow from the start; with `shrink`, once the start routes, shrink.
-    let steps: Vec<f64> = (0..4)
-        .map(|step| 1.25f64.powi(step))
-        .chain((1..5).map(|step| 0.8f64.powi(step)))
-        .collect();
+    // The start; once it routes, shrink.
+    let steps: Vec<f64> = (0..5).map(|step| 0.8f64.powi(step)).collect();
     for scale in steps {
         let routed_first = trials
             .first()
             .is_some_and(|trial: &KiCadOutlineTrial| trial.open == Some(0));
-        if scale < 1.0 && !(shrink && routed_first) {
+        if scale < 1.0 && !routed_first {
             break;
-        }
-        if scale > 1.0 && routed_first {
-            continue;
         }
         let factor = (start * scale * 100.0).round() / 100.0;
         let mut config = placer_config.clone();
@@ -895,25 +892,6 @@ fn size_outline(
             continue;
         }
         chosen = Some(factor);
-        // Growing stops at the first size that routes; the start size with
-        // `shrink` goes on to smaller ones.
-        if open == Some(0) && !(shrink && scale == 1.0) {
-            break;
-        }
-    }
-    // None routed completely: the size with the fewest open connections
-    // (the larger one on a tie), for the moves to finish.
-    if trials.iter().all(|trial| trial.open != Some(0))
-        && let Some(best) = trials
-            .iter()
-            .filter(|trial| trial.open.is_some())
-            .min_by(|a, b| {
-                a.open
-                    .cmp(&b.open)
-                    .then(b.area_factor.total_cmp(&a.area_factor))
-            })
-    {
-        chosen = Some(best.area_factor);
     }
     if let (Some(factor), Some(outline)) = (chosen, automatic_outline(placer_config)) {
         outline.area_factor = Some(factor);

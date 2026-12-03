@@ -109,3 +109,69 @@ fn f1_places_the_same_in_either_order_of_the_file() {
         "the placed boards differ as parse_board reads them"
     );
 }
+
+/// An outline the tool sizes (`"outline": {}`) is the project's: the same
+/// at two seeds and two budgets (a place check and a layout differ in
+/// those), reported with the entry that pins it, and that entry gives the
+/// same placement.
+#[test]
+fn the_sized_outline_is_the_same_at_every_seed_and_its_pin_repeats_it() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("pcb-maker-f1-sized-{}-{nonce}", std::process::id()));
+    let source = root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("f1.kicad_pcb"), f1_text()).unwrap();
+    fs::copy(
+        fixtures().join("f1/f1.kicad_pro"),
+        source.join("f1.kicad_pro"),
+    )
+    .unwrap();
+    let place = |name: &str, outline: &str, seed: u64, work: f64| {
+        let constraints = serde_json::from_str(&format!(
+            r#"{{"version": 1, "move_all": true, "outline": {outline}}}"#
+        ))
+        .unwrap();
+        let config = KiCadBoardPlacerConfig {
+            constraints: Some(KiCadConstraintsSource::Inline(constraints)),
+            work_seconds: Some(work),
+            tuning: crate::KiCadPlacerTuning {
+                placement_seeds: 1,
+                seed,
+                ..Default::default()
+            },
+            ..KiCadBoardPlacerConfig::default()
+        };
+        let output = root.join(name);
+        let result = place_kicad_board(&source, "f1", &output, &config).unwrap();
+        (
+            result,
+            fs::read_to_string(output.join("f1.kicad_pcb")).unwrap(),
+        )
+    };
+    let (first, first_board) = place("first", "{}", 1, 2.0);
+    let (second, _) = place("second", "{}", 7, 4.0);
+    let sized = first.sized_outline.clone().expect("the tool sized it");
+    assert_eq!(first.outline_mm, Some(sized.size_mm));
+    assert_eq!(second.outline_mm, first.outline_mm);
+    assert_eq!(second.sized_outline, first.sized_outline);
+    assert_eq!(sized.area_size_mm, sized.size_mm, "{sized:?}");
+    assert!(sized.raised_for.is_empty(), "{sized:?}");
+    assert!(sized.summary.contains("pins it"), "{}", sized.summary);
+    // The pin: the same rectangle and the same placement, and no report
+    // of a size the tool chose.
+    let (pinned, pinned_board) = place("pinned", &sized.pin["outline"].to_string(), 1, 2.0);
+    assert_eq!(pinned.outline_mm, first.outline_mm);
+    assert!(pinned.sized_outline.is_none());
+    assert!(
+        pinned_board == first_board,
+        "the pinned outline's board differs"
+    );
+    // A factor of the user's is theirs: nothing is settled or reported.
+    let (factored, _) = place("factored", r#"{"area_factor": 4}"#, 1, 2.0);
+    assert!(factored.sized_outline.is_none());
+    let _ = fs::remove_dir_all(&root);
+}

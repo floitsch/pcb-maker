@@ -54,6 +54,7 @@ pub mod placement_room;
 pub mod silk_fields;
 pub mod sub_boards;
 
+pub use board_placer::KiCadSizedOutline;
 pub use board_placer::{
     KiCadBoardPlacerConfig, KiCadBoardPlacerResult, KiCadClosedPad, KiCadExitMove, KiCadPadExits,
     KiCadPadExitsCensus, KiCadPadExitsReport, KiCadPanelCellClass, KiCadPanelCopiesReport,
