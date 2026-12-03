@@ -140,7 +140,8 @@ and reads the schematic's reference, not the library's. Libraries outside
 the project folder (`${KIPRJMOD}/../lib`) are used but not copied. All
 footprints sit at one point and there is no outline. Next to the board it writes, unless they exist:
 - `constraints.json`: `"move_all": true`, `"outline": {}` (sized from the
-  parts), and the plug-in connectors (USB, RF, audio and barrel jacks,
+  parts, once: the place check and the layout report the same
+  `sized_outline`, with the entry that pins it), and the plug-in connectors (USB, RF, audio and barrel jacks,
   D-sub, network, video, card edges, terminal blocks) on `"edge": "any"`,
   facing out. Edit it: it is where what the user wants goes. With
   `--near-decoupling` (off by default) it also holds the

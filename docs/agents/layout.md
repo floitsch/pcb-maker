@@ -124,11 +124,14 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      the passives around it, held. It runs where a seed's placement work
      is at least `min_work_seconds` (500 s): the layout's default budget
      gives the placement 600, so a layout or a place check at the
-     defaults places by skeleton **where the outline is given**. Where
-     the outline is sized from the parts (`"outline": {}`, the import's
-     starter), the sizing's work comes out of those 600 s first, and a
-     board whose sizing takes more than 100 s places plain at the default
-     budget (machdyne/eis, 119 parts: 146 s of sizing left 454). A layout
+     defaults places by skeleton, also where the tool sizes the outline
+     (`"outline": {}`, the import's starter: the size is computed from
+     the project and takes none of the placement's work; `sized_outline`
+     in `board-placer.json` and the verdict says the size, what set it,
+     how full it is and the `outline` entry that pins it, and the place
+     check's size is the layout's). Only `"outline": {"shrink": true}`
+     sizes by trial placements, whose work comes out of those 600 s
+     first. A layout
      with `total_seconds` under 1250 or a place check with
      `PCB_PLACER_WORK_SECONDS` under 500 places plain too, as with the
      race off (a quick check then answers for the plain placement, not
@@ -241,8 +244,8 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     is `<out-dir>.status.json` beside the output and moves to
     `<out-dir>/status.json` when the route is done. It holds `state`
     (`running`, `done`, `failed`), `phase` and `phase_started`, `step`
-    (what the phase is doing: `size 2: the outline at 1.63 times the
-    parts' area: placing`, `move trial: U4 at pose 3, rerouted and
+    (what the phase is doing: `size 2: the outline at 1.2 times the
+    parts' area: placing` (an outline with `shrink`), `move trial: U4 at pose 3, rerouted and
     judged (2 open so far)`, `polishing the routes: clean-up, then via
     reduction`, the ladder's `3 rungs side by side`), `waiting` (what the run waits
     for outside its work: the machine's memory ledger while other runs

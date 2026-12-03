@@ -116,7 +116,7 @@ deadline is skipped and reported as cut.
 
 | # | Stage | Function, file | Hands on |
 | ---: | --- | --- | --- |
-| 1 | Outline sizing (only with an automatic outline) | `size_outline`, board_layout.rs | the outline in the placer config |
+| 1 | Outline shrinking (only with `"outline": {"shrink": true}`; any other automatic outline is settled by the placer's preparation, `settle_outline` in board_placer/place/prepare.rs) | `size_outline`, board_layout.rs | the outline in the placer config |
 | 2 | Placement | `place_kicad_board`, board_placer/place/ (below) | `placed/<id>.kicad_pcb`, `board-placer.json`, `KiCadBoardPlacerResult`: the kept poses and the other legal seeds' poses |
 | 3 | Pin swaps (with `pin_swaps` or `swappable`) | `swap_kicad_pins_in_place`, pin_swap.rs | the placed board, nets permuted |
 | 4 | Pours and classes added, the placed board lowered again | `add_pour_zones` (board_router/pour_plan.rs), `lower_placement` (board_placer/lower/) | the board as an `Expr`, a `pcb_placer::Problem` for the moves' legality |
