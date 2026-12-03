@@ -912,7 +912,8 @@ lowering (`lower_with_sides`); the board is lowered again with the choice.
 
 - **When:** the front's `room.utilization` is over the target (0.7) and no
   free surface-mount part is on the back (a schematic import's state; a
-  free part on the back says the sides were chosen and they stand). With
+  free part on the back says the sides were chosen and they stand; a
+  connector or a panel's repeated reference there says nothing). With
   `placer.allow_back` set the parts it names are the candidates and the
   second condition falls away. The census of 109 designers' boards
   (`experiments/two-sided.md` on the branch of that name) is the reason

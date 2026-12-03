@@ -143,6 +143,18 @@ pico-ice (the trial's project). References: the stored fixed-side rows
 of `build/nightly/2026-12-03/sweep`; for pico-ice main on the same task
 with its sides; cynthion has no fixed-side run.
 
+What the choice does on the 14 flipped tasks (the placer's first line,
+`build/scratch/side-assign/probe/`): it moves parts on 11. Parts freed
+to the front, then parts the branch puts on the back: vaio_re 98 / 178,
+glasgow 74 / 197, ecad-viewer video 91 / 131, MIDAS-MK2.1 130 / 122,
+4in1-mini 134 / 73, 4in1 148 / 112, OpenFC 64 / 75, eurorack-pmod 8 /
+87, SUMEC 28 / 60, pico-ice 27 / 24, cynthion - / 219. On three the
+branch and main get the same board: jetson-nano-baseboard and Sisu
+(the front is under the target once the free parts are on it, 0.57 and
+0.63, because the held parts stay on the back) and poly_kb_molecule_4x4
+(a panel: every reference is shared by its 16 copies, and a part with a
+shared reference is no candidate).
+
 ## The judge
 
 `experiments/side-assign/judge.sh` (queued 2026-12-03; it waits from

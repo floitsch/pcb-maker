@@ -151,11 +151,31 @@ pub(super) fn assign_sides(
         .iter()
         .filter(|form| form.head() == Some("footprint"))
         .collect();
+    // Left to the tool: not a part someone reaches, and no slot or mark
+    // of the board that would stay behind on the other side.
+    let left_to_tool = |index: usize| {
+        !reached_by_hand(footprints[index])
+            && problem.components[index].slots.is_empty()
+            && !lowered
+                .attached_marks
+                .iter()
+                .any(|&(_, part)| part == index)
+    };
+    // A back-side part the tool could have put there says the sides were
+    // chosen; a connector or a panel's repeated reference says nothing.
     if allowed.is_empty()
         && let Some(chosen) = (0..problem.components.len().min(footprints.len())).find(|&index| {
             problem.components[index].side == core::Side::Back
                 && unheld(problem, index)
+                && problem.components[index].hollow.is_empty()
                 && side_smd(footprints[index], 'B')
+                && left_to_tool(index)
+                && lowered
+                    .references
+                    .iter()
+                    .filter(|other| **other == lowered.references[index])
+                    .count()
+                    == 1
         })
     {
         return left(&format!(
@@ -168,12 +188,7 @@ pub(super) fn assign_sides(
             let reference = lowered.references[*index].as_str();
             Some(reference) != exclude
                 && if allowed.is_empty() {
-                    !reached_by_hand(footprints[*index])
-                        && problem.components[*index].slots.is_empty()
-                        && !lowered
-                            .attached_marks
-                            .iter()
-                            .any(|&(_, part)| part == *index)
+                    left_to_tool(*index)
                 } else {
                     permitted(allowed, reference)
                 }
@@ -181,7 +196,7 @@ pub(super) fn assign_sides(
         .collect();
     if candidates.is_empty() {
         return left(if allowed.is_empty() {
-            "no surface-mount part is free to change sides (held, constrained, a connector or a switch, or named in front)"
+            "no surface-mount part is free to change sides (each is held, constrained, a connector or a switch, named in front, or shares its reference with another footprint)"
         } else {
             "placer.allow_back names no front-side surface-mount part that is free to change sides"
         });
