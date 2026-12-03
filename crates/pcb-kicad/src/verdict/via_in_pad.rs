@@ -97,7 +97,14 @@ pub(super) fn grouped_retries(
     let codes = crate::net_codes(pcb);
     let mut groups = BTreeMap::<_, Vec<KiCadEnclosedOpenPad>>::new();
     for closed in &planned.closed {
-        if closed.pads.is_empty() {
+        // Only the pads a via fits in: the patch opens no other
+        // (`KiCadClosedPads::no_via_fits`).
+        let feasible: Vec<&String> = closed
+            .pads
+            .iter()
+            .filter(|pad| !closed.no_via_fits.contains(pad))
+            .collect();
+        if feasible.is_empty() {
             continue;
         }
         let Some([footprint]) = footprints.get(&closed.part).map(Vec::as_slice) else {
@@ -120,7 +127,7 @@ pub(super) fn grouped_retries(
                 continue;
             };
             let label = format!("{number} ({})", names.normalize(net));
-            if !closed.pads.contains(&label) {
+            if !feasible.contains(&&label) {
                 continue;
             }
             let validated =
@@ -142,10 +149,9 @@ pub(super) fn grouped_retries(
                 .and_modify(|entry| *entry = None)
                 .or_insert(value);
         }
-        let Some(open_pads) = closed
-            .pads
+        let Some(open_pads) = feasible
             .iter()
-            .map(|label| open_pads.remove(label).flatten())
+            .map(|label| open_pads.remove(*label).flatten())
             .collect::<Option<Vec<_>>>()
         else {
             continue;

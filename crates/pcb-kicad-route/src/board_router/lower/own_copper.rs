@@ -64,6 +64,39 @@
 //! one near the other net's pad; the rest of it stays no net's, so the
 //! model never joins the two nets, and KiCad finds no short between them
 //! (osprey's feed and ground).
+//!
+//! A pad walled by another pad of its footprint: a Kelvin sense resistor's
+//! sense pads, 0.15 mm strips inside its solder pads (cynthion's
+//! `R_0603_1608Metric_Current_Sense`, `(net_tie_pad_groups "1, 2" "3, 4")`).
+//! Two pads of one footprint and of two nets whose copper touches are
+//! joined by the footprint itself (`OwnCopper::mates`), declared a net tie
+//! or not. kicad-cli 10.0.8 on hand-made boards of that footprint
+//! (docs/experiments/net-ties.md: 5 rotations, 3 runs each):
+//!
+//! - Declared, the two pads have no finding against each other; undeclared
+//!   they are a `shorting_items` (and a `solder_mask_bridge`) from the
+//!   start, the footprint's own.
+//! - A track of the inner pad's net that starts on that pad and leaves
+//!   across the outer pad's edge: no finding where the outer pad is a
+//!   rectangle. Where it is a rounded rectangle (cynthion's), KiCad
+//!   reports `shorting_items` for the same track in about half of the
+//!   cases, differently from run to run on one file (80, 83 and 94 of 180
+//!   tracks in three runs): its net-tie exclusion asks whether the
+//!   collision's position lies in the track's own pad, and that position
+//!   is not stable for a compound pad shape. The designer's board has 4
+//!   such findings on its 8 sense tracks.
+//! - A track of that net near the outer pad that does not touch the inner
+//!   pad is a `clearance` finding (always for the rounded rectangle), and
+//!   one that crosses the outer pad from outside a `shorting_items`.
+//! - Undeclared, every such track is a `shorting_items`.
+//!
+//! So the inner pad gets the same exits as a pad walled by a graphic:
+//! straight corridors from its centre across the pad that walls it, fenced
+//! so that its track crosses along the axis. The outer pad's copper is cut
+//! back by the corridors for the model only (it stays that pad's terminal
+//! and its net passes the fence; no copper of the inner pad's net is laid
+//! in them), and every via keeps out of them. What KiCad reports between
+//! the outer pad and the crossing is the footprint's (`WalledPad`).
 
 use super::footprint::Footprint;
 use super::*;
@@ -105,6 +138,9 @@ pub(super) struct Exit {
     pub radius: f64,
     pub clearance: f64,
     pub half_width: f64,
+    /// The copper (obstacles) of the footprint's pads that wall the pad
+    /// with the footprint's graphics (`OwnCopper::mates`).
+    pub mates: Vec<usize>,
 }
 
 /// A pad the lowering wired through its own footprint's copper: what the
@@ -120,17 +156,23 @@ pub struct WalledPad {
     /// The copper layer of its corridors.
     pub layer: usize,
     /// The graphics its corridors cut: uuid (None where the file gives
-    /// none) and kind (`fp_poly`).
+    /// none) and kind (`fp_poly`); and the footprint's pads of other nets
+    /// they cut (`OwnCopper::mates`), kind `pad <number>`.
     pub graphics: Vec<(Option<String>, String)>,
     /// Its corridors: start (the pad's centre), end, half width.
     pub corridors: Vec<([f64; 2], [f64; 2], f64)>,
     /// The footprint's pads (numbers) that those graphics touch: a net tie
     /// of them is KiCad's own way to let their nets touch the graphic.
     pub touching: Vec<String>,
+    /// Whether the footprint declares the pad and the pads that wall it
+    /// one net tie group (`net_tie_pad_groups`); false for a pad walled by
+    /// graphics only.
+    pub tie_declared: bool,
 }
 
-/// A footprint with copper graphics of its own (not a net tie's), queued
-/// by `Builder::footprint` until every footprint's pads are known.
+/// A footprint with copper graphics of its own (not a net tie's) or with
+/// touching pads of different nets, queued by `Builder::footprint` until
+/// every footprint's pads are known.
 pub(crate) struct OwnCopper {
     pub reference: String,
     /// Its copper graphics, by obstacle index.
@@ -141,25 +183,84 @@ pub(crate) struct OwnCopper {
     pub openings: std::ops::Range<usize>,
     /// Its pads with copper: number, centre, copper obstacles.
     pub pads: Vec<(String, [f64; 2], Vec<usize>)>,
+    /// Per pad, its uuid (`Footprint::pad_ids`).
+    pub pad_ids: Vec<Option<String>>,
+    /// Per pad, the footprint's pads (indices into `pads`) of another net
+    /// whose copper touches or overlaps its copper on a layer: the
+    /// footprint joins the two nets there (a net tie's pads, a Kelvin
+    /// resistor's sense pad inside its solder pad).
+    pub mates: Vec<Vec<usize>>,
+    /// The footprint's declared net tie groups, by pad number.
+    pub tie_groups: Vec<Vec<String>>,
 }
 
 impl OwnCopper {
     /// The footprint's own copper, once its pads are lowered; None without
     /// any.
-    pub(super) fn of(footprint: &Footprint) -> Option<Self> {
-        (!footprint.own_copper.is_empty()).then(|| Self {
-            reference: footprint.reference.clone(),
-            graphics: footprint.own_copper.clone(),
-            graphic_ids: footprint.own_copper_ids.clone(),
-            openings: footprint.graphic_openings.clone(),
-            pads: footprint
-                .pads
-                .iter()
-                .zip(&footprint.copper)
-                .map(|(pad, copper)| (pad.number.clone(), pad.center, copper.clone()))
-                .collect(),
-        })
+    pub(super) fn of(footprint: &Footprint, obstacles: &[core::Obstacle]) -> Option<Self> {
+        let mates = pad_mates(footprint, obstacles);
+        (!footprint.own_copper.is_empty() || mates.iter().any(|mates| !mates.is_empty())).then(
+            || Self {
+                reference: footprint.reference.clone(),
+                graphics: footprint.own_copper.clone(),
+                graphic_ids: footprint.own_copper_ids.clone(),
+                openings: footprint.graphic_openings.clone(),
+                pads: footprint
+                    .pads
+                    .iter()
+                    .zip(&footprint.copper)
+                    .map(|(pad, copper)| (pad.number.clone(), pad.center, copper.clone()))
+                    .collect(),
+                pad_ids: footprint.pad_ids.clone(),
+                mates,
+                tie_groups: footprint.tie_groups.clone(),
+            },
+        )
     }
+
+    /// Whether the footprint declares pad `pad` and all of `mates` (indices
+    /// into `pads`) one net tie group.
+    fn declares(&self, pad: usize, mates: &[usize]) -> bool {
+        !mates.is_empty()
+            && self.tie_groups.iter().any(|group| {
+                std::iter::once(&pad)
+                    .chain(mates)
+                    .all(|&index| group.contains(&self.pads[index].0))
+            })
+    }
+}
+
+/// Per pad of `footprint`, its pads of another net whose copper touches its
+/// own on a shared layer (`OwnCopper::mates`).
+fn pad_mates(footprint: &Footprint, obstacles: &[core::Obstacle]) -> Vec<Vec<usize>> {
+    let mut mates = vec![Vec::new(); footprint.pads.len()];
+    let inside = |a: &PadBox, b: &PadBox| {
+        (0..2).all(|axis| a.bounds[0][axis] <= b.bounds[1][axis] + 1.0e-6)
+            && (0..2).all(|axis| b.bounds[0][axis] <= a.bounds[1][axis] + 1.0e-6)
+    };
+    for first in 0..footprint.pads.len() {
+        for second in first + 1..footprint.pads.len() {
+            if !inside(&footprint.pads[first], &footprint.pads[second]) {
+                continue;
+            }
+            let touch = footprint.copper[first].iter().any(|&a| {
+                let a = &obstacles[a];
+                footprint.copper[second].iter().any(|&b| {
+                    let b = &obstacles[b];
+                    a.net.is_some()
+                        && b.net.is_some()
+                        && a.net != b.net
+                        && a.layers & b.layers != 0
+                        && core::verify::shape_distance(&a.shape, &b.shape) <= 1.0e-6
+                })
+            });
+            if touch {
+                mates[first].push(second);
+                mates[second].push(first);
+            }
+        }
+    }
+    mates
 }
 
 impl Builder {
@@ -182,7 +283,7 @@ impl Builder {
     /// alike, and each corridor is copper of its pad's net and a pour
     /// keepout.
     pub(super) fn own_copper_exits(&mut self, ctx: &Context, footprint: &OwnCopper) {
-        if footprint.graphics.is_empty() {
+        if footprint.graphics.is_empty() && footprint.mates.iter().all(Vec::is_empty) {
             return;
         }
         let debug = std::env::var_os("PCB_ROUTER_DEBUG").is_some();
@@ -212,18 +313,25 @@ impl Builder {
         let fences: Vec<(Option<core::Shape>, Option<core::Shape>)> = exits
             .iter()
             .map(|exit| {
-                let walls: Vec<&core::Shape> = footprint
-                    .graphics
-                    .iter()
-                    .map(|&graphic| &self.obstacles[graphic])
-                    .filter(|graphic| graphic.layers & (1 << exit.layer) != 0)
-                    .map(|graphic| &graphic.shape)
-                    .collect();
+                let shapes = |walls: &mut dyn Iterator<Item = &usize>| -> Vec<&core::Shape> {
+                    walls
+                        .map(|&wall| &self.obstacles[wall])
+                        .filter(|wall| wall.layers & (1 << exit.layer) != 0)
+                        .map(|wall| &wall.shape)
+                        .collect()
+                };
+                let graphics = shapes(&mut footprint.graphics.iter());
+                let walls = shapes(&mut footprint.graphics.iter().chain(&exit.mates));
                 let strips: Vec<&Exit> = exits
                     .iter()
                     .filter(|other| other.layer == exit.layer)
                     .collect();
-                (exit_fence(exit, &walls, &strips), exit_copper(exit, &walls))
+                // Only a graphic's copper becomes the pad's net's: a pad's
+                // stays its own.
+                (
+                    exit_fence(exit, &walls, &strips),
+                    exit_copper(exit, &graphics),
+                )
             })
             .collect();
         for &index in &footprint.graphics {
@@ -272,6 +380,7 @@ impl Builder {
                 ..original
             });
         }
+        self.cut_mates(&exits);
         // The footprint's own mask openings over the graphic (reCamera's
         // MIC1 bares its ring) would keep the track out of the corridor
         // too: they are cut back by the corridor and the reach a track
@@ -307,7 +416,9 @@ impl Builder {
                     shape: fence,
                     layers: 1 << exit.layer,
                     kind: core::ObstacleKind::Keepout,
-                    net: None,
+                    // The pad that walls the exit's pad is its own net's
+                    // everywhere: the fence is the crossing net's.
+                    net: self.mates_net(&exit),
                     clearance: 0.0,
                     clearance_override: None,
                     plated: false,
@@ -338,8 +449,68 @@ impl Builder {
         }
     }
 
+    /// The one net of the pads that wall `exit`'s pad (`Exit::mates`), None
+    /// without such pads or with several nets.
+    fn mates_net(&self, exit: &Exit) -> Option<core::NetId> {
+        let mut nets = exit.mates.iter().map(|&mate| self.obstacles[mate].net);
+        let first = nets.next()?;
+        nets.all(|net| net == first).then_some(first).flatten()
+    }
+
+    /// The pads that wall `exits`' pads (`Exit::mates`), cut back by the
+    /// corridors that cross them: the pad keeps its obstacle (its
+    /// terminal's copper) as what lies outside the corridors, and a keepout
+    /// over each corridor keeps every via out of the pad's copper there. A
+    /// pad a corridor would leave nothing of stays whole.
+    fn cut_mates(&mut self, exits: &[Exit]) {
+        let mates: BTreeSet<usize> = exits
+            .iter()
+            .flat_map(|exit| exit.mates.iter().copied())
+            .collect();
+        for index in mates {
+            let pad = &self.obstacles[index];
+            let crossing: Vec<&Exit> = exits
+                .iter()
+                .filter(|exit| {
+                    exit.mates.contains(&index)
+                        && pad.layers == 1 << exit.layer
+                        && pad.shape.distance_to_segment(exit.start, exit.end) < exit.radius
+                })
+                .collect();
+            let cuts: Vec<([f64; 2], [f64; 2], f64)> = crossing
+                .iter()
+                .map(|exit| (exit.start, exit.end, exit.radius))
+                .collect();
+            if cuts.is_empty() {
+                continue;
+            }
+            let Some(rest) = cut_corridors(&pad.shape, &cuts) else {
+                continue;
+            };
+            let layers = pad.layers;
+            let label = format!("{} (vias)", pad.label);
+            self.obstacles[index].shape = rest;
+            for (start, end, radius) in cuts {
+                self.obstacles.push(core::Obstacle {
+                    shape: core::Shape::Polygon {
+                        points: capsule_polygon(start, end, radius),
+                    },
+                    layers,
+                    kind: core::ObstacleKind::Keepout,
+                    net: None,
+                    clearance: 0.0,
+                    clearance_override: None,
+                    plated: false,
+                    blocks_tracks: false,
+                    blocks_vias: true,
+                    label: label.clone(),
+                });
+            }
+        }
+    }
+
     /// The walled pads of `exits`, one per pad and layer, with the
-    /// graphics their corridors cut (`WalledPad`).
+    /// graphics and pads their corridors cut (`WalledPad`).
     fn record_walled_pads(&mut self, footprint: &OwnCopper, exits: &[Exit]) {
         let mut pads: Vec<WalledPad> = Vec::new();
         for exit in exits {
@@ -355,6 +526,7 @@ impl Builder {
                         graphics: Vec::new(),
                         corridors: Vec::new(),
                         touching: Vec::new(),
+                        tie_declared: false,
                     });
                     pads.len() - 1
                 });
@@ -367,6 +539,44 @@ impl Builder {
                     && !pad.graphics.contains(id)
                 {
                     pad.graphics.push(id.clone());
+                }
+            }
+        }
+        // The pads that wall it: KiCad names them by uuid as it does the
+        // graphics, and a net tie of them with the pad is the footprint's
+        // way to say so.
+        for pad in &mut pads {
+            let Some(own) = footprint
+                .pads
+                .iter()
+                .position(|(number, _, _)| *number == pad.pad)
+            else {
+                continue;
+            };
+            let mates: Vec<usize> = footprint.mates[own]
+                .iter()
+                .copied()
+                .filter(|&mate| {
+                    footprint.pads[mate].2.iter().any(|&copper| {
+                        exits.iter().any(|exit| {
+                            exit.pad == pad.pad
+                                && exit.layer == pad.layer
+                                && exit.mates.contains(&copper)
+                        })
+                    })
+                })
+                .collect();
+            if mates.is_empty() {
+                continue;
+            }
+            pad.tie_declared = footprint.declares(own, &mates);
+            pad.touching.push(pad.pad.clone());
+            for mate in mates {
+                let number = &footprint.pads[mate].0;
+                pad.graphics
+                    .push((footprint.pad_ids[mate].clone(), format!("pad {number}")));
+                if !pad.touching.contains(number) {
+                    pad.touching.push(number.clone());
                 }
             }
         }
@@ -452,10 +662,20 @@ impl Builder {
     /// no point on it for its class's track), on each of those layers.
     fn walled_pad_exits(&self, ctx: &Context, footprint: &OwnCopper) -> Vec<Exit> {
         let mut exits = Vec::new();
-        for (number, center, copper) in &footprint.pads {
+        for (pad, (number, center, copper)) in footprint.pads.iter().enumerate() {
             let Some(net) = self.obstacles[copper[0]].net else {
                 continue;
             };
+            // The footprint's pads of other nets that touch it wall it as
+            // its graphics do, where they lie on one layer only.
+            let mates: Vec<usize> = footprint.mates[pad]
+                .iter()
+                .flat_map(|&mate| footprint.pads[mate].2.iter().copied())
+                .filter(|&mate| self.obstacles[mate].layers.count_ones() == 1)
+                .collect();
+            if footprint.graphics.is_empty() && mates.is_empty() {
+                continue;
+            }
             if self.joined_elsewhere(footprint, copper, net) {
                 continue;
             }
@@ -474,6 +694,7 @@ impl Builder {
                     let walls: Vec<&core::Shape> = footprint
                         .graphics
                         .iter()
+                        .chain(&mates)
                         .map(|&graphic| &self.obstacles[graphic])
                         .filter(|graphic| {
                             graphic.layers & (1 << layer) != 0
@@ -496,6 +717,7 @@ impl Builder {
                 .pads
                 .iter()
                 .flat_map(|(_, _, copper)| copper)
+                .filter(|index| !mates.contains(index))
                 .map(|&index| &self.obstacles[index])
                 .filter(|other| other.net != Some(net))
                 .map(|other| &other.shape)
@@ -511,6 +733,11 @@ impl Builder {
                         radius: need + EXIT_MARGIN,
                         clearance: need - half_width,
                         half_width,
+                        mates: mates
+                            .iter()
+                            .copied()
+                            .filter(|&mate| self.obstacles[mate].layers == 1 << layer)
+                            .collect(),
                     });
                 }
             }
@@ -1140,6 +1367,105 @@ mod tests {
         // Between the pads the polygon stays no net's.
         assert!(rest.shape.contains([10.75, 10.0]));
         assert!(exits_keep_clear(&builder));
+    }
+
+    /// A Kelvin sense resistor's left half: solder pad 1 of /A, 0.8 x 0.95
+    /// mm, and sense pad 2 of /B, a 0.15 x 0.5 mm strip inside it whose
+    /// inner edge is flush with pad 1's (cynthion's
+    /// R_0603_1608Metric_Current_Sense).
+    fn kelvin(tie: &str) -> String {
+        format!(
+            r#"{tie}
+            (pad "1" smd rect (at -0.825 0) (size 0.8 0.95) (layers "F.Cu") (net 1 "/A") (uuid "p1"))
+            (pad "2" smd rect (at -0.5 0) (size 0.15 0.5) (layers "F.Cu") (net 2 "/B") (uuid "p2"))"#
+        )
+    }
+
+    #[test]
+    fn a_pad_inside_another_nets_pad_of_its_footprint_leaves_across_it() {
+        for (tie, declared) in [(r#"(net_tie_pad_groups "1, 2")"#, true), ("", false)] {
+            let (builder, a, b) = lowered(&kelvin(tie));
+            // Pad 2 is walled by pad 1 and wired across it, declared or not.
+            assert_eq!(builder.walled_pads.len(), 1, "{tie}");
+            let walled = &builder.walled_pads[0];
+            assert_eq!((walled.pad.as_str(), walled.net.as_str()), ("2", "B"));
+            assert_eq!(
+                walled.graphics,
+                [(Some("p1".to_string()), "pad 1".to_string())]
+            );
+            assert_eq!(walled.touching, ["2", "1"]);
+            assert_eq!(walled.tie_declared, declared);
+            // One corridor leaves straight across the flush edge, into the
+            // board to the pad's right.
+            assert!(walled.corridors.iter().any(|(start, end, _)| {
+                (start[0] - 9.5).abs() < 1.0e-9
+                    && (end[1] - 10.0).abs() < 1.0e-9
+                    && end[0] > 9.575 + 0.3
+            }));
+            // Pad 1 keeps its obstacle and its net, less the corridors: a
+            // track of /B along that axis keeps its 0.3 mm from the rest,
+            // and pad 1's far side is all there.
+            let outer = builder
+                .obstacles
+                .iter()
+                .find(|obstacle| obstacle.label == "U1.1")
+                .unwrap();
+            assert_eq!(outer.net, a);
+            assert!(outer.shape.contains([8.9, 10.0]));
+            assert!(outer.shape.contains([8.9, 10.4]));
+            for step in 0..=10 {
+                let point = [9.5 + 0.05 * step as f64, 10.0];
+                assert!(outer.shape.distance_to_point(point) >= 0.3 - 1.0e-9);
+            }
+            // No copper of /B is laid in the corridors; their fences are
+            // /A's (pad 1 is its own net's everywhere), and every via keeps
+            // out of them.
+            assert!(exits(&builder).is_empty());
+            let fences: Vec<&core::Obstacle> = builder
+                .obstacles
+                .iter()
+                .filter(|obstacle| obstacle.label == "U1 copper exit fence")
+                .collect();
+            assert!(!fences.is_empty());
+            assert!(fences.iter().all(|fence| fence.net == a && fence.net != b));
+            assert!(builder.obstacles.iter().any(|obstacle| {
+                obstacle.label == "U1.1 (vias)"
+                    && obstacle.blocks_vias
+                    && !obstacle.blocks_tracks
+                    && obstacle.shape.contains([9.6, 10.0])
+            }));
+        }
+    }
+
+    #[test]
+    fn touching_pads_of_two_nets_with_a_free_side_stay_as_they_were() {
+        // Two pads side by side that share an edge (a solder jumper bridged
+        // in copper): each keeps a point clear of the other.
+        let (builder, a, _) = lowered(
+            r#"(net_tie_pad_groups "1, 2")
+            (pad "1" smd rect (at -0.5 0) (size 1 1) (layers "F.Cu") (net 1 "/A"))
+            (pad "2" smd rect (at 0.5 0) (size 1 1) (layers "F.Cu") (net 2 "/B"))"#,
+        );
+        assert!(builder.walled_pads.is_empty());
+        let left = builder
+            .obstacles
+            .iter()
+            .find(|obstacle| obstacle.label == "U1.1")
+            .unwrap();
+        assert_eq!(left.net, a);
+        assert!(matches!(left.shape, core::Shape::Polygon { .. }));
+        assert!(
+            !builder
+                .obstacles
+                .iter()
+                .any(|obstacle| obstacle.label.ends_with("fence"))
+        );
+    }
+
+    #[test]
+    fn with_walled_pad_exits_off_a_pad_inside_another_stays_walled() {
+        let (builder, _, _) = lowered_with(&kelvin(""), "", Some(false));
+        assert!(builder.walled_pads.is_empty());
     }
 
     #[test]
