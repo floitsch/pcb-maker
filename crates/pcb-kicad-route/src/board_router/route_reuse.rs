@@ -646,6 +646,8 @@ pub fn prepare_route_reuse_withholding(
     rules.apply_width_floor();
     let legacy_width =
         current_board.and_then(|path| legacy_escape_width(source, current, path, &rules));
+    let same_width_rules =
+        current_board.is_some_and(|path| width_rules_unchanged(source, path, &rules));
     let names = NetNames::of(current);
     let old_names = NetNames::of(previous);
     let layers = LayerTable::from_pcb(current)?;
@@ -975,14 +977,20 @@ pub fn prepare_route_reuse_withholding(
                     && old_pads.nets[old_net].terminals == net.terminals
             })
             .map(|width| (width, net));
-        let eligible_legacy =
-            match check_route_geometry(&rules, &layers, names.normalize(name), &items, legacy) {
-                Ok(count) => count,
-                Err(reason) => {
-                    *report.skipped_nets.entry(reason.into()).or_default() += 1;
-                    continue;
-                }
-            };
+        let eligible_legacy = match check_route_geometry(
+            &rules,
+            &layers,
+            names.normalize(name),
+            &items,
+            legacy,
+            same_width_rules,
+        ) {
+            Ok(count) => count,
+            Err(reason) => {
+                *report.skipped_nets.entry(reason.into()).or_default() += 1;
+                continue;
+            }
+        };
         if keepouts.blocks_any(&items, &layers) {
             *report
                 .skipped_nets
@@ -1090,12 +1098,59 @@ fn legacy_escape_width(
         .filter(|width| width.is_finite())
 }
 
+/// Whether the request leaves the rules a track's width answers to as
+/// the previous board's project has them: the net classes with their
+/// assignments (`net_settings`) and the board's minimums
+/// (`board.design_settings.rules`) of the two `.kicad_pro` files, and the
+/// custom rules files, the same; no net class added by the router config
+/// (`net_classes`: it is written into the result's project, so the two
+/// would differ anyway) and no clearance KiCad cannot prove.
+///
+/// The previous run wrote every width under those rules and KiCad
+/// accepted its board, so a width that is not today's class width is no
+/// reason to drop a net's copper: the necks at fine-pitch pads (0.1 mm on
+/// a 0.127 mm class), a supply's width where the route narrowed it back,
+/// a pair's width. On cynthion-hardware 102 of 329 nets have a neck, and
+/// matching today's class width alone refused them all. KiCad's check of
+/// the trial still judges every kept track (`track_width`).
+fn width_rules_unchanged(
+    source: &KiCadRouteReuseSource,
+    current_board: &Path,
+    config: &KiCadBoardRouterConfig,
+) -> bool {
+    if !config.net_classes.is_empty() || config.route_reuse_clearance_unverified {
+        return false;
+    }
+    let rules = |board: &Path| -> Option<[serde_json::Value; 2]> {
+        let project: serde_json::Value =
+            serde_json::from_slice(&fs::read(board.with_extension("kicad_pro")).ok()?).ok()?;
+        Some([
+            project.pointer("/net_settings")?.clone(),
+            project.pointer("/board/design_settings/rules")?.clone(),
+        ])
+    };
+    let custom = |board: &Path| match fs::read(board.with_extension("kicad_dru")) {
+        Ok(text) => Some(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    };
+    let (Some(before), Some(now)) = (rules(&source.path), rules(current_board)) else {
+        return false;
+    };
+    let (Some(custom_before), Some(custom_now)) = (custom(&source.path), custom(current_board))
+    else {
+        return false;
+    };
+    before == now && custom_before == custom_now
+}
+
 fn check_route_geometry(
     config: &KiCadBoardRouterConfig,
     layers: &LayerTable,
     net: &str,
     items: &[&Expr],
     legacy: Option<(f64, &PadNet)>,
+    same_width_rules: bool,
 ) -> Result<usize, &'static str> {
     if config.diff_pairs_on() && config.diff_pair_rules.contains_key(net) {
         return Err("differential_pair");
@@ -1169,7 +1224,20 @@ fn check_route_geometry(
             if form_f64(item, "width", 1).is_ok_and(|width| width + 0.000001 < floor) {
                 return Err("incompatible_track_width");
             }
+            // A width the previous run wrote under the same rules stays
+            // (`width_rules_unchanged`), down to the narrowest track the
+            // request allows.
+            let written = same_width_rules
+                && form_f64(item, "width", 1).is_ok_and(|width| {
+                    width + 0.000001 >= config.neck_width_mm.unwrap_or(0.0)
+                        && config
+                            .project_rules
+                            .as_ref()
+                            .and_then(|rules| rules.minimums.as_ref())
+                            .is_none_or(|minimums| width + 0.000001 >= minimums.track_width_mm)
+                });
             if let Some(rule) = geometry
+                && !written
                 && !matches(item, "width", rule.trace_width_mm)
                 && !supply_width.is_some_and(|width| matches(item, "width", width))
             {
@@ -1295,7 +1363,8 @@ impl KiCadRouteReuse {
         let native = read_typed_json(report)?;
         self.baseline_schematic_parity_by_type = drc::parity_counts(&native)?;
         if self.baseline_schematic_parity_by_type.is_empty() {
-            return Ok(());
+            // What else the input's report settles at once.
+            return drc::input_refusal(&native);
         }
         let findings = self
             .baseline_schematic_parity_by_type
@@ -2076,6 +2145,91 @@ mod tests {
         let (candidate, report) = prepare(donor(nearly), &[a, b]);
         assert!(candidate.is_none());
         assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
+    }
+
+    /// Trial 2026-12-03 (cynthion-hardware): 102 of 329 nets have a
+    /// 0.1 mm neck at a fine-pitch pad on the 0.127 mm class, written by
+    /// the previous run; matching today's class width refused them all.
+    #[test]
+    fn a_width_the_previous_run_wrote_stays_while_the_rules_are_the_same() {
+        let parts = [
+            footprint("U1", r#""Signal""#, 1.0),
+            footprint("U2", r#""Signal""#, 2.0),
+        ];
+        let segment = |width: &str| {
+            format!(
+                r#"(segment (start 1.000000 4.000000) (end 2.000000 4.000000) (width {width}) (layer "F.Cu") (net "Signal") (uuid "0d5fd0a8-1a8a-4be6-9c2f-6c1f4f3c8a10"))"#
+            )
+        };
+        let current = board(&parts);
+        let temporary = Scratch::beside(&std::env::temp_dir().join("written-width")).unwrap();
+        let path = temporary.0.join("previous.kicad_pcb");
+        let current_path = temporary.0.join("current.kicad_pcb");
+        let source = |width: &str| KiCadRouteReuseSource {
+            board: board(&[parts[0].clone(), parts[1].clone(), segment(width)]),
+            path: path.clone(),
+            sha256: "fixture".into(),
+        };
+        let config = KiCadBoardRouterConfig {
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.127,
+                clearance_mm: 0.1,
+                via_size_mm: 0.45,
+                via_drill_mm: 0.2,
+            }),
+            project_rules: Some(crate::project_rules::KiCadProjectRulesReport::default()),
+            neck_width_mm: Some(0.1),
+            ..Default::default()
+        };
+        let offered = |width: &str, config: &KiCadBoardRouterConfig| {
+            let (candidate, report) = prepare_route_reuse_for_project(
+                &source(width),
+                &current,
+                Some(&current_path),
+                config,
+            )
+            .unwrap();
+            assert_eq!(
+                candidate.is_none(),
+                report.skipped_nets.get("incompatible_track_width") == Some(&1)
+            );
+            candidate.is_some()
+        };
+        let project = |class_width: f64| {
+            format!(
+                r#"{{"board": {{"design_settings": {{"rules": {{"min_track_width": 0.1}}}}}}, "net_settings": {{"classes": [{{"name": "Default", "track_width": {class_width}}}]}}}}"#
+            )
+        };
+        // No project beside the boards: the rules cannot be compared.
+        assert!(!offered("0.1", &config));
+        fs::write(path.with_extension("kicad_pro"), project(0.127)).unwrap();
+        fs::write(current_path.with_extension("kicad_pro"), project(0.127)).unwrap();
+        // The neck, a supply's width, the class width.
+        assert!(offered("0.1", &config));
+        assert!(offered("0.25", &config));
+        assert!(offered("0.127", &config));
+        // Not under the narrowest track the request allows.
+        assert!(!offered("0.09", &config));
+        // The request changed the class: only its width is taken.
+        fs::write(current_path.with_extension("kicad_pro"), project(0.15)).unwrap();
+        assert!(!offered("0.1", &config));
+        fs::write(current_path.with_extension("kicad_pro"), project(0.127)).unwrap();
+        // Custom rules on one side only.
+        fs::write(current_path.with_extension("kicad_dru"), "(version 1)").unwrap();
+        assert!(!offered("0.1", &config));
+        fs::write(path.with_extension("kicad_dru"), "(version 1)").unwrap();
+        assert!(offered("0.1", &config));
+        // A class the router config adds.
+        let mut classes = config.clone();
+        classes.net_classes.push(crate::KiCadNetClassRequest {
+            name: "Wide".into(),
+            nets: vec!["Signal".into()],
+            track_width_mm: Some(0.2),
+            clearance_mm: None,
+            via_diameter_mm: None,
+            via_drill_mm: None,
+        });
+        assert!(!offered("0.1", &classes));
     }
 
     #[test]

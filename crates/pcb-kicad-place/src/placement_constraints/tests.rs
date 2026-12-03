@@ -751,6 +751,31 @@ fn place_takes_words_and_exact_poses() {
     }
 }
 
+/// Trial 2026-12-03, finding 5: a position read off describe-kicad-board
+/// (absolute) and given without the origin lay 21 mm off the board; the
+/// run accepted it and reported a missed `edge` afterwards.
+#[test]
+fn an_exact_place_off_the_board_is_refused_before_the_run() {
+    for (brief, origin) in [
+        (
+            r#"{"version": 1, "place": [{"part": "C1", "x": -40, "y": 6}]}"#,
+            "counted from the outline's top-left corner, the default",
+        ),
+        (
+            r#"{"version": 1, "place": [{"part": "C1", "x": 5, "y": 90, "origin": "absolute"}]}"#,
+            "board coordinates",
+        ),
+    ] {
+        let refusal = apply(brief).expect_err(brief);
+        assert!(refusal.starts_with("place C1: "), "{refusal}");
+        assert!(refusal.contains("puts the part off the board"), "{refusal}");
+        assert!(refusal.contains(origin), "{refusal}");
+        assert!(refusal.contains("the outline's box is x 0.00 to 30.00, y 0.00 to 20.00 mm"));
+    }
+    // A body that reaches over the edge is a connector's: the request's.
+    apply(r#"{"version": 1, "place": [{"part": "C1", "x": -0.2, "y": 6}]}"#).unwrap();
+}
+
 #[test]
 fn a_near_on_a_panels_copy_anchors_in_the_parts_own_copy() {
     // Two copies' U1 (references repeat), and the second copy's C1 on

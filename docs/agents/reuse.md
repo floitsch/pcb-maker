@@ -34,10 +34,17 @@ the request starts from, and the request changes what it names.
   has `"outline": {}`: sized from the parts; or no `outline` entry and a
   board without one), the outline is the previous board's, as drawn there,
   and nothing sizes it again. The log says `layout: reuse: the outline is
-  the previous board's, W x H mm`. An `outline` entry with a size, a
+  the previous board's, W x H mm`. An `outline` entry with `width` and
+  `height` that are the previous outline's size, and no `x`/`y`, keeps
+  the previous outline's corner (`... (the constraints give its size, so
+  it stays where it is)`): the outline does not move under the kept parts
+  and copper. An `outline` entry with another size, with `x`/`y`, a
   polygon, pieces, `area_factor`, `aspect`, `shrink` or cutouts is the
   request's, and so is the outline a project's board has when the
-  constraints have no entry.
+  constraints have no entry. A layout from nothing of the same request
+  (below) keeps the previous outline in the same two cases and does not
+  size it again (`layout: reuse: the layout from nothing keeps the
+  previous board's outline, W x H mm`).
 - **Edges.** A part on `"edge": "any"` that the previous board has stays
   at the edge it lies nearest to there (`layout: reuse: parts on any edge
   stay at the previous board's: J1 bottom, ...`); only a part the previous
@@ -97,7 +104,12 @@ the request starts from, and the request changes what it names.
   with that copper before anything is routed: a net whose track or via it
   names in a finding the board without the copper does not have gives
   its copper up and is routed anew (`withheld_nets`; the nets of the pads
-  and pours such a finding also names are not blamed). The
+  and pours such a finding also names are not blamed, and only a finding
+  a verdict counts against a board withholds copper: an error that is
+  not excluded and not of a type that is never counted. A warning (a
+  dangling stub the previous board has, silkscreen over a via under a
+  custom rule) comes back with the kept copper and is listed in
+  `new_findings`). The
   router routes the nets without copper and whatever the previous board
   left open, with at most a fifth of the work that is left.
 - **The route goes on while it gains.** Where KiCad still finds
@@ -141,9 +153,20 @@ the request starts from, and the request changes what it names.
   (`schematic parity is unavailable for the current board`), no part that
   can keep its pose, no prior copper to offer, kept copper that came out
   of the route changed, too little budget for the route and its checks,
-  or the wall guard. `route_reuse.reason` says which. The work that is
-  left goes to that layout, without a second trial on its new placement.
-  A refused attempt's files are in `<out-dir>/reuse-attempt/`.
+  a finding type copper can change at KiCad's cap of findings in the
+  check of the input or of the routed trial (the first is said before
+  anything is routed), or the wall guard. `route_reuse.reason` says
+  which. The work that is left goes to that layout, without a second
+  trial on its new placement. A refused attempt's files are in
+  `<out-dir>/reuse-attempt/`. The verdict then prints, among its first
+  `next:` lines, `--reuse-routes: not continued (N s of work lost, every
+  part and track is new): <reason>`.
+
+KiCad's findings that copper cannot change (`lib_footprint_issues`,
+`lib_footprint_mismatch`, `text_height`, `text_thickness`) are not
+compared and their cap refuses nothing, here as in the open repairs: the
+checks run without the user's libraries, so a board of 199 footprints or
+more has the library warnings at the cap in every report.
 
 `route_reuse.incremental.decision` (and the log's last `layout: reuse:`
 line) says in a sentence which board was returned and why.
@@ -220,7 +243,17 @@ schematic. If a numbered pin has several
 physical lands, all must still belong to one net and every contact must match.
 An eligible net can be renamed or gain terminals. The router uses the current project's
 schematic, layout and rules, and keeps any copper already on the current
-board. Reused tracks and vias use the current routing dimensions.
+board. Reused vias use the current routing dimensions. A reused track
+has the net's class width or its supply width, or any width the previous
+board has it at (a neck at a fine-pitch pad, a supply narrowed back, a
+pair's width) while the request leaves the width rules as the previous
+board's project has them: `net_settings` and
+`board.design_settings.rules` of the two `.kicad_pro` files and the
+`.kicad_dru` files are the same, the router config adds no `net_classes`,
+and the width is not under the narrowest track the request allows.
+Otherwise a net with another width is not offered
+(`incompatible_track_width` in the log's `not offered:` and in the route
+report's `route_reuse.skipped_nets`) and is routed anew.
 An older protected-escape segment can qualify at its historical neck
 width when its generated UUID matches its exact geometry, net and
 originating pad. This compatibility check requires matching pad
