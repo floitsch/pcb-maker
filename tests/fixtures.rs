@@ -1223,10 +1223,10 @@ fn f2s_free_dimension_stops_at_the_first_clean_size() {
 #[test]
 fn f2s_free_dimension_children_run_at_the_parents_rates() {
     // The other half of fixture test 8: without PCB_WORK_RATE the parent
-    // measures its rates and pins them for every layout it starts, so
-    // that a size's probe is the same however many run beside it. The
-    // measurement follows the machine's load, so this run checks only the
-    // rates, never an outcome: short budgets, KiCad's check off.
+    // applies the reference's rates, whatever the machine measures, and
+    // pins them for every layout it starts, so that a size's probe is the
+    // same however many run beside it. This run checks only the rates,
+    // never an outcome: short budgets, KiCad's check off.
     let root = scratch("free-dimension-rates");
     let source = project("f1", &root);
     let config = root.join("layout.json");
@@ -1241,7 +1241,8 @@ fn f2s_free_dimension_children_run_at_the_parents_rates() {
     .unwrap();
     let out = root.join("out");
     let output = binary(4)
-        // The parent measures its rates and pins them for the children.
+        // The parent applies the reference's rates and pins them for the
+        // children.
         .env_remove("PCB_WORK_RATE")
         .env("PCB_SKIP_NATIVE", "1")
         .args([
@@ -1256,7 +1257,8 @@ fn f2s_free_dimension_children_run_at_the_parents_rates() {
         .unwrap();
     let text = stderr(&output);
     let table = read_json(&out.join("free-dimension.json"));
-    // The parent's rates, as it pinned them: measured, not the fixtures'.
+    // The parent's rates, as it pinned them: the reference's, not a
+    // measurement of this machine.
     let pinned = table["work_rate"]
         .as_str()
         .unwrap_or_else(|| panic!("{table}\n{text}"))
@@ -1266,7 +1268,7 @@ fn f2s_free_dimension_children_run_at_the_parents_rates() {
         .map(|rate| rate.parse().unwrap())
         .collect();
     assert_eq!(parent.len(), 2, "{pinned}");
-    assert_ne!(parent, vec![3.15e6, 150e6], "the parent measured its rates");
+    assert_eq!(parent, vec![3.15e6, 150e6], "the parent's rates");
     let runs: Vec<&Value> = table["runs"]
         .as_array()
         .unwrap()
