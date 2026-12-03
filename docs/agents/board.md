@@ -194,7 +194,15 @@ Full reference: [constraints.md](../constraints.md).
   On a polygon, `edge` means the nearest side of the polygon facing that
   way.
 - **`edge`, `region`, `keepout`, `rotation` and `fixed`** decide where parts may be;
-  **`back`/`front`** on which side. Parts the placer keeps where they are
+  **`back`/`front`** on which side. Parts neither list names: on a board
+  whose free parts are all on the front (an import from a schematic),
+  the tool puts surface-mount parts on the back by itself when the front
+  is more than 70 % full, connectors and switches excepted, and says so
+  in a `next:` line (how many, how full each side is now). For one-sided
+  assembly add the `front` entries that line prints; to restrict which parts may move, name
+  them in `placer.allow_back`
+  ([constraints.md](../constraints.md#allow-additional-parts-on-the-back)).
+  A board that already has free parts on the back keeps its sides. Parts the placer keeps where they are
   (`fixed`, `fixed_patterns`, locked) that lie on top of each other (a
   glob that fixed parts still stacked at their import position) are
   warned of before the run, in the log and first in the verdict's

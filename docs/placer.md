@@ -136,8 +136,11 @@ change the board before it is lowered.
   hole-to-copper clearance keeps the additional space clear on both
   sides. Slotted drills use their length, diameter and angle.
 - **Angles.** A movable part may take any quarter turn (`tuning.keep_rotation`
-  false) unless a `rotation` constraint restricts it. Only `front` and
-  `back` constraints change a part's side.
+  false) unless a `rotation` constraint restricts it.
+- **Sides.** No stage of the placement changes a part's side. `front` and
+  `back` constraints set it, and before the placement the tool chooses
+  the side of the free surface-mount parts when the front is over the
+  room's target ("Sides chosen by the tool").
 - **Held parts.** A part is held when it is locked, has no net, or sits
   where the designer put it on purpose: its body leaves the outline, it
   reaches within `tuning.edge_keep_mm` (3 mm) of a rule area that forbids
@@ -902,13 +905,61 @@ drops one, and ranks by the probe's open terminals, then unfinished nets,
 then nets in conflict. With `repair` each probe is a whole first route.
 Off because the dense medians stayed flat.
 
+## Sides chosen by the tool
+
+`place/side_assign.rs::assign_sides`, in `prepare` after the first
+lowering (`lower_with_sides`); the board is lowered again with the choice.
+
+- **When:** the front's `room.utilization` is over the target (0.7) and no
+  free surface-mount part is on the back (a schematic import's state; a
+  free part on the back says the sides were chosen and they stand). With
+  `placer.allow_back` set the parts it names are the candidates and the
+  second condition falls away. The census of 109 designers' boards
+  (`experiments/two-sided.md` on the branch of that name) is the reason
+  for the trigger: of 22 boards whose parts would fill one side beyond 70 %
+  of the designer's outline, 20 use both sides; of 79 below, 20.
+- **Candidates:** front-side parts with surface-mount pads on the front
+  only, not fixed, with no constraint of the brief, no slot and no mark
+  attached; connectors and switches stay (`reached_by_hand`).
+- **How much:** the area that leaves both sides equally full,
+  `(front * usable_back - back * usable_front) / (usable_front + usable_back)`.
+- **Which:** a two-way partition by the netlist. The count is the nets of
+  2 to 8 parts, not poured, with surface-mount parts on both sides
+  (drilled pads are on both and count for neither). The first choice
+  grows the back's set one part at a time, each time the part whose move
+  leaves the fewest such nets (fewest pads first among equals), so a part
+  whose neighbours have gone follows them; then up to four
+  Fiduccia-Mattheyses passes move single parts either way within a
+  twentieth of the wanted area and keep the best prefix. No seed: the
+  choice is a function of the board and its constraints.
+- **Reported:** `sides` in `board-placer.json` (utilization as given and
+  after, pooled, parts moved, nets with pads on both sides, the `front`
+  entries for one-sided assembly, or why no part moved) and one `next:` line whenever a side is over the target,
+  also when every part found a place.
+
+The placement's wirelength stays planar: a net with pads on both sides
+costs what it costs on one. A term for the via was not added: no stage
+moves a part between sides, so the term could not keep a cluster on one
+side, and within a side the planar pull already holds a part at its
+net's other pads (a capacitor on the back lies under its IC).
+
+The choice by area that this replaced (`move_to_back`: the permitted
+parts largest first until the front reached the target) read no net: on
+cynthion it left 203 nets with pads on both sides against the designer's
+127; this one leaves 100.
+
 ## Outline sizing and the free dimension
 
 The placer places within a given outline; two layout features call it
 at several sizes. An outline sized from the parts (`size_outline` in
 `board_layout.rs`) starts at the size designers use, grows by a quarter
 while the parts do not fit or a quick route leaves connections open, and
-with `shrink` shrinks while it routes. A free dimension (`free_dimension`,
+with `shrink` shrinks while it routes. The sides are chosen at each size
+before the room is asked ("Sides chosen by the tool"), so a board whose
+parts do not fit one side at the designers' size (1.5 or 2 times the
+parts' area) is laid out on two sides at that size instead of growing
+to a one-sided one; the `front` entries the tool prints
+(`sides.front_only`) keep it one-sided and it grows as before. A free dimension (`free_dimension`,
 `free_dimension.rs`) moves one edge of a rectangular outline, carrying the
 held parts within its band, and lays the board out at each size as an
 ordinary board to find the smallest clean one.
