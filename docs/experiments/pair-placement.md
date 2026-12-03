@@ -470,3 +470,91 @@ later, 66 against 44). Pairs cannot become the default on this evidence.
 With 8bfa63fc the rows are off without requested pairs, so the defaults
 are main's; the place checks for it are in
 `build/scratch/pair-links/final-tables.txt`.
+
+## Third package, `pair-split` (2026-12-03)
+
+Two branches from `pair-links` (7ee349f2), judged apart
+(`build/scratch/pair-split/judge.sh`, tables in `judge-tables.txt` there;
+not finished when this was written):
+
+- `pair-split-a`: the pairs behind series parts stay in the router, their
+  links are only tried (below).
+- `pair-split-b`: the router plans named pairs only (`find_pairs`); the
+  chains stay for the placer's rows and the verdict's line.
+
+### What the derived links cost on the first placement
+
+Route mode on the placement of seed 1, the runs of the second package
+(`build/scratch/pair-links/route`, six runs each, the same nets open in
+every run):
+
+| | open | which |
+| --- | ---: | --- |
+| defaults | 2 | `i2c_scl`, `tmds_clk_p` |
+| main, pairs requested | 2 | `AMP_OUTN`, `tmds_d0_n` |
+| `pair-links`, pairs requested | 6 | `tmds_d0_p`, `tmds_d0_n`, `spi_cs0_n`, `blue1`, `hsync_n`, `din` |
+
+All six are pads of the FPGA (a QFN at 0.5 mm). The four derived links
+there:
+
+- `tmds_clk` and `tmds_d1` have no path and go after the first round, as
+  the probe intends.
+- `tmds_d0` has a path and no room. It held pads 31 and 32 until the rule
+  let it go (round 22), in the probe or after it; in the selected attempt
+  its two nets have no copper at all, and the 0.4 mm `+3V3` track and a
+  `+1V2` via stand where they would leave the pads (the fallback finds
+  them walled: `no_path_static`, blocked by pads 30 to 33 and that
+  copper). Two of the four connections lost.
+- `tmds_d2` couples, and that is the other cost. Its pads are 36 and 37,
+  the last of the right row and the first of the top row: no two pads
+  side by side. The link runs 73 mm coupled for 34 mm between its ends
+  (the default routes the two nets in 48 and 52 mm): from R69 and R70 to
+  the socket J6 (a pair via at 129.7, 104.4, the corridor of
+  `HDMI_D2`, which main couples there in 20 mm and the branch does not),
+  along y = 104.5 and back down into the FPGA's corner over F.Cu at
+  148.5 to 149, 117 to 119, where the default takes `spi_cs0_n` out of
+  pad 38. The stub of `tmds_d2_n` from pad 37 takes three vias over
+  B.Cu and In2.Cu above the top row (skew 18.5 mm), beside the vias of
+  `blue1` and `blue2`.
+
+So nothing is left behind by a link that went (the give-up's copper does
+go); the cost is what a derived link does while it stands: it keeps
+fine-pitch pads for the rounds the rule gives it, and where it wins it
+wins by a detour through room the named pair and the FPGA's other pins
+needed. On the second placement the same pattern: `tmds_d2` couples
+5.9 mm with 17.9 mm of skew and `HDMI_D2` (34 mm coupled on main) falls
+back. On the third no derived link stands at the end and the count
+moves within that placement's spread (13 to 19 against 10 to 12).
+
+Not the placement's doing alone: the rows are 12 to 34 mm from the FPGA
+on that placement and nothing leads straight in, but the nets route
+without the links.
+
+### `pair-split-a`: links only tried
+
+A link of a pair behind series parts (`Pair::chained`,
+`GiveUp::tentative`) gets no rounds to fight in the link probe: the first
+round at the rule's price (round 15) that leaves it unsettled gives it
+up, and the route starts again without it, its nets ordinary nets from
+round one. A link settled in that round stands as any link. A unit test
+(`a_link_only_tried_goes_with_the_first_round_that_leaves_it_unsettled`)
+shows it. On the first placement with a link trace (a short budget, cut
+off by the wall clock, so no count): `tmds_d0` and `tmds_d2` both go
+after round 15 where `pair-links` lets `tmds_d0` go after round 22 and
+keeps `tmds_d2`; the probe gives up seven links and the route starts
+again (23 s of work).
+
+### `pair-split-b`: named pairs only
+
+`find_pairs` returns the pairs KiCad's name rule gives; the loop over the
+chains, `board_chains` and the `continues ... through its series parts`
+source are gone, and the unit test asserts that the nets behind the
+series parts are no pair. `pair_chains.rs`, the rows and the verdict's
+line are untouched.
+
+### The rule the judge is read by
+
+A branch merges if requesting pairs costs nothing against the defaults on
+the tester's three placements (within the two runs' spread), the trial
+boards and Sisu are not worse than main, and the defaults are main's
+(the place checks identical).
