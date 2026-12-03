@@ -334,3 +334,139 @@ cost of requested pairs on a dense board.
   (`crossed_with`) was not given the same look.
 - Derived pairs take their chain's named pair's width and gap; KiCad
   does not check them as pairs.
+
+## Second package, `pair-links` (2026-12-02 and 03)
+
+Branch `pair-links` (on top of `pair-placement`). Binaries: main `a66acf9a`,
+the branch at cdbcadde (`pm-p2`: rows on by default, no weight, the link
+probe). Outputs: `build/scratch/pair-links/`.
+
+### What changed
+
+1. **The weight is gone** (51c0b279): the chains' nets weigh as any net.
+2. **The link probe** (69b9ad77, 71e0b406; docs/router.md, "Giving up on a
+   link"): the first rounds of a fresh router's negotiation with links
+   give links up by the give-up's rule whatever `diff_pair_give_up` says;
+   where links went after the first round the router goes back to a copy
+   of itself from before the negotiation, gives them up there and
+   negotiates from round one. A unit test shows that route equal, segment
+   for segment, to a fresh router's without the link. Its work stays on
+   the clock (`diff_pairs.link_probe_seconds`: 16 to 51 s where it ran).
+3. **A verdict line** (cdbcadde, `verdict/long_chains.rs`): a pair through
+   series parts whose two ends are farther apart than the two parts' half
+   sizes together is named with its length and the `near` entry for its
+   two parts. On the tester's board: `/HDMI_D2_P and /HDMI_D2_N are
+   24.0 mm from J6 to U1 through R69 and R70`.
+4. **Rows follow requested pairs** (8bfa63fc): `pair_rows` unset is on
+   where the router's `diff_pairs` is on, off otherwise. Measured with
+   rows always on (below): the subset lost two strict passes on one board.
+
+### The tester's board
+
+Layouts (unconnected items, placer seeds 1 / 101 / 201; one run each):
+
+| | 1 | 101 | 201 |
+| --- | ---: | ---: | ---: |
+| main, defaults | 14 | 10 | 9 |
+| main, pairs requested | 2 | 2 | 12 |
+| branch, defaults (rows on) | 2 | 1 | 12 |
+| branch, pairs requested | 16 | 7 | 9 |
+| branch, pairs: links coupled of 10 or 11 | 1 | 2 | 4 |
+| branch, pairs: TMDS pairs with coupled track, of 8 | 1 | 1 | 3 |
+
+Main's defaults were 2 / 2 / 9 the night before with the same binary and
+inputs: a layout of this board is not repeatable to ten connections, so
+no row of this table is evidence by itself. Route mode on a fixed
+placement is repeatable (six runs each: the same count but for one or
+two connections), so the cost of pairs was measured there, on the three
+placements of the branch's default layouts, the same router settings
+with and without `diff_pairs`:
+
+| route mode, placement of seed | 1 | 101 | 201 |
+| --- | ---: | ---: | ---: |
+| defaults (six runs) | 2 to 3 | 1 | 10 to 12 |
+| main, pairs requested (7 pairs found) | 2 | 0 | 12 |
+| branch before the probe, pairs requested (11 found) | 12 | 1 | 18 |
+| branch with the probe, pairs requested (six runs) | 6 | 3 to 4 | 13 to 19 |
+| links coupled: main / branch with the probe | 1 / 2 | 3 / 4 | 5 / 3 |
+| links given up, branch with the probe (no path + no room) | 6 | 4 | 6 |
+| probe's work where the route started again (s) | 25 | 27 | none: all six went in round one |
+
+Requested pairs cost nothing on main there and still cost 3 to 7
+connections a placement on the branch. The probe is not what decides it:
+on the third placement no link went after the first round, so nothing
+started again, and the count is 13 to 19 against main's 12. An experiment
+that starts the route again after first-round releases too gave 24 and
+18 on the first and third placement: when the pairs' nets enter is not
+the cost. What differs from main is the plan itself: the four pairs
+behind the series resistors at the FPGA (`tmds_*`), whose links have no
+path in most runs (the envelope does not leave the balls) and whose
+launches stand beside the named pairs' at the resistors. Not diagnosed
+further.
+
+### The trial boards, pairs requested, layouts (main -> branch)
+
+| | seed 1 | seed 101 | seed 201 |
+| --- | ---: | ---: | ---: |
+| eis: unconnected | 0 -> 0 | 0 -> 1 | 0 -> 0 |
+| eis: pairs coupled of 12 | 4 -> 10 | 0 -> 6 | 0 -> 5 |
+| eis: links given up / probe's work (s) | 1 / 0 | 2 / 21 | 3 / 20 |
+| hdmi: unconnected | 0 -> 0 | 2 -> 0 | 1 -> 1 |
+| hdmi: pairs coupled / partly of 20 | 9 / 7 -> 9 / 7 | 10 / 5 -> 10 / 5 | 11 / 7 -> 10 / 7 |
+| hdmi: links coupled of 26 | 17 -> 17 | 15 -> 15 | 19 -> 17 |
+| new DRC errors, all runs | 0 | 0 | 0 |
+
+(Main's eis was 0 / 4 / 2 unconnected in the judge before: these layouts
+repeat no better than the tester's.)
+
+### Sisu_SSE-9, route mode (twice each, the same result both times)
+
+| | routed | KiCad unconnected | new DRC errors | links coupled |
+| --- | ---: | ---: | --- | --- |
+| main | 189 of 192 | 3 | none | 3 of 6 |
+| branch | 190 of 192 | 2 | skew_out_of_range 2 | 3 of 9 |
+
+The two skew findings are not on a pair behind series parts. The board's
+rule `USB 90 ohm differential geometry on L2 and L5` holds on In1.Cu and
+In4.Cu only and its `skew` has no `within_diff_pairs`, so KiCad compares
+every USB net on those layers with the longest. Main's route runs the
+USB pairs on F.Cu and B.Cu (no track of theirs on the rule's layers, all
+lengths 0, nothing to check); the branch's route runs MODEM_USB (53.5 mm)
+and RP_USB (28 mm) on In4.Cu, where the rule wants them, each pair within
+0.2 mm of itself, and KiCad reports RP_USB 18 mm short of MODEM_USB. Any
+route that puts two USB pairs on the rule's layers gets it; the meanders
+after the route do not close 18 mm on a coupled pair. The pairs behind
+series parts change the route, not the rule: they take no width, gap,
+length or skew rule unless named (`with_pairs` reads rules by net name).
+
+### Pairs forced on (`PCB_ROUTER_DIFF_PAIRS=1`)
+
+| | off | main, on | branch, on |
+| --- | ---: | ---: | ---: |
+| expansion, unconnected (46 boards) | 569 | 649 | 656 |
+| expansion, passes / strict | 27 / 28 | 26 / 27 | 26 / 27 |
+| fingerprints, unconnected (jetson alone) | 20 (13) | 49 (44) | 72 (66) |
+| short (layouts), unconnected / strict passes | 2 / 10 (main 3 / 10) | not run | 3 / 8 |
+
+Forced on is still worse than off on every tier, and the branch is not
+better than main with them on (jetson: 5 links went in round one, none
+later, 66 against 44). Pairs cannot become the default on this evidence.
+
+### Defaults
+
+- Fingerprints tier (pairs off): every fingerprint line of the four
+  boards the same on main and the branch; expansion off 569 on both.
+- The 14 subset boards, three seeds, rows on by default (main -> branch):
+  unconnected 867 -> 872, strict 22 -> 20. Twelve boards the same count
+  at every seed; WLED_Matrix 0 / 1 / 0 -> 2 / 1 / 2 (both strict passes
+  lost there, at LDO1, not on its pair), laptop power 17 / 8 / 10 ->
+  16 / 10 / 10. Main's counts are the earlier judge's to the item: these
+  runs repeat.
+- The short tier's five touched boards, three seeds: 4 -> 4 unconnected,
+  11 -> 11 strict.
+- Place checks (rows on by default): the ten subset boards without rows
+  place byte for byte as main does.
+
+With 8bfa63fc the rows are off without requested pairs, so the defaults
+are main's; the place checks for it are in
+`build/scratch/pair-links/final-tables.txt`.
