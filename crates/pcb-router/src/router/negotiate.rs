@@ -27,13 +27,17 @@ impl Router {
         // The link probe gave links up (`link_probe_round`): the router is
         // back before its negotiation without them, and the route begins
         // as a fresh router's does, within the limits the probe began in.
-        let order = self.routing_order();
-        let started = std::time::Instant::now();
-        self.route_skeletons(&order);
-        self.fix_plane_stubs(&order);
-        self.profile.prepare += started.elapsed().as_secs_f64();
-        let present = self.config.present_factor as f32;
-        self.negotiate_pass(&order, order.clone(), present, &limits, true);
+        loop {
+            let order = self.routing_order();
+            let started = std::time::Instant::now();
+            self.route_skeletons(&order);
+            self.fix_plane_stubs(&order);
+            self.profile.prepare += started.elapsed().as_secs_f64();
+            let present = self.config.present_factor as f32;
+            if !self.negotiate_pass(&order, order.clone(), present, &limits, true) {
+                return;
+            }
+        }
     }
 
     /// One negotiation (`negotiate_from`) within `limits`; `restarted`:
