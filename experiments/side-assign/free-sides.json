@@ -1,0 +1,194 @@
+{
+ "comment": "Writes free-sides.json: the 12 two-sided boards of",
+ "tasks": [
+  {
+   "name": "CRImier__MyKiCad__vaio_re",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/CRImier__MyKiCad__vaio_re",
+   "board_id": "vaio_re",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    157.809951,
+    98.15
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/CRImier__MyKiCad__vaio_re.json",
+   "router": {}
+  },
+  {
+   "name": "GlasgowEmbedded__glasgow__glasgow__revC3",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/GlasgowEmbedded__glasgow__glasgow__revC3",
+   "board_id": "glasgow",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    90.0,
+    95.5
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/GlasgowEmbedded__glasgow__glasgow__revC3.json",
+   "router": {}
+  },
+  {
+   "name": "Huaqiu-Electronics__ecad-viewer__video",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/Huaqiu-Electronics__ecad-viewer__video",
+   "board_id": "video",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    209.6135,
+    109.85499999999999
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/Huaqiu-Electronics__ecad-viewer__video.json",
+   "router": {}
+  },
+  {
+   "name": "ISSUIUC__ISS-PCB__MIDAS-MK2.1__MIDAS-MK2.1-revA",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/ISSUIUC__ISS-PCB__MIDAS-MK2.1__MIDAS-MK2.1-revA",
+   "board_id": "MIDAS-MK2.1",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    148.5,
+    105.0
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/ISSUIUC__ISS-PCB__MIDAS-MK2.1__MIDAS-MK2.1-revA.json",
+   "router": {}
+  },
+  {
+   "name": "OpenDrone-hw__OpenESC-20x20__4in1-mini",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/OpenDrone-hw__OpenESC-20x20__4in1-mini",
+   "board_id": "4in1-mini",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    76.00000000000225,
+    48.900000000000006
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/OpenDrone-hw__OpenESC-20x20__4in1-mini.json",
+   "router": {}
+  },
+  {
+   "name": "OpenDrone-hw__OpenESC-30x30__4in1",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/OpenDrone-hw__OpenESC-30x30__4in1",
+   "board_id": "4in1",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    75.63257000000046,
+    48.55000000000001
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/OpenDrone-hw__OpenESC-30x30__4in1.json",
+   "router": {}
+  },
+  {
+   "name": "OpenDrone-hw__OpenFC-Lite__OpenFC",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/OpenDrone-hw__OpenFC-Lite__OpenFC",
+   "board_id": "OpenFC",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    153.091151,
+    87.159697
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/OpenDrone-hw__OpenFC-Lite__OpenFC.json",
+   "router": {}
+  },
+  {
+   "name": "antmicro__jetson-nano-baseboard__jetson-nano-baseboard",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/antmicro__jetson-nano-baseboard__jetson-nano-baseboard",
+   "board_id": "jetson-nano-baseboard",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    125.0712,
+    102.40601999999998
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/antmicro__jetson-nano-baseboard__jetson-nano-baseboard.json",
+   "router": {}
+  },
+  {
+   "name": "apfaudio__eurorack-pmod__eurorack-pmod-pcb",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/apfaudio__eurorack-pmod__eurorack-pmod-pcb",
+   "board_id": "eurorack-pmod-pcb",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    -3.937118000000001,
+    55.0
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/apfaudio__eurorack-pmod__eurorack-pmod-pcb.json",
+   "router": {}
+  },
+  {
+   "name": "bismarx-v1__Sumec-MiniSumo__SUMEC_MK_IV",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/bismarx-v1__Sumec-MiniSumo__SUMEC_MK_IV",
+   "board_id": "SUMEC_MK_IV",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    142.25,
+    103.75
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/bismarx-v1__Sumec-MiniSumo__SUMEC_MK_IV.json",
+   "router": {}
+  },
+  {
+   "name": "briskspirit__Sisu_SSE-9__Sisu_SSE-9",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/briskspirit__Sisu_SSE-9__Sisu_SSE-9",
+   "board_id": "Sisu_SSE-9",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    43.88796,
+    96.701987
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/briskspirit__Sisu_SSE-9__Sisu_SSE-9.json",
+   "router": {}
+  },
+  {
+   "name": "thpoll83__PolyKybd__poly_kb_molecule_4x4",
+   "directory": "/home/flo/programming/pcb-maker/benchmarks/real/external/github/thpoll83__PolyKybd__poly_kb_molecule_4x4",
+   "board_id": "poly_kb_molecule_4x4",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    74.449198,
+    93.740998
+   ],
+   "constraints": "../../benchmarks/agent-tasks/tasks/v7/thpoll83__PolyKybd__poly_kb_molecule_4x4.json",
+   "router": {}
+  },
+  {
+   "name": "cynthion",
+   "directory": "/home/flo/programming/pcb-maker/build/scratch/trial-1203/t2a/work",
+   "board_id": "cynthion",
+   "constraints": "/home/flo/programming/pcb-maker/build/scratch/trial-1203/t2a/work/constraints.json",
+   "router": {}
+  },
+  {
+   "name": "pico-ice",
+   "directory": "/home/flo/programming/pcb-maker/build/scratch/trial-1128/proj",
+   "board_id": "pico-ice",
+   "designer_budget": true,
+   "unplace": true,
+   "remove_outline": false,
+   "stack_at": [
+    72.39,
+    104.14
+   ],
+   "constraints": "/home/flo/programming/pcb-maker/build/scratch/trial-1128/proj/constraints.json",
+   "router": {}
+  }
+ ]
+}
