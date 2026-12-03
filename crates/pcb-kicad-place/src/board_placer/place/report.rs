@@ -166,6 +166,7 @@ pub(super) fn placement_report(
         constraint_warnings,
         placement_courtyard: lowered.placement_courtyard.clone(),
         back_side_assignments: lowered.back_side_assignments.clone(),
+        sides: lowered.sides.clone(),
         rear_placement_recovery,
         rear_routing_candidates,
         automatic_rear_retry: side_recovery.automatic_rear_retry,

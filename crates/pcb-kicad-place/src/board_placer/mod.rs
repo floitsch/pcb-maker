@@ -40,6 +40,7 @@ pub use self::exits::pad_exits_settings;
 pub use self::exits::propose_rule_area_pad_move;
 pub use self::measured::{attribution, reference_index};
 pub use self::place::room_hint;
+pub use self::place::{KiCadSides, front_kicad_footprints};
 pub(crate) use self::skeleton::passive_mask;
 pub use self::{
     config::*,

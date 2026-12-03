@@ -127,21 +127,7 @@ pub(super) fn prepare_board_with_front_retry(
         keepout_warnings,
         outline_sources,
     } = apply_board_constraints(&mut pcb, &config)?;
-    let mut lowered = lower_placement(&pcb, &config).map_err(crate::exit::input_error)?;
-    let moved = super::alternate_side::move_to_back(
-        &mut pcb,
-        &lowered,
-        &config.allow_back,
-        exclude_from_automatic_back,
-    )?;
-    if !moved.is_empty() {
-        lowered = lower_placement(&pcb, &config).map_err(crate::exit::input_error)?;
-        eprintln!(
-            "placer: selected the back side for {} permitted SMD footprints (board-placer.json back_side_assignments)",
-            moved.len(),
-        );
-        lowered.back_side_assignments = moved;
-    }
+    let mut lowered = lower_with_sides(&mut pcb, &config, exclude_from_automatic_back)?;
     // The outline and pad poses had to be established before lowering.
     // Keep the original origins for the placement report.
     for (index, source_at) in outline_sources {
@@ -155,6 +141,34 @@ pub(super) fn prepare_board_with_front_retry(
         outline_size,
         edges_chosen,
     })
+}
+
+/// Lowers the board, lets the tool choose the sides of the parts no one
+/// gave a side when the front cannot hold them (`side_assign`), and lowers
+/// it again with them. Whatever sizes an outline from the lowered board's
+/// room asks it after this, so that the size is the two-sided one.
+fn lower_with_sides(
+    pcb: &mut Expr,
+    config: &KiCadBoardPlacerConfig,
+    exclude_from_automatic_back: Option<&str>,
+) -> Result<LoweredPlacement, String> {
+    let mut lowered = lower_placement(pcb, config).map_err(crate::exit::input_error)?;
+    let choice = super::side_assign::assign_sides(
+        pcb,
+        &lowered,
+        &config.allow_back,
+        exclude_from_automatic_back,
+    )?;
+    if !choice.moved.is_empty() {
+        lowered = lower_placement(pcb, config).map_err(crate::exit::input_error)?;
+        eprintln!(
+            "placer: selected the back side for {} SMD footprints (board-placer.json back_side_assignments)",
+            choice.moved.len(),
+        );
+    }
+    lowered.sides = super::side_assign::sides_report(&lowered, &choice);
+    lowered.back_side_assignments = choice.moved;
+    Ok(lowered)
 }
 
 /// Fills the settings `config` leaves open from the board's project: the

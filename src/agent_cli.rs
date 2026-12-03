@@ -1235,6 +1235,7 @@ fn placement_facts(
         serde_json::from_value(report["rear_placement_recovery"].clone()).ok();
     facts.automatic_rear_retry =
         serde_json::from_value(report["automatic_rear_retry"].clone()).ok();
+    facts.sides = serde_json::from_value(report["sides"].clone()).ok();
     facts.outline_from_input = report["outline_from_input"].as_bool().unwrap_or(false);
     facts.placement_actions = report["unplaced_parts"]
         .as_array()
@@ -1793,6 +1794,7 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         serde_json::from_value(placed["rear_routing_candidates"].clone()).ok();
     facts.automatic_rear_retry =
         serde_json::from_value(placed["automatic_rear_retry"].clone()).ok();
+    facts.sides = serde_json::from_value(placed["sides"].clone()).ok();
     facts.skeleton_race = serde_json::from_value(placed["skeleton_race"].clone()).ok();
     // The routed placement's (the race may keep another than the
     // placer's first-ranked).

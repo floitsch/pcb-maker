@@ -372,9 +372,14 @@ pub struct KiCadBoardPlacerResult {
     pub decoupling: Vec<KiCadDecouplingSeat>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub placement_courtyard: Vec<crate::placement_constraints::KiCadPlacementCourtyard>,
-    /// References put on the back using the optional `allow_back` setting.
+    /// References the tool put on the back (of the parts `allow_back`
+    /// names when it is set).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back_side_assignments: Vec<String>,
+    /// How full the sides were as given and are now, and what the tool
+    /// did: present when a side was over the target or parts were moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<KiCadSides>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rear_placement_recovery: Option<KiCadRearPlacementRecovery>,
     #[serde(skip_serializing_if = "Option::is_none")]

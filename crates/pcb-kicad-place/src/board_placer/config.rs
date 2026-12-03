@@ -44,10 +44,12 @@ pub struct KiCadBoardPlacerConfig {
     pub kept_copper: Vec<KiCadKeptCopper>,
     /// References that may move even though a default rule would fix them.
     pub free: Vec<String>,
-    /// Reference patterns of movable front-side SMD footprints the placer
-    /// may put on the back to relieve overcrowding, a same-side region
-    /// conflict, or a single unplaced part. Defaults to empty. Explicit
-    /// sides and held poses still apply.
+    /// Reference patterns of the front-side SMD footprints the placer may
+    /// put on the back when the front is over its area target (also for a
+    /// same-side region conflict or a single unplaced part). Empty (the
+    /// default): the tool chooses among all free SMD parts but connectors
+    /// and switches, on a board whose free parts are all on the front.
+    /// Explicit sides (`front`, `back`) and held poses still apply.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allow_back: Vec<String>,
     /// Try one placement seed with the initial pose of a movable,
