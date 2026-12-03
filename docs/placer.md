@@ -314,8 +314,8 @@ OpenESC boards' capacitors moved away.
 ### Pair chains
 
 A differential pair is two nets KiCad's name rule pairs, and the *chain*
-they belong to (`pcb_kicad_route::pair_chains`, the one recognition the
-router uses too): the pair continues through a series part on each line
+they belong to (`pcb_kicad_route::pair_chains`; the verdict's long-chain
+line uses it too, the router plans named pairs only): the pair continues through a series part on each line
 (two two-pad parts of one kind by their references' letters, the same pad
 on the pair, the nets behind them two more lines with at most six pads
 each) to the nets behind them, whatever those are called (`/HDMI_D2_P` at

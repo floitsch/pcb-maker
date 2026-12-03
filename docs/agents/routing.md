@@ -288,8 +288,9 @@ Entry point and cookbook: [../agents.md](../agents.md).
     (`pair_rows`: on with `diff_pairs`, off without; layout.json
     `{"placer": {"pair_rows": true}}` or `false` sets it): two free parts of one footprint with two pads
     each on the two lines of a pair (the pair's AC-coupling capacitors or
-    series resistors; the nets behind them belong to the pair whatever
-    their names, and the router couples them too) become a row of two
+    series resistors; the nets behind them are named by the chain
+    whatever they are called, and the router routes them as ordinary
+    nets) become a row of two
     when they share a face and have no authored position or rotation
     constraints. The row runs across their pads at the
     pair's track width plus gap where the footprint allows it (else the
