@@ -376,6 +376,13 @@ const COMMANDS: &[Command] = &[
         run: lab_commands::cmd_pad_exits_kicad_board,
     },
     Command {
+        name: "front-kicad-footprints",
+        usage: Some(
+            "front-kicad-footprints <source.kicad_pcb> <output.kicad_pcb> [--keep REF[,REF...]]",
+        ),
+        run: lab_commands::cmd_front_kicad_footprints,
+    },
+    Command {
         name: "legality-kicad-board",
         usage: Some(
             "legality-kicad-board <project-dir> <board-id> <report.json> [--poses <board.kicad_pcb>] [--drc <drc.json>] [--placer <placer.json>]",
