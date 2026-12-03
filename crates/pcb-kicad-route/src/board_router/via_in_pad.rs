@@ -233,6 +233,11 @@ pub struct KiCadClosedPads {
     /// route.log line `pads no track leaves, no via allowed`.
     #[serde(default)]
     pub why: String,
+    /// The pads of `pads` no via size fits in either (`fits` at every
+    /// site, the sizes the rule would try): admitting the footprint to
+    /// `via_in_pad` cannot open them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_via_fits: Vec<String>,
 }
 
 /// What a footprint's closed pads (`KiCadClosedPads`) are: no track of the
@@ -240,6 +245,10 @@ pub struct KiCadClosedPads {
 /// the narrowest track and clearance from outside the pad field), and the
 /// via-in-pad rule does not admit the footprint.
 pub const CLOSED_PADS_WHY: &str = "no track leaves, no via allowed: no track of the pads' class passes between the footprint's own pads to them (at the narrowest track and clearance of their nets), and no via may go into its pads (via_in_pad does not admit the footprint); KiCad reports these pads open unless the class, the footprint or the via-in-pad rule changes";
+
+/// `CLOSED_PADS_WHY` for pads no via size fits in either
+/// (`KiCadClosedPads::no_via_fits`).
+pub const CLOSED_PADS_NO_VIA_WHY: &str = "no track leaves, no via fits: no track of the pads' class passes between the footprint's own pads to them (at the narrowest track and clearance of their nets), and no via size keeps its clearances inside them, so via_in_pad cannot open them; KiCad reports these pads open unless the class or the footprint changes";
 
 /// A via the rule puts in a pad.
 #[derive(Clone, Debug, PartialEq)]
@@ -648,7 +657,14 @@ pub fn far_side_vias(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Vec<FarSide
         let Some((_, wanted)) = admission(config, reference, name) else {
             continue;
         };
-        let enclosed = enclosed_of(config, &pads, footprint);
+        let mut enclosed = enclosed_of(config, &pads, footprint);
+        // A pad that another net's pad of its footprint touches (a net
+        // tie's, a Kelvin resistor's sense pad inside its solder pad)
+        // leaves across that pad (lower/own_copper.rs): no via, not
+        // closed.
+        if config.walled_pad_exits != Some(false) {
+            enclosed.retain(|&index| !touches_a_mate(&pads, index));
+        }
         if enclosed.is_empty() {
             continue;
         }
@@ -688,7 +704,10 @@ fn plan_of(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<ViaInPadPlan, 
     let keepouts = via_keepouts(pcb);
     let mut plan = ViaInPadPlan::default();
     for (footprint, (reference, name)) in footprints.iter().enumerate() {
-        let enclosed = enclosed_of(config, &pads, footprint);
+        let mut enclosed = enclosed_of(config, &pads, footprint);
+        if config.walled_pad_exits != Some(false) {
+            enclosed.retain(|&index| !touches_a_mate(&pads, index));
+        }
         if enclosed.is_empty() {
             continue;
         }
@@ -701,6 +720,23 @@ fn plan_of(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<ViaInPadPlan, 
         };
         let admitted = admission(config, reference, name);
         let Some((rule, wanted)) = admitted else {
+            // What admitting it would give: the pads no size fits in.
+            let sizes = size_candidates(config, None, &pads, &enclosed);
+            let mut placed: Vec<([f64; 2], Option<String>, f64, f64)> = Vec::new();
+            let mut no_via_fits = Vec::new();
+            for &index in &enclosed {
+                match via_site(&sizes, &pads, index, &vias, &placed, &keepouts, config) {
+                    Some((at, [diameter, drill])) => {
+                        placed.push((at, pads[index].net.clone(), diameter, drill));
+                    }
+                    None => no_via_fits.push(pad_text(index)),
+                }
+            }
+            let why = if no_via_fits.len() == enclosed.len() {
+                CLOSED_PADS_NO_VIA_WHY
+            } else {
+                CLOSED_PADS_WHY
+            };
             plan.report.closed.push(KiCadClosedPads {
                 part: reference.clone(),
                 footprint: name.clone(),
@@ -714,7 +750,8 @@ fn plan_of(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<ViaInPadPlan, 
                     nets.dedup();
                     nets
                 },
-                why: CLOSED_PADS_WHY.into(),
+                why: why.into(),
+                no_via_fits,
             });
             continue;
         };
@@ -738,26 +775,7 @@ fn plan_of(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<ViaInPadPlan, 
             let mut placed: Vec<([f64; 2], Option<String>, f64, f64)> = Vec::new();
             let mut refused = Vec::new();
             for &index in &open {
-                // The pad's centre first, then (a large pad) the places
-                // off it, nearest first.
-                let found = sites(&pads[index]).into_iter().find_map(|at| {
-                    sizes
-                        .iter()
-                        .find(|size| {
-                            fits(
-                                **size,
-                                &pads,
-                                index,
-                                at,
-                                &vias,
-                                &placed,
-                                &keepouts,
-                                config,
-                                &|_| true,
-                            )
-                        })
-                        .map(|size| (at, *size))
-                });
+                let found = via_site(&sizes, &pads, index, &vias, &placed, &keepouts, config);
                 match found {
                     Some((at, [diameter, drill])) => {
                         placed.push((at, pads[index].net.clone(), diameter, drill));
@@ -790,6 +808,57 @@ fn plan_of(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<ViaInPadPlan, 
     }
     plan.report.placed = plan.vias.len();
     Ok(plan)
+}
+
+/// Whether another net's pad of pad `index`'s footprint touches its copper
+/// on the one layer both lie on.
+fn touches_a_mate(pads: &[BoardPad], index: usize) -> bool {
+    let pad = &pads[index];
+    pad.net.is_some()
+        && pads.iter().any(|other| {
+            other.footprint == pad.footprint
+                && other.net.is_some()
+                && other.net != pad.net
+                && other.layers == pad.layers
+                && other.layers.count_ones() == 1
+                && other
+                    .shape
+                    .aabb()
+                    .intersects(pad.shape.aabb().inflated(1.0e-6))
+                && core::verify::shape_distance(&other.shape, &pad.shape) <= 1.0e-6
+        })
+}
+
+/// Where a via of one of `sizes` (the first that fits) goes in pad
+/// `index`: the pad's centre first, then (a large pad) the places off it,
+/// nearest first.
+fn via_site(
+    sizes: &[[f64; 2]],
+    pads: &[BoardPad],
+    index: usize,
+    vias: &[([f64; 2], f64, f64)],
+    placed: &[([f64; 2], Option<String>, f64, f64)],
+    keepouts: &[core::Shape],
+    config: &KiCadBoardRouterConfig,
+) -> Option<([f64; 2], [f64; 2])> {
+    sites(&pads[index]).into_iter().find_map(|at| {
+        sizes
+            .iter()
+            .find(|size| {
+                fits(
+                    **size,
+                    pads,
+                    index,
+                    at,
+                    vias,
+                    placed,
+                    keepouts,
+                    config,
+                    &|_| true,
+                )
+            })
+            .map(|size| (at, *size))
+    })
 }
 
 /// The via sizes to try, best first: the wanted one (the designer's), then
@@ -1806,6 +1875,43 @@ mod tests {
                    (primitives (gr_circle (center -2.75 0) (end 0 0) (width 0.7) (fill no)))))"#,
             at[0], at[1]
         )
+    }
+
+    #[test]
+    fn closed_pads_no_via_fits_in_say_so_and_a_pad_inside_its_tie_mate_is_not_closed() {
+        // A dome whose centre pad is 0.3 mm: closed like the 4 mm one, but
+        // no via size fits in it, so admitting the footprint opens nothing.
+        let small = r#"(footprint "t:SW_Small" (at 30 15) (property "Reference" "SW9")
+             (pad "1" smd circle (at 0 0) (size 0.3 0.3) (layers "F.Cu" "F.Mask") (net "COL"))
+             (pad "2" smd custom (at 0.6 0) (size 0.7 0.7) (layers "F.Cu" "F.Mask") (net "ROW")
+               (options (clearance outline) (anchor circle))
+               (primitives (gr_circle (center -0.6 0) (end 0 0) (width 0.7) (fill no)))))"#;
+        // A Kelvin resistor's sense pad inside its solder pad: it leaves
+        // across that pad (lower/own_copper.rs), so it is not closed.
+        let kelvin = r#"(footprint "t:R_Sense" (at 35 15) (property "Reference" "R9")
+             (pad "1" smd rect (at -0.825 0) (size 0.8 0.95) (layers "F.Cu") (net "X"))
+             (pad "2" smd rect (at -0.5 0) (size 0.15 0.5) (layers "F.Cu") (net "Y")))"#;
+        let pcb = board(&format!("{} {small} {kelvin}", dome("SW2", [30.0, 5.0])));
+        let closed = plan(&pcb, &config(None, &pcb)).report.closed;
+        let of = |part: &str| closed.iter().find(|closed| closed.part == part);
+        let large = of("SW2").expect("the 4 mm dome is closed");
+        assert!(large.no_via_fits.is_empty());
+        assert_eq!(large.why, CLOSED_PADS_WHY);
+        let small = of("SW9").expect("the 0.3 mm dome is closed");
+        assert_eq!(small.no_via_fits, ["1 (COL)"]);
+        assert_eq!(small.why, CLOSED_PADS_NO_VIA_WHY);
+        assert!(of("R9").is_none());
+        // With the exits off the sense pad is closed, and no via fits.
+        let off = KiCadBoardRouterConfig {
+            walled_pad_exits: Some(false),
+            ..config(None, &pcb)
+        };
+        let closed = plan(&pcb, &off).report.closed;
+        let sense = closed
+            .iter()
+            .find(|closed| closed.part == "R9")
+            .expect("closed with the exits off");
+        assert_eq!(sense.no_via_fits, ["2 (Y)"]);
     }
 
     #[test]

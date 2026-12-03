@@ -797,6 +797,29 @@ def forced_by_footprint(finding, walls):
     return (graphic[0][0], routed[0].group(1)) in walls
 
 
+def tied_pad_crossing(finding, walled):
+    """Whether a finding is between a pad that walls another net's pad of
+    its own footprint (a Kelvin resistor's solder pad around its sense pad,
+    a net tie's pads: verdict.json's `walled_pads` with a graphic of kind
+    `pad <number>`, by uuid) and a track or via the run laid in that pad's
+    corridors (`crossings`, by uuid). The footprint joins the two nets
+    there; kicad-cli 10.0.8 reports such a crossing of a declared net tie
+    at random (lower/own_copper.rs), and the designer's routed board
+    carries the same findings. Any other contact with the pad stays
+    counted."""
+    if len(finding[1]) != 2:
+        return False
+    first, second = finding[1][0][0], finding[1][1][0]
+    for pad in walled or []:
+        walls = {graphic.get("uuid") for graphic in pad.get("graphics", [])
+                 if str(graphic.get("kind", "")).startswith("pad ")}
+        walls.discard(None)
+        crossings = set(pad.get("crossings", []))
+        if (first in walls and second in crossings) or (second in walls and first in crossings):
+            return True
+    return False
+
+
 def outline_item(item):
     """Whether a finding's item is a piece of the board outline (KiCad's
     description: "Segment on Edge.Cuts", "Arc of REF** on Edge.Cuts")."""
@@ -876,7 +899,9 @@ def strict_findings(ours, reference, designer=None, walled=None, pairings=None):
     n}. A finding of one footprint's own items (`footprint_own`) is the
     reference's: the footprint is there too, whether KiCad's capped report
     names it or not; so is a track or via against a footprint's own copper
-    graphic that walls a pad of its net (`forced_by_footprint`). A finding
+    graphic that walls a pad of its net (`forced_by_footprint`), and one
+    crossing a pad that walls another net's pad of its footprint
+    (`tied_pad_crossing`). A finding
     the reference has at the same place is the
     reference's even of a type at KiCad's cap; every other finding of such
     a type is new (its type in "unknown"). `reference` None: no
@@ -889,7 +914,7 @@ def strict_findings(ours, reference, designer=None, walled=None, pairings=None):
     baseline report's every finding, excluded ones too (`all_findings`),
     which `graphic_walls` reads beside `reference`."""
     if reference is None:
-        reference, designer, pairings = [], None, None
+        reference, designer, pairings, walled = [], None, None, None
     counts = {}
     for kind, _ in reference:
         counts[kind] = counts.get(kind, 0) + 1
@@ -899,7 +924,7 @@ def strict_findings(ours, reference, designer=None, walled=None, pairings=None):
     used = [False] * len(reference)
     for finding in ours:
         kind = finding[0]
-        if footprint_own(finding) or forced_by_footprint(finding, walls):
+        if footprint_own(finding) or forced_by_footprint(finding, walls) or tied_pad_crossing(finding, walled):
             preexisting[kind] = preexisting.get(kind, 0) + 1
             continue
         for index, theirs in enumerate(reference):

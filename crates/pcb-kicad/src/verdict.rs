@@ -2389,7 +2389,11 @@ fn closed_pads(facts: &KiCadRunFacts) -> Vec<KiCadClosedPadsNote> {
                 .filter(|net| open.contains(net.trim_start_matches('/')))
                 .cloned()
                 .collect(),
-            why: crate::board_router::CLOSED_PADS_WHY.into(),
+            why: if closed.why.is_empty() {
+                crate::board_router::CLOSED_PADS_WHY.into()
+            } else {
+                closed.why.clone()
+            },
         })
         .collect()
 }
@@ -2434,11 +2438,31 @@ fn via_in_pad_actions(facts: &KiCadRunFacts) -> Vec<String> {
         if nets.is_empty() {
             continue;
         }
+        // Where no via size fits either, the opt-in cannot work: say what
+        // closes the pads and what can change.
+        if !closed.no_via_fits.is_empty() {
+            actions.push(format!(
+                "{} ({}): pads {} have no way out between the footprint's own pads at their nets' narrowest track and clearance, and no via size keeps its clearances inside them, so via_in_pad cannot open them; open there: {}. A narrower track or clearance for those nets (net_classes) or another footprint opens them",
+                closed.part,
+                closed.footprint,
+                closed.no_via_fits.join(", "),
+                nets.iter().map(|net| net.as_str()).collect::<Vec<_>>().join(", "),
+            ));
+            if closed.no_via_fits.len() == closed.pads.len() {
+                continue;
+            }
+        }
         actions.push(format!(
             "{} ({}): pads {} have no way out but a via in the pad (no track passes between the pads around them), and no via may go into its pads; open there: {}. If the fab fills and caps vias in pads (via-in-pad, IPC-4761 type VII: JLCPCB, PCBWay and Eurocircuits make it at extra cost), add \"via_in_pad\": [\"{}\"] to the router config (or give the designer's board with --reference when it has vias in those pads): the router then puts a filled and capped via in each such pad",
             closed.part,
             closed.footprint,
-            closed.pads.join(", "),
+            closed
+                .pads
+                .iter()
+                .filter(|pad| !closed.no_via_fits.contains(pad))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
             nets.iter().map(|net| net.as_str()).collect::<Vec<_>>().join(", "),
             closed.part
         ));
@@ -6144,7 +6168,8 @@ fn room_action_beside(
 /// The verdict of a finished run.
 /// The walled pad (`KiCadRunFacts::walled_pads`, by index) whose forced
 /// finding `finding` is: exactly two items, one a copper graphic of no net
-/// of the pad's footprint that the pad's corridors cut (by uuid), the other
+/// of the pad's footprint that the pad's corridors cut (by uuid) or a pad
+/// of that footprint they cut (a net tie's other pad, kind `pad <number>`), the other
 /// a track or via of the written board that runs in those corridors (by
 /// uuid). Any other contact with the graphic (another net's track, a track
 /// of the pad's net away from the corridors) is no walled pad's.
@@ -6155,12 +6180,14 @@ pub fn walled_pad_finding(finding: &DrcFinding, pads: &[crate::KiCadWalledPad]) 
     pads.iter().position(|pad| {
         let graphic = |index: usize| {
             let description = &finding.item_descriptions[index];
-            description.contains("[<no net>]")
+            let of_pad = description.starts_with("Pad ");
+            (of_pad || description.contains("[<no net>]"))
                 && item_footprint(description) == Some(pad.part.as_str())
                 && finding.items[index].uuid.as_ref().is_some_and(|uuid| {
-                    pad.graphics
-                        .iter()
-                        .any(|graphic| graphic.uuid.as_ref() == Some(uuid))
+                    pad.graphics.iter().any(|graphic| {
+                        graphic.kind.starts_with("pad ") == of_pad
+                            && graphic.uuid.as_ref() == Some(uuid)
+                    })
                 })
         };
         let crossing = |index: usize| {
@@ -6264,7 +6291,27 @@ pub fn walled_pads_actions(pads: &[crate::KiCadWalledPad]) -> Vec<String> {
                     .join(", "),
                 graphics.into_iter().collect::<Vec<_>>().join(" and "),
                 layers.into_iter().collect::<Vec<_>>().join(" and "),
-                walled_pad_choices(part, &touching)
+                if own.iter().any(|pad| {
+                    pad.graphics
+                        .iter()
+                        .any(|graphic| graphic.kind.starts_with("pad "))
+                }) {
+                    // One group per walled pad: itself and the pads that
+                    // wall it.
+                    let mut groups: Vec<String> = Vec::new();
+                    for pad in &own {
+                        let mut group: Vec<&str> =
+                            pad.touching.iter().map(String::as_str).collect();
+                        group.sort_by(|a, b| crate::canonical_order::natural_cmp(a, b));
+                        let group = group.join(",");
+                        if !groups.contains(&group) {
+                            groups.push(group);
+                        }
+                    }
+                    tied_pad_choices(part, &groups, own.iter().all(|pad| pad.tie_declared))
+                } else {
+                    walled_pad_choices(part, &touching)
+                }
             )
         })
         .collect()
@@ -6325,6 +6372,26 @@ fn walled_pad_choices(part: &str, touching: &[&str]) -> String {
     };
     format!(
         "the footprint draws copper of no net over those pads, so no track reaches them without touching that copper; these findings do not count here (verdict.walled_pads). Either accept them as forced by the footprint (KiCad's own DRC keeps reporting them: exclude them in its DRC dialog), or rework the footprint: {rework}; `walled_pad_exits: false` in the router config leaves such pads unwired instead"
+    )
+}
+
+/// The ways on for pads that another net's pad of their footprint walls
+/// (`groups`: each walled pad with the pads that wall it, `1,2`), a
+/// declared net tie or not.
+fn tied_pad_choices(part: &str, groups: &[String], declared: bool) -> String {
+    let rework = if declared {
+        format!(
+            "{part} declares them net ties, so a track of the inner pad's net that crosses the outer pad is allowed, but kicad-cli 10.0.8 reports it as shorting_items against a rounded-rectangle pad at random (differently from run to run on one file, never against a rectangular pad), and as clearance where the track turns within the outer pad's clearance: accept the findings (exclude them in KiCad's DRC dialog) or make the outer pad a rectangle in the footprint"
+        )
+    } else {
+        let quoted: Vec<String> = groups.iter().map(|group| format!("\"{group}\"")).collect();
+        let quoted = quoted.join(" ");
+        format!(
+            "either accept them as forced by the footprint, or declare the tie: Net tie pad groups {quoted} in the footprint's properties ((net_tie_pad_groups {quoted}) in the board file), with which KiCad allows those pads' nets to touch there"
+        )
+    };
+    format!(
+        "the footprint lays those pads inside another net's pad of its own, so no track reaches them without crossing that pad; these findings do not count here (verdict.walled_pads). {rework}; `walled_pad_exits: false` in the router config leaves such pads unwired instead"
     )
 }
 
@@ -9000,6 +9067,51 @@ mod tests {
     }
 
     #[test]
+    fn closed_pads_no_via_fits_in_are_not_offered_via_in_pad() {
+        // Trial 2026-12-03: the opt-in was offered for pads no via size
+        // fits in; that run returned the same board.
+        let report = crate::KiCadViaInPadReport {
+            closed: vec![crate::KiCadClosedPads {
+                part: "SW9".into(),
+                footprint: "t:SW_Small".into(),
+                pads: vec!["1 (COL)".into()],
+                nets: vec!["COL".into()],
+                why: crate::board_router::CLOSED_PADS_NO_VIA_WHY.into(),
+                no_via_fits: vec!["1 (COL)".into()],
+            }],
+            ..Default::default()
+        };
+        let mut unconnected_nets = BTreeMap::new();
+        unconnected_nets.insert("/COL".to_string(), 1);
+        let mut facts = routed(DrcTally {
+            unconnected: 1,
+            unconnected_nets,
+            ..Default::default()
+        });
+        facts.vias_in_pads = Some(report);
+        let verdict = judge(&facts);
+        let action = verdict
+            .next_actions
+            .iter()
+            .find(|action| action.starts_with("SW9 ("))
+            .expect("what closes the pads");
+        assert!(action.contains("via_in_pad cannot open them"), "{action}");
+        assert!(
+            !verdict
+                .next_actions
+                .iter()
+                .any(|action| action.contains("\"via_in_pad\":")),
+            "{:?}",
+            verdict.next_actions
+        );
+        assert!(
+            verdict.closed_pads[0]
+                .why
+                .starts_with("no track leaves, no via fits")
+        );
+    }
+
+    #[test]
     fn open_bga_balls_without_a_via_in_pad_name_the_opt_in() {
         let report = crate::KiCadViaInPadReport {
             closed: vec![crate::KiCadClosedPads {
@@ -11548,6 +11660,7 @@ mod tests {
             crossings: vec!["t1".into(), "v1".into()],
             touching: vec!["1".into(), "2".into()],
             findings: Vec::new(),
+            tie_declared: false,
         }
     }
 
@@ -11637,6 +11750,86 @@ mod tests {
         let verdict = judge(&counted);
         assert_ne!(verdict.status, KiCadRunStatus::Complete);
         assert!(verdict.walled_pads.is_empty());
+    }
+
+    #[test]
+    fn a_net_ties_inner_pad_wired_across_its_outer_pad_is_set_apart() {
+        // cynthion's current-sense resistors: sense pad 2 inside solder
+        // pad 1, declared one net tie group. kicad-cli 10.0.8 reports the
+        // crossing track against the rounded-rectangle pad at random.
+        let walled = |declared: bool| crate::KiCadWalledPad {
+            part: "R1".into(),
+            pad: "2".into(),
+            net: "SENSE+".into(),
+            layer: "F.Cu".into(),
+            graphics: vec![crate::KiCadWalledGraphic {
+                uuid: Some("p1".into()),
+                kind: "pad 1".into(),
+            }],
+            crossings: vec!["t1".into()],
+            touching: vec!["2".into(), "1".into()],
+            findings: Vec::new(),
+            tie_declared: declared,
+        };
+        let crossing = input_finding(
+            "shorting_items",
+            &[
+                ("Pad 1 [VBUS] of R1 on F.Cu", "p1"),
+                ("Track [SENSE+] on F.Cu, length 0.2700 mm", "t1"),
+            ],
+        );
+        // Another track on that pad, or the same track on another pad,
+        // stays the run's.
+        let other_track = input_finding(
+            "shorting_items",
+            &[
+                ("Pad 1 [VBUS] of R1 on F.Cu", "p1"),
+                ("Track [SENSE+] on F.Cu, length 1.0000 mm", "t2"),
+            ],
+        );
+        let other_pad = input_finding(
+            "shorting_items",
+            &[
+                ("Pad 4 [VBUS_IN] of R1 on F.Cu", "p4"),
+                ("Track [SENSE+] on F.Cu, length 0.2700 mm", "t1"),
+            ],
+        );
+        let mut facts = routed(tally_drc(&report(vec![
+            crossing.clone(),
+            other_track,
+            other_pad,
+        ])));
+        facts.walled_pads = vec![walled(true)];
+        let verdict = judge(&facts);
+        assert_eq!(
+            verdict.walled_pads[0].findings,
+            ["shorting_items: shorting_items"]
+        );
+        assert_eq!(
+            verdict.new_findings,
+            [("shorting_items".to_string(), 2)].into_iter().collect()
+        );
+        let action = verdict
+            .next_actions
+            .iter()
+            .find(|line| line.starts_with("walled pads of R1: R1.2 [SENSE+] (KiCad shows shorting_items 1), wired through R1's own pad 1 on F.Cu: "))
+            .expect("the walled pad's action");
+        assert!(action.contains("R1 declares them net ties"), "{action}");
+        assert!(!action.contains("(net_tie_pad_groups"), "{action}");
+        // Alone it leaves the run complete; undeclared, the action offers
+        // the group.
+        let mut alone = routed(tally_drc(&report(vec![crossing])));
+        alone.walled_pads = vec![walled(false)];
+        let verdict = judge(&alone);
+        assert_eq!(verdict.status, KiCadRunStatus::Complete);
+        assert!(
+            verdict
+                .next_actions
+                .iter()
+                .any(|line| line.contains("(net_tie_pad_groups \"1,2\")")),
+            "{:?}",
+            verdict.next_actions
+        );
     }
 
     #[test]

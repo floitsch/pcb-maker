@@ -64,7 +64,7 @@ pub use self::route_reuse::{
 };
 pub use self::row_escapes::emit_layout_row_escapes;
 pub use self::supply_widen::widen_supplies;
-pub use self::via_in_pad::{CLOSED_PADS_WHY, far_side_vias};
+pub use self::via_in_pad::{CLOSED_PADS_NO_VIA_WHY, CLOSED_PADS_WHY, far_side_vias};
 pub(crate) use self::via_in_pad::{PlannedVia, designer_entries, pad_vias_of};
 pub use self::via_in_pad::{admits_any as admits_vias_in_pads, plan as plan_vias_in_pads};
 pub(crate) use self::via_spans::{allowed_spans, designer_spans, project_spans};

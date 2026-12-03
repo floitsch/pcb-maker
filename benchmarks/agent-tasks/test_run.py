@@ -365,6 +365,17 @@ class StrictRule(unittest.TestCase):
         self.assertEqual(run.strict_findings([feed], ground_only)["new"], {"shorting_items": 1})
         split = run.strict_findings([feed, other], ground_only, None, walled)
         self.assertEqual((split["new"], split["preexisting"]), ({"shorting_items": 1}, {"shorting_items": 1}))
+        # A sense pad inside its solder pad (a declared net tie): the
+        # run's record names the solder pad and the crossing track.
+        tied = [{"part": "R1", "pad": "2", "net": "SENSE+", "graphics": [{"uuid": "p1", "kind": "pad 1"}],
+                 "crossings": ["t5"]}]
+        solder = ("p1", "Pad 1 [VBUS] of R1 on F.Cu")
+        crossing = between("shorting_items", solder, ("t5", "Track [SENSE+] on F.Cu, length 0.2700 mm"), (90.0, 90.0))
+        elsewhere = between("shorting_items", solder, ("t6", "Track [SENSE+] on F.Cu, length 1.0000 mm"), (91.0, 91.0))
+        split = run.strict_findings([crossing, elsewhere], reference, None, tied)
+        self.assertEqual((split["new"], split["preexisting"]), ({"shorting_items": 1}, {"shorting_items": 1}))
+        self.assertEqual(run.strict_findings([crossing], reference)["new"], {"shorting_items": 1})
+        self.assertEqual(run.strict_findings([crossing], None, None, tied)["new"], {"shorting_items": 1})
         # The designer excluded the pairings in the project (nrf24_remote):
         # the excluded findings still show the graphic over its pads.
         excluded = {"violations": [

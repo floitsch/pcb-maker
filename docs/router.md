@@ -335,6 +335,27 @@ designer's placement: wired anyway, the redundant crossings and corridors
 cost it 0 to 3 connections over four router seeds). `walled_pad_exits: false` leaves walled pads unwired
 (dead pads, as before 2026-11-11).
 
+**A pad walled by another pad of its footprint.** Two pads of one
+footprint and of two nets whose copper touches are joined by the footprint
+itself: a net tie's pads, a Kelvin sense resistor's sense pads (cynthion's
+`R_0603_1608Metric_Current_Sense`: 0.15 mm strips inside the solder pads,
+`net_tie_pad_groups "1, 2" "3, 4"`). Where the inner pad has no point that
+keeps its track's clearance from the outer one, it gets the same exits:
+straight corridors from its centre across the outer pad, fenced so that
+its track crosses along the axis. The outer pad's copper is cut back by
+the corridors in the model only: it stays that pad's terminal, its own net
+passes the fence, no copper of the inner pad's net is laid in the
+corridors, and every via keeps out of them. Declared a net tie or not
+makes no difference to the lowering; it does to KiCad (undeclared, the two
+pads are a `shorting_items` from the start and so is every track that
+crosses). kicad-cli 10.0.8 reports the crossing track of a declared tie
+against a rounded-rectangle outer pad as `shorting_items` at random, from
+run to run on one file, and never against a rectangular one
+(docs/experiments/net-ties.md); the verdict sets those findings apart with
+the walled pads' (`graphics` of kind `pad <number>`, `tie_declared`). The
+via-in-pad plan does not count such a pad as closed. Touching pads that
+each keep a free point (a bridged solder jumper) change nothing.
+
 What KiCad then reports there is the footprint's, not the route's: the
 verdict lowers the written board again without its routed copper
 (`walled_pads_of`), takes each walled pad's corridors and the written

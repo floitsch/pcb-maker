@@ -50,6 +50,8 @@ pub(super) struct Footprint<'a> {
     /// Per pad of `pads`, its copper's obstacles (the pad, a padstack's
     /// other shapes).
     pub copper: Vec<Vec<usize>>,
+    /// Per pad of `pads`, its uuid as KiCad's DRC report names it.
+    pub pad_ids: Vec<Option<String>>,
 }
 
 impl<'a> Footprint<'a> {
@@ -95,6 +97,7 @@ impl<'a> Footprint<'a> {
             pad_groups,
             pads: Vec::new(),
             copper: Vec::new(),
+            pad_ids: Vec::new(),
         })
     }
 
@@ -130,7 +133,8 @@ impl Builder {
         self.footprint_pin_row_gaps(&footprint);
         self.fanout_part(ctx, &footprint);
         self.footprint_no_via_pads(ctx, &footprint);
-        self.own_copper.extend(OwnCopper::of(&footprint));
+        self.own_copper
+            .extend(OwnCopper::of(&footprint, &self.obstacles));
         self.net_tie_copper(ctx, footprint);
         Ok(())
     }

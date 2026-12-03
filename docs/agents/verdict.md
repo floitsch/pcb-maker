@@ -186,6 +186,16 @@ mark AE1 a net tie of the pads its copper touches: Net tie pad groups
 "1,2" in the footprint's properties ((net_tie_pad_groups "1,2") in the
 board file), ...`.
 
+The same holds for a pad that another net's pad of its own footprint walls
+in (a Kelvin sense resistor's sense pad inside its solder pad, a net tie's
+pads): it is wired across that pad, `walled_pads` lists it with
+`graphics` of kind `pad <number>` and `tie_declared`, and the findings
+between that pad and the crossing track do not count. Where the footprint
+declares the tie, KiCad allows the crossing but kicad-cli 10.0.8 reports it
+as `shorting_items` against a rounded-rectangle pad at random (run to run
+on one file), so the count there varies; undeclared, the line offers the
+`net_tie_pad_groups` to add.
+
 ## The input's own findings
 
 The input's own findings (without a reference only; `input_findings`). A finding is the input's, and does not count,
