@@ -1329,9 +1329,11 @@ pub fn layout_placer_config(
     {
         placer_config.router_rules = Some(std::sync::Arc::new(router_config.clone()));
     }
-    // The pair rows (on unless the placer config turns them off), with
-    // the pairs' widths and gaps for their pitch.
-    placer_config.pair_rows = Some(placer_config.pair_rows_on());
+    // The pair rows as the placer config sets them, else with the
+    // router's pairs (`pair_rows_with`), with the pairs' widths and gaps
+    // for their pitch.
+    placer_config.pair_rows =
+        Some(placer_config.pair_rows_with(crate::board_router::pairs_planned(router_config)));
     if placer_config.pair_rows_on() && placer_config.pair_geometry.is_empty() {
         placer_config.pair_geometry = crate::board_placer::pair_geometry(router_config);
     }
@@ -2741,10 +2743,10 @@ mod budget_tests {
         assert_eq!((pairs.found, pairs.links), (1, 1), "{pairs:?}");
     }
 
-    /// `pair_rows` unset is on, with the router's pairs on or off; the
-    /// placer config's true or false wins.
+    /// `pair_rows` unset follows the router's pairs (on where the router
+    /// plans them, `diff_pairs`); the placer config's true or false wins.
     #[test]
-    fn pair_rows_are_on_unless_the_placer_config_turns_them_off() {
+    fn pair_rows_follow_the_routers_diff_pairs_unless_set() {
         let f1 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/f1");
         let router = crate::project_rules::resolve_project_rules(
             &f1.join("f1.kicad_pro"),
@@ -2768,8 +2770,8 @@ mod budget_tests {
                 .unwrap()
                 .pair_rows
         };
-        // The layout's: on unset, with the pairs on or off.
-        assert_eq!(rows(None, &router), Some(true));
+        // The layout's: unset, off without the pairs and on with them.
+        assert_eq!(rows(None, &router), Some(false));
         assert_eq!(rows(None, &paired), Some(true));
         assert_eq!(rows(Some(false), &paired), Some(false));
         assert_eq!(rows(Some(true), &router), Some(true));
@@ -2782,7 +2784,8 @@ mod budget_tests {
         // Unset, it reads and writes as before.
         let config: KiCadBoardPlacerConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(config.pair_rows, None);
-        assert!(config.pair_rows_on());
+        assert!(!config.pair_rows_on());
+        assert!(config.pair_rows_with(true));
         let config: KiCadBoardPlacerConfig =
             serde_json::from_str(r#"{"pair_rows": true}"#).unwrap();
         assert_eq!(config.pair_rows, Some(true));

@@ -285,8 +285,8 @@ Entry point and cookbook: [../agents.md](../agents.md).
     of the two (`{"parts": ["C150", "C151"], "pitch_mm":
     1.0, "axis": "y"}`, a pitch no shorter than the parts along the axis)
     keeps them side by side. The placer makes those rows itself
-    (`pair_rows`, on; layout.json `{"placer": {"pair_rows": false}}`
-    turns it off): two free parts of one footprint with two pads
+    (`pair_rows`: on with `diff_pairs`, off without; layout.json
+    `{"placer": {"pair_rows": true}}` or `false` sets it): two free parts of one footprint with two pads
     each on the two lines of a pair (the pair's AC-coupling capacitors or
     series resistors; the nets behind them belong to the pair whatever
     their names, and the router couples them too) become a row of two

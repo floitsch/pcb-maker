@@ -333,7 +333,7 @@ its socket and lengthened the chains at one seed of three).
 
 ### Pair rows
 
-`pair_rows` (on; `board_placer/pair_rows.rs`, `facing.rs`) places the two
+`pair_rows` (unset: on where the router's `diff_pairs` is on, `pair_rows_with`; `board_placer/pair_rows.rs`, `facing.rs`) places the two
 series parts between two stages of a pair chain (AC-coupling capacitors,
 series resistors, ferrites: two free parts of one footprint on one side)
 as a `row` of two, as designers do (over the 109 sweep boards the two

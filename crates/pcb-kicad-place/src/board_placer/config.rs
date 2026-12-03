@@ -231,8 +231,8 @@ pub struct KiCadBoardPlacerConfig {
     /// `join_pins` 8, `plain_share` 0, `min_work_seconds` 500.
     #[serde(default = "default_skeleton_race")]
     pub skeleton_race: Option<KiCadSkeletonRace>,
-    /// Differential pairs' series parts as rows of two (on unless set to
-    /// false; docs/placer.md, "Pair chains", "Pair rows"): two free parts
+    /// Differential pairs' series parts as rows of two (unset: where the
+    /// router's `diff_pairs` is on; docs/placer.md, "Pair chains", "Pair rows"): two free parts
     /// of one footprint with two pads each on the two lines of a pair
     /// between two stages of its chain (`TX_P` and `TX_N` and the nets
     /// behind the parts: a pair's AC-coupling capacitors or series
@@ -536,9 +536,21 @@ impl KiCadBoardPlacerConfig {
     }
 
     /// Whether the series parts of a pair's two lines are placed as rows
-    /// (`pair_rows`): on unless set.
+    /// (`pair_rows`): the setting; unset, off here (the layout and the
+    /// place check resolve it with the router's pairs, `pair_rows_with`).
     pub fn pair_rows_on(&self) -> bool {
-        self.pair_rows.unwrap_or(true)
+        self.pair_rows.unwrap_or(false)
+    }
+
+    /// `pair_rows` for a layout whose router plans the pairs or not
+    /// (`pairs_planned`: its `diff_pairs`): the setting where it is given,
+    /// else with the pairs. A row is there for the router's coupling: with
+    /// requested pairs it took eis from 4, 0 and 0 of 12 pairs coupled to
+    /// 10, 6 and 5; without them it only moves the board (the sweep
+    /// subset lost two strict passes on one board to it).
+    /// docs/experiments/pair-placement.md.
+    pub fn pair_rows_with(&self, pairs_planned: bool) -> bool {
+        self.pair_rows.unwrap_or(pairs_planned)
     }
 }
 
