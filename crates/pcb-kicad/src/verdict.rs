@@ -1581,6 +1581,18 @@ impl KiCadRouteReuseOutcome {
     }
 }
 
+/// The start of the line of a request with `--reuse-routes` whose
+/// previous board was not continued.
+pub const REUSE_REFUSED: &str = "--reuse-routes: the previous board was not continued";
+
+/// That line: what happened and what the attempt cost first (a printed
+/// line is cut at `NEXT_LINE_CHARS`), then why.
+pub fn reuse_refused_line(reason: &str, work_seconds: f64) -> String {
+    format!(
+        "{REUSE_REFUSED}, every part and track is new ({work_seconds:.0} s of work went into the attempt): {reason} (route_reuse.incremental)"
+    )
+}
+
 /// Environment variables that change what a run does or reports (the
 /// router's seed and switches, KiCad's check and its repairs, the budgets'
 /// guards), echoed into the verdict when set.
@@ -3836,6 +3848,21 @@ fn next_actions(
             .and_then(|plan| plan.decision.as_ref())
     {
         actions.push(format!("--reuse-routes: {decision}"));
+    }
+    // A board laid out from nothing although the request continued a
+    // previous one: that it was refused, why, and what the attempt cost,
+    // among the first lines (`next_lines::rank`). Every part and track of
+    // the returned board is new, and nothing else on stdout says so.
+    if let Some(plan) = facts
+        .route_reuse
+        .as_ref()
+        .and_then(|reuse| reuse.incremental.as_ref())
+        .filter(|plan| matches!(plan.status.as_str(), "fallback" | "skipped"))
+    {
+        actions.push(reuse_refused_line(
+            plan.reason.as_deref().unwrap_or("no reason recorded"),
+            plan.work_seconds,
+        ));
     }
     // A continued board names the parts that are not where the previous
     // board has them, the farthest first, each with why.
