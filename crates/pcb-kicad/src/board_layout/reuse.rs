@@ -414,7 +414,7 @@ pub(super) fn try_reuse(
         trial.evidence.segments,
         trial.evidence.arcs,
         trial.evidence.vias,
-        skipped_summary(&trial.evidence),
+        trial.evidence.not_offered_summary(4),
     );
     let reject = |trial: &mut Trial, reason: String| {
         eprintln!("layout: reuse: fallback: {reason}");
@@ -895,19 +895,6 @@ fn route_on(
 /// attempt and KiCad's checks of two boards.
 fn route_on_floor(check_seconds: f64) -> f64 {
     20.0 + 2.0 * check_seconds
-}
-
-/// Why prior nets were not offered, `reason count` each.
-fn skipped_summary(evidence: &KiCadRouteReuse) -> String {
-    if evidence.skipped_nets.is_empty() {
-        return "none".into();
-    }
-    evidence
-        .skipped_nets
-        .iter()
-        .map(|(reason, count)| format!("{reason} {count}"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// The first `limit` of `names`, and how many more there are.

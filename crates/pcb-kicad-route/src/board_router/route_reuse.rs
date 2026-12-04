@@ -29,6 +29,10 @@ pub struct KiCadRouteReuse {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub partial_nets: BTreeMap<String, KiCadRouteReusePartialNet>,
     pub skipped_nets: BTreeMap<String, usize>,
+    /// The nets behind `skipped_nets`' counts, by reason (the current
+    /// board's name where the net was matched, else the previous board's).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_net_names: BTreeMap<String, Vec<String>>,
     /// Prior nets withheld because their copper enters a current keepout.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepout_skipped_nets: Vec<String>,
@@ -329,6 +333,101 @@ fn layer_stack_mismatch(prior: &Expr, current: &Expr) -> Result<Option<String>, 
             describe(current),
         )
     }))
+}
+
+impl KiCadRouteReuse {
+    /// A prior net is not offered for `reason`: counted and named.
+    fn skip(&mut self, reason: &str, net: &str) {
+        *self.skipped_nets.entry(reason.into()).or_default() += 1;
+        self.skipped_net_names
+            .entry(reason.into())
+            .or_default()
+            .push(net.to_string());
+    }
+
+    /// Why prior nets were not offered, for the log: per reason the count,
+    /// the first `limit` nets and what the request can do about it
+    /// (`not_offered_advice`); `none` when every net was offered. The
+    /// 2026-12-03 trial read `not offered: incompatible_track_width 102`
+    /// and could not tell which nets or what to change.
+    pub fn not_offered_summary(&self, limit: usize) -> String {
+        if self.skipped_nets.is_empty() {
+            return "none".into();
+        }
+        self.skipped_nets
+            .iter()
+            .map(|(reason, count)| {
+                let names = self
+                    .skipped_net_names
+                    .get(reason)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let mut shown = names
+                    .iter()
+                    .take(limit)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if names.len() > limit {
+                    shown.push_str(&format!(" and {} more", names.len() - limit));
+                }
+                let nets = if shown.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({shown})")
+                };
+                format!("{reason} {count}{nets}: {}", not_offered_advice(reason))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+/// For a reason a prior net is not offered (`skipped_nets`' keys): what
+/// it means and the one thing a request can do about it. Every such net
+/// is routed anew.
+pub fn not_offered_advice(reason: &str) -> &'static str {
+    match reason {
+        "incompatible_track_width" => {
+            "a track's width is not the net's class or supply width now; to keep these, leave the width rules as the previous board's project has them (the .kicad_pro's net_settings and design rules, the .kicad_dru, no net_classes in the router config) and no width under the narrowest the request allows"
+        }
+        "incompatible_track_layer" => {
+            "a track lies on a layer the request does not give the net; to keep these, leave the copper layers and the nets' allowed layers as the previous run had them"
+        }
+        "incompatible_via_geometry" => {
+            "a via is not the size and drill the request routes the net with; to keep these, leave the via dimensions as the previous run had them and give no via_in_pad"
+        }
+        "layer_geometry_rule" => {
+            "the project sets a track width per layer where these lie, so they are routed anew at it; nothing to do"
+        }
+        "differential_pair" => {
+            "with diff_pairs on, a pair is routed anew as a pair; to keep the previous copper, leave diff_pairs as the previous run had it off"
+        }
+        "length_or_skew_rule" => {
+            "nets under a length or skew rule are routed anew to meet it; nothing to do"
+        }
+        "current_copper" => {
+            "the current board has its own copper on these nets and that is kept; to take the previous board's instead, remove it from the input"
+        }
+        "new_native_finding" => {
+            "KiCad finds their prior copper in conflict with the current board (a part moved or changed onto it); nothing to do, or move less"
+        }
+        "copper_keepout" => {
+            "their prior copper enters a keepout of the current board; to keep it, take the keepout back"
+        }
+        "changed_terminals" | "changed_pad_contacts" | "merged_prior_nets" => {
+            "the nets' pads are not the previous board's (the schematic or a footprint changed, nets were joined); nothing to do: the change asks for it"
+        }
+        "unsupported_partial_topology" | "partial_candidate_limit" => {
+            "the nets changed by more than the one end pad a net can keep the rest of its copper through; nothing to do, or change one pad at a time"
+        }
+        "ambiguous_current_terminals"
+        | "ambiguous_or_insufficient_prior_terminals"
+        | "no_prior_terminals" => {
+            "their pads do not map to one net on both boards (a pad without a net, pads of one number on several nets, under two pads); nothing to do"
+        }
+        _ => "routed anew",
+    }
 }
 
 fn target_group<'a>(
@@ -936,7 +1035,8 @@ pub fn prepare_route_reuse_withholding(
                                     Some(_) => "unsupported_partial_topology",
                                     None => reason,
                                 };
-                                *report.skipped_nets.entry(why.into()).or_default() += 1;
+                                let skipped = candidate.map_or(&old_net[..], |(name, _, _)| name);
+                                report.skip(why, skipped);
                                 continue;
                             };
                             (
@@ -951,20 +1051,14 @@ pub fn prepare_route_reuse_withholding(
                 }
             };
         if kept.contains(name) {
-            *report
-                .skipped_nets
-                .entry("current_copper".into())
-                .or_default() += 1;
+            report.skip("current_copper", name);
             continue;
         }
         if withheld
             .iter()
             .any(|blamed| names.normalize(blamed) == names.normalize(name))
         {
-            *report
-                .skipped_nets
-                .entry("new_native_finding".into())
-                .or_default() += 1;
+            report.skip("new_native_finding", name);
             report.withheld_nets.push(name.to_string());
             continue;
         }
@@ -987,15 +1081,12 @@ pub fn prepare_route_reuse_withholding(
         ) {
             Ok(count) => count,
             Err(reason) => {
-                *report.skipped_nets.entry(reason.into()).or_default() += 1;
+                report.skip(reason, name);
                 continue;
             }
         };
         if keepouts.blocks_any(&items, &layers) {
-            *report
-                .skipped_nets
-                .entry("copper_keepout".into())
-                .or_default() += 1;
+            report.skip("copper_keepout", name);
             report.keepout_skipped_nets.push(name.to_string());
             continue;
         }
@@ -1322,6 +1413,7 @@ impl KiCadRouteReuse {
             renamed_references: BTreeMap::new(),
             partial_nets: BTreeMap::new(),
             skipped_nets: BTreeMap::new(),
+            skipped_net_names: BTreeMap::new(),
             keepout_skipped_nets: Vec::new(),
             withheld_nets: Vec::new(),
             previous_unconnected: None,
@@ -2428,6 +2520,54 @@ mod tests {
         let (candidate, report) = prepare_route_reuse(&previous, &current, &wider).unwrap();
         assert!(candidate.is_none());
         assert_eq!(report.skipped_nets["incompatible_track_width"], 1);
+        // The log names the nets and what the request can do (the
+        // 2026-12-03 trial read "not offered: incompatible_track_width
+        // 102" and nothing else).
+        let names = &report.skipped_net_names["incompatible_track_width"];
+        assert_eq!(names.len(), 1);
+        let line = report.not_offered_summary(4);
+        assert!(
+            line.contains(&format!(
+                "incompatible_track_width 1 ({}): a track's width is not the net's class or supply width now; to keep these, leave the width rules",
+                names[0]
+            )),
+            "{line}"
+        );
+        let mut many = report.clone();
+        many.skipped_nets.insert("copper_keepout".into(), 6);
+        many.skipped_net_names.insert(
+            "copper_keepout".into(),
+            ["A", "B", "C", "D", "E", "F"].map(String::from).to_vec(),
+        );
+        assert!(
+            many.not_offered_summary(4).contains(
+                "copper_keepout 6 (A, B, C, D and 2 more): their prior copper enters a keepout"
+            ),
+            "{}",
+            many.not_offered_summary(4)
+        );
+        // Every reason the preparation gives has its own advice.
+        for reason in [
+            "incompatible_track_width",
+            "incompatible_track_layer",
+            "incompatible_via_geometry",
+            "layer_geometry_rule",
+            "differential_pair",
+            "length_or_skew_rule",
+            "current_copper",
+            "new_native_finding",
+            "copper_keepout",
+            "changed_terminals",
+            "changed_pad_contacts",
+            "merged_prior_nets",
+            "unsupported_partial_topology",
+            "partial_candidate_limit",
+            "ambiguous_current_terminals",
+            "ambiguous_or_insufficient_prior_terminals",
+            "no_prior_terminals",
+        ] {
+            assert_ne!(not_offered_advice(reason), "routed anew", "{reason}");
+        }
     }
 
     #[test]
