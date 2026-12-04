@@ -1156,6 +1156,16 @@ fn prepare_offering(
                     PairOffer::Units(units) => units.contains(names.normalize(name)),
                 };
             if !offered {
+                if std::env::var_os("PCB_ROUTER_DEBUG").is_some() {
+                    eprintln!(
+                        "route reuse: pair net {name} not offered: same width rules {same_width_rules}, whole copper {}, no splice {}, same name {}, same pads {}, probe {}",
+                        partial.is_none(),
+                        splice.is_none(),
+                        old_net == name,
+                        old_pads.nets[old_net].terminals == net.terminals,
+                        matches!(pairs, PairOffer::Probe)
+                    );
+                }
                 report.skip("differential_pair", name);
                 continue;
             }
