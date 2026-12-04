@@ -488,7 +488,7 @@ pub fn rail_name(net: &str) -> bool {
 pub fn capacitance(value: &str) -> Option<f64> {
     plain_capacitance(value).or_else(|| {
         value
-            .split(|c: char| matches!(c, '_' | ' ' | '/' | ',' | ';' | '(' | ')'))
+            .split(['_', ' ', '/', ',', ';', '(', ')'])
             .filter(|word| word.starts_with(|c: char| c.is_ascii_digit()))
             .find_map(plain_capacitance)
     })

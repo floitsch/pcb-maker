@@ -779,9 +779,12 @@ fn previous_run_paired(source: &KiCadRouteReuseSource) -> bool {
         })
 }
 
+/// A candidate, its report and the nets under an active pair rule it
+/// offers (normalized name to partner).
+type Offering = (Option<Expr>, KiCadRouteReuse, BTreeMap<String, String>);
+
 /// `prepare_route_reuse_withholding` with the pairs offered as `pairs`
-/// says; also the nets under an active pair rule it offered (normalized
-/// name to partner).
+/// says.
 fn prepare_offering(
     source: &KiCadRouteReuseSource,
     current: &Expr,
@@ -789,7 +792,7 @@ fn prepare_offering(
     config: &KiCadBoardRouterConfig,
     withheld: &BTreeSet<String>,
     pairs: &PairOffer,
-) -> Result<(Option<Expr>, KiCadRouteReuse, BTreeMap<String, String>), String> {
+) -> Result<Offering, String> {
     let mut offered_pairs = BTreeMap::new();
     let previous = &source.board;
     let mut report = KiCadRouteReuse::of(source);
