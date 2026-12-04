@@ -346,11 +346,21 @@ DOCS = {
           routes **1 of 3** by hand ([results](docs/benchmarks.md)).
         - **At scale**: unrelated.
 
-        | Sweep | Boards | pcb-maker | Freerouting |
+        | Run | Boards | Result | |
         | --- | --- | --- | --- |
         | Layout from stacked parts and constraints, 1500 s of work (v21, x1, 2026-10-21) | 3 | 1 clean | - |
         | Routing the designer's placement at the layout's routing budget, 1000 s of work (matched designer tier x1, 2026-10-21) | 3 | 2 clean | - |
-        | Routing the designer's placement cold | 3 | 2 clean | - |
+
+        | Other | table |
+        | --- | --- |
+        | unrelated | - |
+
+        ### Known limits
+
+        - **Dense boards stay incomplete.** Unrelated.
+        - **Placement is the larger gap.** By hand: 2 of 3 against 1
+          (2026-10-21).
+        - **Differential pairs** are off.
         """),
     "docs/handover.md": textwrap.dedent(f"""\
         # Hand-over (state as of 2026-10-21; measured by layout sweep v21 on x1)
@@ -530,11 +540,23 @@ def test_the_nightly_publishes_its_night(published):
     assert "(sweep v22, the nightly of 2026-10-24)" in flat
     assert "([results](docs/benchmarks.md#layout-sweep-v22-2026-10-24))" in flat
     assert "- **At scale**: unrelated." in readme
+    # The table is the nightly's whole: its header without the empty
+    # fourth column, the night's two rows, no earlier row; the next table
+    # stays.
     rows = [line for line in readme.splitlines() if line.startswith("| ")]
+    assert rows[:2] == ["| Run | Boards | Result |", "| --- | --- | --- |"]
     assert rows[2].startswith("| Layout from stacked parts and constraints, 1500 s of work (v22, nightly 2026-10-24")
     assert rows[3].startswith("| Routing the designer's placement at the layout's routing budget, budget scale 0.7 "
                               "(matched designer tier, nightly 2026-10-24)")
-    assert "(v21, x1, 2026-10-21)" in rows[4] and len(rows) == 7
+    assert all(row.count("|") == 4 and not row.endswith("| - |") for row in rows[2:4])
+    assert rows[4:] == ["| Other | table |", "| --- | --- |", "| unrelated | - |"]
+    assert "2026-10-21" not in readme
+    # The limits bullet carries the night's numbers; its neighbours stay.
+    assert ("- **Placement is the larger gap.** On the designers' placements the same router passes 1 of 3 against "
+            "1, and of the connections our layouts leave open, 40 % go back to our placement and 60 % to our router "
+            "(nightly 2026-10-24). The worst board: Gamma 5 open against 3 on the designer's placement.") in flat
+    assert "- **Dense boards stay incomplete.** Unrelated.\n- **Placement is the larger gap.**" in readme
+    assert "\n- **Differential pairs** are off.\n" in readme
     handover = (main / "docs/handover.md").read_text()
     assert handover.startswith("# Hand-over (state as of 2026-10-24; measured by layout sweep v22, the nightly of "
                                "2026-10-24 on main 3333333)\n")
@@ -560,6 +582,25 @@ def test_publishing_again_changes_nothing(published, tmp_path):
         assert (copy / path).read_text() == (main / path).read_text(), path
     # The guard: at 100 rows nothing is written.
     assert report.publish(copy, source / "build/nightly/2026-10-24") is None
+
+
+def test_the_readme_merge_needs_its_three_parts_and_is_idempotent():
+    rows = ("| Layout from stacked parts and constraints (v2) | 3 | 1 clean |",
+            "| Routing the designer's placement at the layout's routing budget (v2) | 3 | 2 clean |")
+    limit = "- **Placement is the larger gap.** " + "New numbers of the night that fill more than one line. " * 3
+    headline = "pcb-maker places and routes **2 of 3**."
+    once = report.merge_readme(DOCS["README.md"], headline, rows, limit.strip())
+    assert report.merge_readme(once, headline, rows, limit.strip()) == once
+    assert "By hand" not in once and "x1, 2026-10-21" not in once and "| - |\n\n| Other" not in once
+    flat = " ".join(once.split())
+    assert "pcb-maker places and routes **2 of 3**. - **At scale**: unrelated." in flat
+    assert "fill more than one line. - **Differential pairs** are off." in flat
+    assert "\n- **At scale**: unrelated.\n" in once and "\n- **Differential pairs** are off.\n" in once
+    # A README without one of the parts is not written.
+    for missing in ("- **Boards harvested from GitHub**", "| Run | Boards | Result |",
+                    "- **Placement is the larger gap.**"):
+        with pytest.raises(ValueError):
+            report.merge_readme(DOCS["README.md"].replace(missing, "- gone"), headline, rows, limit)
 
 
 def test_a_night_that_fails_the_guard_is_only_summarised(two_nights):

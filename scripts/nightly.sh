@@ -87,8 +87,9 @@
 #                            noise; the night's row of "Nightly"; the
 #                            sweep sections older than the previous one
 #                            removed
-#        README.md           the headline's measured part and the two
-#                            newest rows of the table
+#        README.md           the headline's measured part, the results
+#                            table (its two rows) and the "Placement is
+#                            the larger gap." bullet of "Known limits"
 #        docs/handover.md    the title's state, the nightly state line,
 #                            the night note
 #      The guard: only a night on which every stage ran, no row of any

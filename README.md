@@ -42,8 +42,10 @@ what works today and what does not.
   default (`total_seconds`): the work a reference machine (a Ryzen 5950X,
   idle) does in 1500 s, the same amount on every machine. A slower or
   loaded machine or fewer threads (`RAYON_NUM_THREADS`) change the wall
-  clock, not the result; the run measures the machine at its start and
-  says how long the budget will take there.
+  clock, not the result (under load too since 2026-12-04; before, the
+  load at a run's start decided how much work its budget bought); the
+  run measures the machine at its start and says how long the budget
+  will take there.
 - **Defaults a designer would expect.** Ground and supply nets without a
   class width are widened to twice their class's width where the track
   has room. A board with four or more copper layers and no pours gets a
@@ -66,9 +68,10 @@ what works today and what does not.
 
 ## Results
 
-The first bullet and the table's first two rows are written by the
-nightly run on main ([docs/benchmarks.md](docs/benchmarks.md)); the rest
-of this section carries the date it was measured.
+The first bullet, the table below it and the "Placement is the larger
+gap" limit are written by the nightly run on main
+([docs/benchmarks.md](docs/benchmarks.md)); the rest of this section
+carries the date it was measured.
 
 - **Boards harvested from GitHub** (109 finished open-source KiCad
   designs, 2 to 8 copper layers, 51 with four or more; [the
@@ -85,7 +88,7 @@ of this section carries the date it was measured.
   times the bends per connection, nothing left open on more than half
   the boards (4 % of the connections open on average), no via in a small
   SMD pad. Of the 37 that fail, 19 are within five connections and five
-  errors of clean, 10 leave more than 20 connections open, and 1 have no
+  errors of clean, 10 leave more than 20 connections open, and 1 has no
   result (1 the panel's 2 boards' parts are mixed: 392 movable parts
   belong to no sub-board). Routed by the same binary on the designer's
   own placement at the layout's routing budget, on all 100 target boards
@@ -94,11 +97,10 @@ of this section carries the date it was measured.
   leaves as much open as ours or more)
   ([results](docs/benchmarks.md#layout-sweep-v53-2026-12-04)).
 
-| Run | Boards | Result | |
-| --- | --- | --- | --- |
-| Layout from stacked parts and constraints, 1500 s of work (v53, nightly 2026-12-04, main 97fb1ca) | 109 | 72 clean (strict rule 5; 70 per type), 1103 connections open in all (1103 on the 108 boards with a result in v52 too, which left 1103 there), no row cut or killed | - |
-| Routing the designer's placement at the layout's routing budget, 813 s of work (matched designer tier, nightly 2026-12-04) | 109 | 78 clean (strict rule 5; 77 per type), 233 open on the 100 target boards, against 493 of the v53 layout there | - |
-| Layout from stacked parts and constraints, 1500 s of work (v21, x1832, 2026-10-26) | 109 | 56 clean (strict rule 4; 56 per type), 2444 connections open in all (1672 on the 100 boards with a result in the nightly of 2026-10-25 too, which left 1788 there), no row cut or killed | - |
+| Run | Boards | Result |
+| --- | --- | --- |
+| Layout from stacked parts and constraints, 1500 s of work (v53, nightly 2026-12-04, main 97fb1ca) | 109 | 72 clean (strict rule 5; 70 per type), 1103 connections open in all (1103 on the 108 boards with a result in v52 too, which left 1103 there), no row cut or killed |
+| Routing the designer's placement at the layout's routing budget, 813 s of work (matched designer tier, nightly 2026-12-04) | 109 | 78 clean (strict rule 5; 77 per type), 233 open on the 100 target boards, against 493 of the v53 layout there |
 
 Against other open-source autorouters (measured 2026-10-15 to 23, not
 rerun since): on the same 109 placements pcb-maker passed 51 boards
@@ -131,15 +133,24 @@ footprint message and of the seed line.
 ### Known limits
 
 - **Dense boards stay incomplete.** Boards with fine-pitch QFNs or BGAs
-  and little room (pico-ice above; in the nightly 10 boards with more
-  than 20 connections open) do not finish. An incomplete board comes back
-  with its open connections named, and the fab gate refuses it.
+  and little room (pico-ice above; in the nightly the boards that leave
+  more than 20 connections open, counted in the first bullet of this
+  section) do not finish. An incomplete board comes back with its open
+  connections named, and the fab gate refuses it.
+- **Dense two-sided boards from a schematic are not yet laid out
+  complete.** In the trial of 2026-12-03 (cynthion-hardware: 348 parts,
+  253 of them on the back of the designer's 56 x 56 mm six-layer board)
+  no run was complete and the fab gate released nothing: the best left 8
+  unconnected with every part on the front of a 103.5 x 69 mm outline;
+  on the designer's outline with the back allowed, 9 at best. Since
+  2026-12-03 a change request (`--reuse-routes`) continues on such a
+  board instead of falling back to a layout from nothing.
 - **Placement is the larger gap.** On the designers' placements the same
-  router passes 78 of 109 against 71, and of the connections our layouts
+  router passes 78 of 109 against 72, and of the connections our layouts
   leave open, 53 % go back to our placement and 47 % to our router
-  (nightly 2026-12-01). The worst boards: Business-Cards Batch_1 127 open
-  against 2 on the designer's placement, OpenESC 4in1 82 against 15,
-  Glasgow revC3 65 against 18.
+  (nightly 2026-12-04). The worst boards: Batch_1 136 open against 2 on
+  the designer's placement, OpenESC-30x30 4in1 82 against 15, glasgow
+  revC3 65 against 18.
 - **Differential pairs** are off by default in a layout, and when asked
   for they couple only where the pads lie side by side: expect a part of
   the pairs coupled, and on a dense board fewer connections.
