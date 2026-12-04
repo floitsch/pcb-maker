@@ -82,7 +82,7 @@ Every legality test, anneal move and wirelength evaluation books work
 lets the legaliser, eviction, refinement and repair passes stop inside a
 pass. Work turns into seconds at `work_per_second`: 150 M units a second
 on one thread of the reference machine (`REFERENCE_WORK_PER_SECOND`),
-scaled to the machine at start-up unless `PCB_WORK_RATE` pins it (see
+on every machine unless `PCB_WORK_RATE` pins another rate (see
 [router.md](router.md) for the machine's rates). Because budgets count
 work, a busy or slower machine places the same way; the wall clock only
 guards the layout (`wall_guard`).

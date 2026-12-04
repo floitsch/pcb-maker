@@ -31,6 +31,12 @@ vme-wren (1507 parts).
 
 Results are in [docs/benchmarks.md](../../docs/benchmarks.md).
 
+The recorded command lines below set `PCB_WORK_RATE=3.15e6,150e6`, the
+reference's work rates. Since 2026-12-04 the binary applies them by
+itself whatever the machine's load, so the variable changes no result
+(the verdict then says `work_rate_source` `PCB_WORK_RATE` instead of
+`reference`); a binary from before that date needs it.
+
 The [Open Air Max single-schematic replay](#open-air-max) uses the source PCB to supply the missing footprints.
 
 ## Supplied schematic and mechanical constraints

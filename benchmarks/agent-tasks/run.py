@@ -110,23 +110,33 @@ TIER_THREADS = 2
 # The harness's timeout less this is scaled with the budget: KiCad's checks
 # and the file work do not shrink with it.
 FIXED_TIMEOUT_SECONDS = 300
-# The harness's timeout without --timeout: at least this, else the layout's
-# wall-clock guard (KiCadBoardLayoutConfig's wall_guard default, 2 times the
-# budget) past the budget plus FIXED_TIMEOUT_SECONDS (scaled_timeout).
+# The harness's timeout without --timeout: at least this, else the binary's
+# own wall-clock guard at its longest plus FIXED_TIMEOUT_SECONDS
+# (scaled_timeout). The binary's guard is WALL_GUARD times the budget (a
+# layout's wall_guard default, DEFAULT_WALL_GUARD in board_layout.rs; route
+# mode's GUARD in router.rs: both 8), stretched by the machine's slowdown.
+# The harness follows the binary and is no tighter stop: a row that runs
+# into the wall clock is `cut` by its binary (exit 3, a result with what it
+# has), not `killed` by the harness, and a loaded machine kills no honest
+# row. The timeout only ends a binary that hangs past its own guard.
 DEFAULT_TIMEOUT_SECONDS = 1800
-WALL_GUARD = 2.0
-# With the rates pinned, a binary stretches its wall-clock guards by the
-# pinned rate over the one it measured at its start, at most this much
-# (pcb-kicad-check's MAX_WALL_STRETCH, or PCB_WALL_STRETCH_MAX where that is a
-# number of at least 1: wall_stretch_max; docs/router.md, "Determinism and
-# the wall clock"): the harness's timeouts allow for it.
+WALL_GUARD = 8.0
+# A binary stretches its wall-clock guards by the rate it applies over the
+# one it measured at its start, at most this much (pcb-kicad-check's
+# MAX_WALL_STRETCH, or PCB_WALL_STRETCH_MAX where that is a number of at
+# least 1: wall_stretch_max; docs/router.md, "Determinism and the wall
+# clock"): the harness's timeouts allow for it.
 WALL_STRETCH_MAX = 4.0
 WALL_STRETCH_VARIABLE = "PCB_WALL_STRETCH_MAX"
-# The work rates every board runs at unless --work-rate says otherwise
-# (PCB_WORK_RATE: search expansions and placement units a second of work
-# stands for): the reference's, so that rows compare across machines and
-# loads; `measured` lets each binary measure its machine at its start
-# (docs/router.md, "Determinism and the wall clock").
+# The reference's work rates (search expansions and placement units a
+# second of work stands for), which a binary applies by itself since
+# 2026-12-04 whatever the machine's load (work_rate.rs; docs/router.md,
+# "Determinism and the wall clock"). run.py sets nothing: rows then say
+# work_rate_source `reference`. --work-rate (or PCB_WORK_RATE in run.py's
+# environment) pins other rates for an experiment; a binary from before
+# 2026-12-04 applied what it measured at its start and needs
+# `--work-rate 3.15e6,150e6` to compare (its rows say `measured` otherwise,
+# and run.py warns).
 REFERENCE_WORK_RATE = "3.15e6,150e6"
 # What a copy of a designer's project leaves out (the layout's source, the
 # designer tier's placement, the designer's DRC with an old binary).
@@ -1174,16 +1184,43 @@ def schematic_acceptance_summary(rows):
 
 
 def pin_work_rate(given, environ):
-    """Sets PCB_WORK_RATE in `environ`, which every board's binary inherits:
-    `given` (--work-rate), else what it holds, else the reference's;
-    `measured` removes it (each binary measures its machine). Returns the
-    setting."""
-    rate = given or environ.get("PCB_WORK_RATE") or REFERENCE_WORK_RATE
-    if rate == "measured":
-        environ.pop("PCB_WORK_RATE", None)
-    else:
-        environ["PCB_WORK_RATE"] = rate
-    return rate
+    """The work rates every board runs at, and PCB_WORK_RATE in `environ`
+    (which every board's binary inherits) set accordingly: `given`
+    (--work-rate) is pinned there; else what `environ` holds stays; else
+    nothing is set and the binary applies the reference's by itself
+    (REFERENCE_WORK_RATE is returned: the rates, not a pin). `measured` is
+    refused: no binary since 2026-12-04 applies what it measures."""
+    if given == "measured":
+        raise ValueError("--work-rate measured is gone: since 2026-12-04 a binary applies the reference's rates "
+                         "whatever it measures (the measurement only predicts the wall clock and stretches the "
+                         "guards); leave --work-rate out, or give '<expansions/s>[,<placer units/s>]'")
+    if given:
+        environ["PCB_WORK_RATE"] = given
+    return environ.get("PCB_WORK_RATE") or REFERENCE_WORK_RATE
+
+
+def work_rate_sources(rows):
+    """{source: rows} over the rows whose binary said where its rates came
+    from (summary.json): `reference` (the default), `PCB_WORK_RATE` (pinned
+    by --work-rate or the environment), `config` (the router settings), and
+    `measured` from a binary before 2026-12-04 that nothing pinned."""
+    counts = {}
+    for row in rows:
+        source = row.get("work_rate_source")
+        if source is not None:
+            counts[source] = counts.get(source, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def measured_rates_warning(rows):
+    """What to say when rows ran at rates their binary measured (a binary
+    from before 2026-12-04 without a pin): they do not compare with rows
+    at the reference's rates. None when there is none."""
+    count = work_rate_sources(rows).get("measured", 0)
+    if not count:
+        return None
+    return (f"{count} row(s) ran at the rates their binary measured at its start (a binary from before "
+            f"2026-12-04): they depend on the machine's load; rerun with --work-rate {REFERENCE_WORK_RATE}")
 
 
 def measured_rates(rows):
@@ -2144,20 +2181,24 @@ def wall_stretch_max(environ=None):
     return cap if cap is not None and cap >= 1.0 and cap != float("inf") else WALL_STRETCH_MAX
 
 
-def wall_stretch_allowance(arguments):
-    """How far a binary may stretch its wall-clock guards: wall_stretch_max
-    with the rates pinned (--work-rate other than `measured`), else 1."""
-    return 1.0 if getattr(arguments, "work_rate", "measured") == "measured" else wall_stretch_max()
+def wall_stretch_allowance(arguments=None):
+    """How far a binary may stretch its wall-clock guards: wall_stretch_max,
+    whatever rates it applies (the reference's or pinned ones: it stretches
+    by the applied rate over the one it measured)."""
+    return wall_stretch_max()
 
 
 def scaled_timeout(arguments, budget=None, guard=None):
     """The harness's timeout for a board: --timeout as given (beyond its
-    fixed 300 s scaled with the budget), else the layout's wall-clock guard
-    past the board's budget in work (`budget`: the layout's total_seconds,
-    route mode's ladder budget; default the layout's, scaled), stretched as
-    far as the binary may stretch it (`wall_stretch_allowance`), plus the
-    fixed 300 s, at least 1800 s. The guard (`guard`, default WALL_GUARD,
-    the layout's wall_guard) is a load margin: the harness waits for it."""
+    fixed 300 s scaled with the budget), else the binary's own wall-clock
+    guard at its longest: the board's budget in work (`budget`: the
+    layout's total_seconds, route mode's ladder budget; default the
+    layout's, scaled) times the guard (`guard`: the layout's wall_guard
+    where its settings give one, default WALL_GUARD, the binary's 8),
+    stretched as far as the binary may stretch it
+    (`wall_stretch_allowance`), plus the fixed 300 s, at least 1800 s. The
+    harness waits for the binary's guard: the binary cuts the row, the
+    harness only ends one that hangs past it."""
     if arguments.timeout_given:
         if arguments.budget_scale == 1:
             return arguments.timeout
@@ -3001,7 +3042,7 @@ def intake_deadline(budget):
 def intake_timeout(budget, stretch=1.0):
     """The intake's whole-process guard for that ladder (180 s at 30 s,
     960 s at 300 s), its wall guard stretched `stretch` times (the binary's
-    stretch for pinned rates: `wall_stretch_allowance`)."""
+    stretch on a slower or loaded machine: `wall_stretch_allowance`)."""
     return max(180.0, 3 * budget * stretch + 60)
 
 
@@ -3410,10 +3451,11 @@ def main():
     parser.add_argument("--quality", action="store_true",
                         help="score the designer's board and the result with score-kicad-board (quality.py's "
                              "measures, about 0.1 s a board) into each row's quality")
-    parser.add_argument("--work-rate", default=None,
-                        help="the work rates every board runs at (PCB_WORK_RATE: '<expansions/s>[,<placer "
-                             "units/s>]'; 'measured': each binary measures its machine at its start; default: "
-                             "PCB_WORK_RATE if set, else the reference's " + REFERENCE_WORK_RATE + ")")
+    parser.add_argument("--work-rate", default=None, metavar="RATES",
+                        help="pin the work rates of every board (PCB_WORK_RATE: '<expansions/s>[,<placer "
+                             "units/s>]'), for an experiment or for a binary from before 2026-12-04 (which "
+                             "needs " + REFERENCE_WORK_RATE + "); default: PCB_WORK_RATE if set, else nothing "
+                             "is pinned and the binary applies the reference's, " + REFERENCE_WORK_RATE)
     parser.add_argument("--lock", action="store_true",
                         help="take build/quick-tier.lock and wait for it (one tier at a time on the machine); "
                              "by default runs go side by side and the memory ledger keeps them apart "
@@ -3424,9 +3466,13 @@ def main():
     arguments.timeout_given = arguments.timeout is not None
     if arguments.timeout is None:
         arguments.timeout = DEFAULT_TIMEOUT_SECONDS
-    arguments.work_rate = pin_work_rate(arguments.work_rate, os.environ)
-    print(f"work rate {arguments.work_rate}" + (" (the reference's)" if arguments.work_rate == REFERENCE_WORK_RATE
-                                                else ""), file=sys.stderr)
+    try:
+        arguments.work_rate = pin_work_rate(arguments.work_rate, os.environ)
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"work rate {arguments.work_rate}"
+          + (" (pinned: PCB_WORK_RATE)" if os.environ.get("PCB_WORK_RATE")
+             else " (the reference's, applied by the binary; nothing pinned)"), file=sys.stderr)
     arguments.harvest_boards = arguments.harvest_data / "boards"
     if arguments.reuse is not None:
         arguments.reuse = LayoutReuse(arguments.reuse)
@@ -3672,10 +3718,12 @@ def main():
                    # Whether jobs and threads were the tier's default
                    # (TIER_THREADS) or given.
                    parallelism=arguments.parallelism,
-                   # The work rates every board was pinned at (PCB_WORK_RATE;
-                   # "measured": each binary measured its machine) and the
+                   # The work rates every board ran at (the reference's
+                   # unless --work-rate or PCB_WORK_RATE pinned others),
+                   # where the rows' binaries say theirs came from, and the
                    # median of what the binaries measured.
-                   work_rate=arguments.work_rate, binary=str(arguments.binary),
+                   work_rate=arguments.work_rate, work_rate_sources=work_rate_sources(ordered),
+                   binary=str(arguments.binary),
                    binary_sha256=arguments.binary_sha256,
                    # Over every row, the spliced ones too (each its own
                    # binary's measurement); this run's own rows' beside.
@@ -3689,6 +3737,9 @@ def main():
         summary["this_run_rates"] = measured_rates(ran)
     # Rows whose routing an earlier run's stood for (--reuse).
     summary["reused"] = sum(1 for row in ran if row.get("reused_from"))
+    warning = measured_rates_warning(ran)
+    if warning:
+        print("work rate: " + warning, file=sys.stderr)
     retried = [row["name"] for row in ran if row.get("ledger_retry")]
     # Rows the memory ledger ended and run.py ran once more (run_task), and
     # those it ended again.

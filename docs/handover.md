@@ -23,10 +23,12 @@ incomplete, 2 input error, 3 cut by the wall clock, 4 internal error,
 the memory ledger's abort included). KiCad decides pass or fail, not the router's own count.
 
 Budgets are counted in work (search expansions and placement units at
-rates measured at the start, or pinned with `PCB_WORK_RATE`), not in
+the reference machine's rates, whatever this machine measures at the
+start; `PCB_WORK_RATE` pins other rates for an experiment), not in
 wall time, so a run is deterministic for its input, binary and rates
-whatever the thread count, unless the wall-clock guard (`wall_guard`,
-twice the budget) cuts it. A layout's default budget is 1500 s of work:
+whatever the thread count and the load, unless the wall-clock guard
+(`wall_guard`, 8 times the budget, stretched on a slower machine) cuts
+it. A layout's default budget is 1500 s of work:
 the placement race gets up to 40 %, the moves up to 65 % of the total,
 the final ladder what is left.
 
