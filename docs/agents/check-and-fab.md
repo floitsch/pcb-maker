@@ -193,7 +193,12 @@ is a fab release gated by KiCad's DRC:
   holds those two notes.
   Warnings,
   excluded and cosmetic findings (silkscreen, text, library) do not block.
-  `--allow-findings` releases anyway and lists the findings it allowed.
+  `--allow-findings` writes the files anyway. That release is not a pass:
+  exit 1, `status` `incomplete`, `fab_release.released` true, and the
+  verdict line names what was let through (`released, not passed:
+  --allow-findings let through 8 unconnected items, 2 errors (clearance
+  2): 28 files, ...`); `next_actions` lists the findings. Exit 0 and
+  `complete` mean a release whose board passed the gate.
 - **The files**, all through kicad-cli: `gerbers/` (every copper layer,
   both masks, `Edge.Cuts`, and the pastes and silkscreens something lies
   on; `--layers F.Cu,B.Cu,...` to choose; silkscreen clipped by the mask;

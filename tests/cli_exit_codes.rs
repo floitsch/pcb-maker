@@ -2557,10 +2557,19 @@ fn a_fab_release_is_gated_by_kicads_drc() {
         &out,
         &["--allow-findings", "--profile", "jlcpcb", "--no-step"],
     );
-    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    // The files are written, but the board does not pass: not "complete".
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
     let verdict: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("verdict.json")).unwrap()).unwrap();
-    assert_eq!(verdict["status"], "complete");
+    assert_eq!(verdict["status"], "incomplete");
+    assert!(
+        verdict["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("released, not passed: --allow-findings let through 1 unconnected items"),
+        "{verdict}"
+    );
+    assert_eq!(verdict["fab_release"]["released"], true);
     assert_eq!(verdict["fab_release"]["findings_allowed"], true);
     let manifest: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("fab-manifest.json")).unwrap()).unwrap();
