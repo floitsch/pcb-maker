@@ -74,8 +74,8 @@ In the order the code runs, for one board:
    `board_layout/candidates.rs`; fewer where the final route would keep
    less than `RACE_MIN_FINAL_SHARE`, 45 %, of the budget:
    `race_probes_that_fit`), route on with one. The run's status line
-   "each kept seed's probe route" means these placements, not every seed
-   of the pool.
+   says so ("a probe route of each of the best-ranked placements"): not
+   every seed of the pool is probed.
 
 ## Work, budgets and determinism
 

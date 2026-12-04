@@ -171,7 +171,7 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     );
     crate::run_status::phase("first route", Some(ledger.work));
     crate::run_status::step(
-        "the race over the placements: each kept seed's probe route",
+        "the race over the placements: a probe route of each of the best-ranked placements (tuning.congestion_probes; fewer where the final route would keep under 45 % of the budget)",
         None,
     );
     // The moves keep parts on `"edge": "any"` at the edges they were given.

@@ -10108,6 +10108,7 @@ mod tests {
             capacitor_median_mm: Some(6.94),
             capacitors_within_3mm: Some(share),
             worst_capacitors: vec![vec![], vec!["C4".into(), "C9".into()], vec!["C5".into()]],
+            rail_names_only: false,
         };
         facts.decoupling = Some(decoupling(0.071));
         let verdict = judge(&facts);

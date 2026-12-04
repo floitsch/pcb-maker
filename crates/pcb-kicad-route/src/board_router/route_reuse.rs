@@ -401,7 +401,7 @@ pub fn not_offered_advice(reason: &str) -> &'static str {
             "the project sets a track width per layer where these lie, so they are routed anew at it; nothing to do"
         }
         "differential_pair" => {
-            "with diff_pairs on, a pair is routed anew as a pair; to keep the previous copper, leave diff_pairs as the previous run had it off"
+            "with diff_pairs on, a pair keeps its previous copper only as a whole: both nets untouched by the change, the previous run with diff_pairs on too (its board-router.json beside the board) and the width rules as its project has them; else it is routed anew as a pair"
         }
         "length_or_skew_rule" => {
             "nets under a length or skew rule are routed anew to meet it; nothing to do"
@@ -730,16 +730,80 @@ pub fn prepare_route_reuse_withholding(
     config: &KiCadBoardRouterConfig,
     withheld: &BTreeSet<String>,
 ) -> Result<(Option<Expr>, KiCadRouteReuse), String> {
+    let prepare = |pairs: &PairOffer| {
+        prepare_offering(source, current, current_board, config, withheld, pairs)
+    };
+    let none = PairOffer::Units(BTreeSet::new());
+    if !previous_run_paired(source) {
+        return prepare(&none).map(|(candidate, report, _)| (candidate, report));
+    }
+    // Each pair's nets as they would be offered alone, then only the
+    // pairs both of whose nets were.
+    let (candidate, report, alone) = prepare(&PairOffer::Probe)?;
+    if alone.is_empty() {
+        return Ok((candidate, report));
+    }
+    let units: BTreeSet<String> = alone
+        .iter()
+        .filter(|(_, partner)| alone.contains_key(*partner))
+        .map(|(net, _)| net.clone())
+        .collect();
+    if units.len() == alone.len() {
+        return Ok((candidate, report));
+    }
+    prepare(&PairOffer::Units(units)).map(|(candidate, report, _)| (candidate, report))
+}
+
+/// How the nets under an active pair rule (`diff_pairs` on) are offered.
+/// Their previous copper is the pair's: a pair with kept copper on one net
+/// only would be finished net by net beside it (the pair stage plans no
+/// pair with kept copper), so a pair is offered as a unit or not at all.
+enum PairOffer {
+    /// Every such net that is untouched by the change, to learn which
+    /// pairs are whole.
+    Probe,
+    /// These nets (normalized names), both of each pair.
+    Units(BTreeSet<String>),
+}
+
+/// Whether the run that wrote the previous board routed its pairs as
+/// pairs: its `board-router.json` beside the board says `diff_pairs.on`.
+/// Copper it routed net by net is not a pair's, and stays refused under a
+/// pair rule.
+fn previous_run_paired(source: &KiCadRouteReuseSource) -> bool {
+    fs::read(source.path.with_file_name("board-router.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|report| {
+            report.pointer("/diff_pairs/on") == Some(&serde_json::Value::Bool(true))
+        })
+}
+
+/// A candidate, its report and the nets under an active pair rule it
+/// offers (normalized name to partner).
+type Offering = (Option<Expr>, KiCadRouteReuse, BTreeMap<String, String>);
+
+/// `prepare_route_reuse_withholding` with the pairs offered as `pairs`
+/// says.
+fn prepare_offering(
+    source: &KiCadRouteReuseSource,
+    current: &Expr,
+    current_board: Option<&Path>,
+    config: &KiCadBoardRouterConfig,
+    withheld: &BTreeSet<String>,
+    pairs: &PairOffer,
+) -> Result<Offering, String> {
+    let mut offered_pairs = BTreeMap::new();
     let previous = &source.board;
     let mut report = KiCadRouteReuse::of(source);
     if let Some(reason) = layer_stack_mismatch(previous, current)? {
         report.reason = Some(reason);
-        return Ok((None, report));
+        return Ok((None, report, offered_pairs));
     }
     if config.route_reuse_clearance_unverified {
         report.reason =
             Some("router-only clearance overrides cannot be checked by KiCad DRC".into());
-        return Ok((None, report));
+        return Ok((None, report, offered_pairs));
     }
     let mut rules = crate::net_classes::with_net_classes(config, current)?;
     rules.apply_width_floor();
@@ -1071,6 +1135,41 @@ pub fn prepare_route_reuse_withholding(
                     && old_pads.nets[old_net].terminals == net.terminals
             })
             .map(|width| (width, net));
+        // A net under an active pair rule keeps its copper with its
+        // partner's or not at all (`PairOffer`): untouched by the change
+        // (its pads and all of its copper as they were), under the same
+        // rules as the previous project's.
+        let pair_partner = rules
+            .diff_pairs_on()
+            .then(|| rules.diff_pair_rules.get(names.normalize(name)))
+            .flatten()
+            .map(|rule| rule.partner.clone());
+        if pair_partner.is_some() {
+            let untouched = same_width_rules
+                && partial.is_none()
+                && splice.is_none()
+                && old_net == name
+                && old_pads.nets[old_net].terminals == net.terminals;
+            let offered = untouched
+                && match pairs {
+                    PairOffer::Probe => true,
+                    PairOffer::Units(units) => units.contains(names.normalize(name)),
+                };
+            if !offered {
+                if std::env::var_os("PCB_ROUTER_DEBUG").is_some() {
+                    eprintln!(
+                        "route reuse: pair net {name} not offered: same width rules {same_width_rules}, whole copper {}, no splice {}, same name {}, same pads {}, probe {}",
+                        partial.is_none(),
+                        splice.is_none(),
+                        old_net == name,
+                        old_pads.nets[old_net].terminals == net.terminals,
+                        matches!(pairs, PairOffer::Probe)
+                    );
+                }
+                report.skip("differential_pair", name);
+                continue;
+            }
+        }
         let eligible_legacy = match check_route_geometry(
             &rules,
             &layers,
@@ -1094,6 +1193,9 @@ pub fn prepare_route_reuse_withholding(
             continue;
         };
         report.matched_nets.push(name.to_string());
+        if let Some(partner) = pair_partner {
+            offered_pairs.insert(names.normalize(name).to_string(), partner);
+        }
         if let Some(evidence) = partial {
             report.partial_nets.insert(name.to_string(), evidence);
         }
@@ -1120,7 +1222,7 @@ pub fn prepare_route_reuse_withholding(
     }
     if copied.is_empty() {
         report.reason = Some("no prior copper passed the current route reuse checks".into());
-        return Ok((None, report));
+        return Ok((None, report, offered_pairs));
     }
     // A complete same-contact replay can keep the original track sequence
     // and IDs exactly. Compare the nets that actually supplied copper:
@@ -1152,7 +1254,7 @@ pub fn prepare_route_reuse_withholding(
         );
     }
     report.status = "prepared".into();
-    Ok((Some(candidate), report))
+    Ok((Some(candidate), report, offered_pairs))
 }
 
 fn legacy_escape_width(
@@ -1243,9 +1345,6 @@ fn check_route_geometry(
     legacy: Option<(f64, &PadNet)>,
     same_width_rules: bool,
 ) -> Result<usize, &'static str> {
-    if config.diff_pairs_on() && config.diff_pair_rules.contains_key(net) {
-        return Err("differential_pair");
-    }
     if config.length_matching_on()
         && config
             .length_rules
@@ -2322,6 +2421,102 @@ mod tests {
             via_drill_mm: None,
         });
         assert!(!offered("0.1", &classes));
+    }
+
+    #[test]
+    fn a_pair_under_an_active_rule_is_offered_whole_or_not_at_all() {
+        // Before 2026-12-04 no net under an active pair rule was offered
+        // (`differential_pair`): a change request with diff_pairs on
+        // routed every pair anew, whatever the change.
+        let parts = |moved: bool| {
+            vec![
+                footprint("U1", r#""D_P""#, 1.0),
+                footprint("U2", r#""D_P""#, 2.0),
+                footprint("U3", r#""D_N""#, 5.0),
+                footprint("U4", r#""D_N""#, if moved { 6.5 } else { 6.0 }),
+                footprint("U5", r#""Other""#, 9.0),
+                footprint("U6", r#""Other""#, 10.0),
+            ]
+        };
+        let track = |net: &str, x: f64, id: u32| {
+            let width = if net == "Other" { 0.2 } else { 0.15 };
+            format!(
+                r#"(segment (start {x:.6} 4.000000) (end {:.6} 4.000000) (width {width}) (layer "F.Cu") (net "{net}") (uuid "0d5fd0a8-1a8a-4be6-9c2f-6c1f4f3c8a{id}"))"#,
+                x + 1.0
+            )
+        };
+        let temporary = Scratch::beside(&std::env::temp_dir().join("pair-unit")).unwrap();
+        let path = temporary.0.join("previous.kicad_pcb");
+        let current_path = temporary.0.join("current.kicad_pcb");
+        let mut previous = parts(false);
+        previous.extend([
+            track("D_P", 1.0, 10),
+            track("D_N", 5.0, 11),
+            track("Other", 9.0, 12),
+        ]);
+        let source = KiCadRouteReuseSource {
+            board: board(&previous),
+            path: path.clone(),
+            sha256: "fixture".into(),
+        };
+        let project = r#"{"board": {"design_settings": {"rules": {"min_track_width": 0.1}}}, "net_settings": {"classes": [{"name": "Default", "track_width": 0.2}]}}"#;
+        fs::write(path.with_extension("kicad_pro"), project).unwrap();
+        fs::write(current_path.with_extension("kicad_pro"), project).unwrap();
+        let rule = |partner: &str| KiCadDiffPairRule {
+            partner: partner.into(),
+            ..Default::default()
+        };
+        let config = KiCadBoardRouterConfig {
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.2,
+                clearance_mm: 0.1,
+                via_size_mm: 0.45,
+                via_drill_mm: 0.2,
+            }),
+            project_rules: Some(crate::project_rules::KiCadProjectRulesReport::default()),
+            diff_pairs: Some(true),
+            diff_pair_rules: [("D_P".into(), rule("D_N")), ("D_N".into(), rule("D_P"))].into(),
+            ..Default::default()
+        };
+        let offered = |moved: bool, config: &KiCadBoardRouterConfig| {
+            let (_, report) = prepare_route_reuse_for_project(
+                &source,
+                &board(&parts(moved)),
+                Some(&current_path),
+                config,
+            )
+            .unwrap();
+            (
+                report.matched_nets.clone(),
+                report.skipped_nets.get("differential_pair").copied(),
+            )
+        };
+        let all = (vec!["D_N".to_string(), "D_P".into(), "Other".into()], None);
+        let sorted = |(mut nets, skipped): (Vec<String>, Option<usize>)| {
+            nets.sort();
+            (nets, skipped)
+        };
+        // The previous run's report is missing, or says it routed the
+        // pairs net by net: their copper is not a pair's.
+        let single = (vec!["Other".to_string()], Some(2));
+        assert_eq!(sorted(offered(false, &config)), single);
+        let report = path.with_file_name("board-router.json");
+        fs::write(&report, r#"{"diff_pairs": {"on": false}}"#).unwrap();
+        assert_eq!(sorted(offered(false, &config)), single);
+        // It routed them as pairs and the change touches neither net:
+        // both are offered, at the pair's width.
+        fs::write(&report, r#"{"diff_pairs": {"on": true}}"#).unwrap();
+        assert_eq!(sorted(offered(false, &config)), all);
+        // A pad of D_N moved: neither net of the pair is offered.
+        assert_eq!(sorted(offered(true, &config)), single);
+        // The request changed the rules: the pair is routed anew.
+        fs::write(current_path.with_extension("kicad_dru"), "(version 1)").unwrap();
+        assert_eq!(sorted(offered(false, &config)), single);
+        fs::remove_file(current_path.with_extension("kicad_dru")).unwrap();
+        // With diff_pairs off the nets are ordinary nets.
+        let mut off = config.clone();
+        off.diff_pairs = Some(false);
+        assert_eq!(sorted(offered(false, &off)), all);
     }
 
     #[test]
