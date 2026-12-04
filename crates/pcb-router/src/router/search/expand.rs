@@ -462,15 +462,16 @@ impl Router {
                 }
                 let mut cut = 1.0f32;
                 if marks & 1 != 0 {
-                    for (cut_layer, (covered, factor)) in
-                        self.covered.iter().zip(&self.layer_cut).enumerate()
-                    {
+                    // A via's hole in another net's pour is no cut: only
+                    // tracks pay `layer_cut` (docs/router.md, "Copper
+                    // pours"); what is left is the pour's integrity.
+                    for (cut_layer, covered) in self.covered.iter().enumerate() {
                         if pierced & (1 << cut_layer) != 0
                             && !covered.is_empty()
                             && covered[cell] != 0
                             && covered[cell] as u32 != own
                         {
-                            cut *= factor * self.sever_factor(cut_layer, cell);
+                            cut *= self.sever_factor(cut_layer, cell);
                         }
                     }
                 }
@@ -571,11 +572,10 @@ impl Router {
         if marks & 1 != 0 {
             let cover = self.via_cover.get(cell).copied().unwrap_or(VIA_COVER_MIXED);
             if cover == VIA_COVER_MIXED {
-                for (layer, (covered, factor)) in
-                    self.covered.iter().zip(&self.layer_cut).enumerate()
-                {
+                // As above: the pour's integrity, not `layer_cut`.
+                for (layer, covered) in self.covered.iter().enumerate() {
                     if !covered.is_empty() && covered[cell] != 0 && covered[cell] as u32 != own {
-                        cut *= factor * self.sever_factor(layer, cell);
+                        cut *= self.sever_factor(layer, cell);
                     }
                 }
             } else if cover & 0xffff != own {
@@ -583,7 +583,7 @@ impl Router {
                 let mut layers_covered = cover >> 16;
                 while layers_covered != 0 {
                     let layer = layers_covered.trailing_zeros() as usize;
-                    cut *= self.layer_cut[layer] * self.sever_factor(layer, cell);
+                    cut *= self.sever_factor(layer, cell);
                     layers_covered &= layers_covered - 1;
                 }
             }
