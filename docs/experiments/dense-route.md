@@ -29,6 +29,13 @@ All ten hot spots are on F.Cu at IC1's rim. No open net is outside the
 grid array's nets: every open net has a ball. The board is a BGA-escape
 subject.
 
+The rerun with main a2b191de (`build/scratch/dense-route/route/main`,
+`main.diagnose.txt`; the net ties joined): 21 unconnected items by KiCad,
+27 open pads on 21 nets, all `no_path_hard:board`, every net with a ball
+on IC1 (outermost ball in ring 1: 11 pads, ring 2: 4, ring 3: 6, ring 4:
+3, ring 5: 3); 329 vias, all the class's, 54 of them in IC1's field; the
+kept rung again `pours=tracks`, 1199 s of work.
+
 ## The designer's escape against ours
 
 IC1: 256 balls of 0.41 mm at 0.8 mm; by ring from the rim, signals 48, 37,
