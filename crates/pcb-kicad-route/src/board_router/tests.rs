@@ -66,6 +66,76 @@ mod pour_request_tests {
         assert!(planned_pours(&board(four, ""), &off).unwrap().is_empty());
     }
 
+    /// A rail without a rail's name is a supply by its power-input pins,
+    /// and a further supply of eight pads apart from the plane's pads gets
+    /// a region of the supply layer above the plane.
+    #[test]
+    fn automatic_planes_know_power_pins_and_split_the_supply_layer() {
+        // `rails`: (net, pads, x of the first pad, y, pin type).
+        let board = |rails: &[(&str, usize, f64, f64, &str)]| {
+            let mut pads = String::new();
+            let mut number = 0;
+            for (net, count, x, y, pintype) in rails {
+                for index in 0..*count {
+                    number += 1;
+                    pads.push_str(&format!(
+                        r#"(pad "{number}" smd rect (at {} {y}) (size 0.5 0.5) (layers "F.Cu") (net "{net}") (pintype "{pintype}"))"#,
+                        x + index as f64
+                    ));
+                }
+            }
+            parse(&format!(
+                r#"(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+                  (gr_rect (start 0 0) (end 60 40) (layer "Edge.Cuts"))
+                  (footprint "a" (at 0 0) (property "Reference" "U1") {pads}))"#
+            ))
+            .unwrap()
+        };
+        let config = KiCadBoardRouterConfig::default();
+        let plan = |pcb: &Expr| planned_pours_line(&planned_pours(pcb, &config).unwrap());
+        // Named by its sheet only: the power-input pins tell it.
+        let pins = board(&[
+            ("GND", 5, 2.0, 2.0, "power_in"),
+            ("/PWR3V3", 4, 2.0, 5.0, "power_in"),
+            ("/SIG", 6, 2.0, 8.0, "input"),
+        ]);
+        assert_eq!(plan(&pins), "GND on In1.Cu; /PWR3V3 on In2.Cu");
+        // +1V2's eight pads lie apart from +3V3's: a region. +2V5's lie
+        // among +3V3's and +1V8 has seven pads: tracks.
+        let split = board(&[
+            ("GND", 12, 2.0, 2.0, "passive"),
+            ("+3V3", 10, 2.0, 5.0, "passive"),
+            ("+1V2", 8, 20.0, 20.0, "passive"),
+            ("+2V5", 8, 3.5, 5.0, "passive"),
+            ("+1V8", 7, 20.0, 30.0, "passive"),
+        ]);
+        assert_eq!(
+            plan(&split),
+            "GND on In1.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 8 pads)"
+        );
+        let mut written = split.clone();
+        add_pour_zones(&mut written, &planned_pours(&split, &config).unwrap()).unwrap();
+        let region = written
+            .children()
+            .iter()
+            .find(|item| item.head() == Some("zone") && node_net(item) == Some("+1V2"))
+            .unwrap();
+        assert_eq!(form_atom(region, "priority", 1), Some("1"));
+        // A supply whose pads are spread out keeps the region of its
+        // largest cluster: four pads far away do not widen the box over
+        // +3V3's pads.
+        let spread = board(&[
+            ("GND", 12, 2.0, 2.0, "passive"),
+            ("+3V3", 10, 2.0, 15.0, "passive"),
+            ("+1V2", 6, 20.0, 30.0, "passive"),
+            ("+1V2", 2, 5.0, 5.0, "passive"),
+        ]);
+        assert_eq!(
+            plan(&spread),
+            "GND on In1.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 6 pads)"
+        );
+    }
+
     #[test]
     fn exclusive_planes_keep_the_layers_nearest_the_outside_solid() {
         // A six-layer board whose ground pour covers every inner layer

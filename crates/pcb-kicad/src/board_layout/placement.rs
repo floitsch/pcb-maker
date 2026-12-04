@@ -278,11 +278,7 @@ pub(super) fn prepare_placed_board(
         if router_config.add_pours.is_empty() {
             eprintln!(
                 "automatic planes: {}",
-                planned
-                    .iter()
-                    .map(|pour| format!("{} on {}", pour.net, pour.layers.join(", ")))
-                    .collect::<Vec<_>>()
-                    .join("; ")
+                planned_pours_line(&planned)
             );
         }
         add_pour_zones(&mut pcb, &planned)?;

@@ -170,8 +170,26 @@ pub(crate) fn keep_whole_boxes(
     Ok(boxes)
 }
 
+/// Pads a further supply has at least to get a region of the supply layer
+/// (docs/experiments/supply-planes.md: designers pour a third of the
+/// supplies of 8 to 15 pads inside and one in twenty-five of 5 to 7).
+const SPLIT_PADS: usize = 8;
+/// How far a supply's region reaches beyond the box of its pads' centres.
+const SPLIT_MARGIN_MM: f64 = 1.0;
+/// Pads of a supply this near to one another are one cluster.
+const SPLIT_LINK_MM: f64 = 4.0;
+/// The share of the board's box a region covers at most: beyond it the
+/// layer's own plane is cut into pieces.
+const SPLIT_SHARE: f64 = 1.0 / 3.0;
+
 /// The pours to add to `pcb`: the requested ones, or else the automatic
-/// planes of a multilayer board (see `automatic_planes`).
+/// planes of a multilayer board (see `automatic_planes`): the ground of
+/// the most pads on the first inner layer, the supply of the most pads on
+/// the last one, and on that layer a region for every further supply of
+/// `SPLIT_PADS` pads whose pads lie apart from the other planned
+/// supplies' (`split_region`). A supply is told as the supply widths and
+/// the decoupling pull tell one (`supply_widths::supply`): by its name or
+/// by a power-input pin on it.
 pub fn planned_pours(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
@@ -192,7 +210,7 @@ pub fn planned_pours(
         return Ok(Vec::new());
     }
     let net_names = NetNames::of(pcb);
-    let mut pads: BTreeMap<String, usize> = BTreeMap::new();
+    let mut facts: BTreeMap<String, crate::supply_widths::NetFacts> = BTreeMap::new();
     for footprint in pcb
         .children()
         .iter()
@@ -204,42 +222,181 @@ pub fn planned_pours(
             .filter(|item| item.head() == Some("pad"))
         {
             if let Some(net) = node_net(pad).filter(|net| net_names.routable(net)) {
-                *pads.entry(net.to_string()).or_default() += 1;
+                let entry = facts.entry(net.to_string()).or_default();
+                entry.pads += 1;
+                entry.power_pins += crate::supply_widths::power_pin(pad) as usize;
             }
         }
     }
-    let busiest = |accept: &dyn Fn(&str) -> bool| {
-        pads.iter()
-            .filter(|(net, count)| accept(net) && **count >= 3)
-            .max_by_key(|(_, count)| **count)
-            .map(|(net, _)| net.clone())
+    let whole = |net: &str, layer: &String| KiCadPourRequest {
+        net: net.to_string(),
+        layers: vec![layer.clone()],
+        region: None,
+        clearance_mm: None,
+        thermal_bridge_width_mm: None,
+        plane: false,
+        keep_whole: Vec::new(),
     };
     let mut requests = Vec::new();
-    if let Some(ground) = busiest(&|net| crate::quality::ground(net)) {
-        requests.push(KiCadPourRequest {
-            net: ground,
-            layers: vec![inner[0].clone()],
-            region: None,
-            clearance_mm: None,
-            thermal_bridge_width_mm: None,
-            plane: false,
-            keep_whole: Vec::new(),
-        });
-    }
-    if let Some(rail) =
-        busiest(&|net| crate::quality::rail_name(net) && !crate::quality::ground(net))
+    if let Some((ground, _)) = facts
+        .iter()
+        .filter(|(net, facts)| crate::quality::ground(net) && facts.pads >= 3)
+        .max_by_key(|(_, facts)| facts.pads)
     {
-        requests.push(KiCadPourRequest {
-            net: rail,
-            layers: vec![inner[inner.len() - 1].clone()],
-            region: None,
-            clearance_mm: None,
-            thermal_bridge_width_mm: None,
-            plane: false,
-            keep_whole: Vec::new(),
-        });
+        requests.push(whole(ground, inner[0]));
+    }
+    // The supplies, the one of the most pads first (of equal ones the
+    // later name, as the ground).
+    let mut supplies: Vec<(&String, usize)> = facts
+        .iter()
+        .filter(|(net, facts)| {
+            facts.pads >= 3
+                && crate::supply_widths::supply(net, facts).is_some_and(|why| why != "ground")
+        })
+        .map(|(net, facts)| (net, facts.pads))
+        .collect();
+    supplies.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(a.0)));
+    let Some((main, _)) = supplies.first() else {
+        return Ok(requests);
+    };
+    let layer = inner[inner.len() - 1];
+    requests.push(whole(main, layer));
+    let further: Vec<&String> = supplies[1..]
+        .iter()
+        .filter(|(_, pads)| *pads >= SPLIT_PADS)
+        .map(|(net, _)| *net)
+        .collect();
+    if further.is_empty() {
+        return Ok(requests);
+    }
+    let pads = region_pads(pcb, &layers)?;
+    let outline = outline::board_loops(pcb)?.outline;
+    let span = |axis: usize| {
+        let values = outline.iter().map(|point| point[axis]);
+        values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
+    };
+    let limit = SPLIT_SHARE * span(0) * span(1);
+    let mut planned = vec![net_names.normalize(main).to_string()];
+    let mut boxes: Vec<[f64; 4]> = Vec::new();
+    for net in further {
+        let name = net_names.normalize(net).to_string();
+        if let Some((anchors, bounds)) = split_region(&pads, &name, &planned, &boxes, limit) {
+            requests.push(KiCadPourRequest {
+                region: Some(KiCadPourRegion {
+                    pads: anchors,
+                    margin_mm: SPLIT_MARGIN_MM,
+                }),
+                ..whole(net, layer)
+            });
+            boxes.push(bounds);
+            planned.push(name);
+        }
     }
     Ok(requests)
+}
+
+/// The region of the supply layer for the further supply `net`: the pads
+/// that anchor it and its box [x0, y0, x1, y1]. The box of all its pads
+/// where that is separable, else the box of its largest cluster (pads
+/// within `SPLIT_LINK_MM` of one another, half of `SPLIT_PADS` at least).
+/// Separable: no pad of a supply planned on the layer already (`planned`)
+/// has its centre in the box, the box meets none of their regions
+/// (`boxes`) and covers at most `limit` mm2.
+fn split_region(
+    pads: &[RegionPad],
+    net: &str,
+    planned: &[String],
+    boxes: &[[f64; 4]],
+    limit: f64,
+) -> Option<(Vec<String>, [f64; 4])> {
+    let own: Vec<&RegionPad> = pads
+        .iter()
+        .filter(|pad| pad.net.as_deref() == Some(net))
+        .collect();
+    let region = |members: &[&RegionPad]| {
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for pad in members {
+            for axis in 0..2 {
+                bounds[axis] = bounds[axis].min(pad.center[axis] - SPLIT_MARGIN_MM);
+                bounds[axis + 2] = bounds[axis + 2].max(pad.center[axis] + SPLIT_MARGIN_MM);
+            }
+        }
+        let inside = |point: [f64; 2]| {
+            (0..2).all(|axis| point[axis] >= bounds[axis] && point[axis] <= bounds[axis + 2])
+        };
+        let separable = members.iter().all(|pad| pad.unique_reference)
+            && (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) <= limit
+            && !boxes.iter().any(|other| {
+                (0..2).all(|axis| bounds[axis] <= other[axis + 2] && other[axis] <= bounds[axis + 2])
+            })
+            && !pads.iter().any(|pad| {
+                pad.net
+                    .as_ref()
+                    .is_some_and(|other| planned.contains(other))
+                    && inside(pad.center)
+            });
+        separable.then(|| {
+            let mut anchors: Vec<String> = members.iter().map(|pad| pad.label.clone()).collect();
+            anchors.sort();
+            anchors.dedup();
+            (anchors, bounds)
+        })
+    };
+    if let Some(all) = region(&own) {
+        return Some(all);
+    }
+    // Single linkage: a pad joins the cluster of any pad within the link.
+    let mut cluster: Vec<usize> = (0..own.len()).collect();
+    for first in 0..own.len() {
+        for second in first + 1..own.len() {
+            let (a, b) = (own[first].center, own[second].center);
+            if (a[0] - b[0]).hypot(a[1] - b[1]) <= SPLIT_LINK_MM && cluster[first] != cluster[second]
+            {
+                let (from, to) = (cluster[second], cluster[first]);
+                for id in cluster.iter_mut().filter(|id| **id == from) {
+                    *id = to;
+                }
+            }
+        }
+    }
+    let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    for id in &cluster {
+        *sizes.entry(*id).or_default() += 1;
+    }
+    // The largest cluster, of equal ones the first.
+    let (best, size) = sizes
+        .iter()
+        .max_by_key(|(id, size)| (**size, std::cmp::Reverse(**id)))?;
+    if *size < SPLIT_PADS / 2 {
+        return None;
+    }
+    let members: Vec<&RegionPad> = own
+        .iter()
+        .zip(&cluster)
+        .filter(|(_, id)| *id == best)
+        .map(|(pad, _)| *pad)
+        .collect();
+    region(&members)
+}
+
+/// The automatic planes as the run prints them: `GND on In1.Cu; +3V3 on
+/// In2.Cu; +1V2 on In2.Cu (a region around 12 pads)`.
+pub fn planned_pours_line(planned: &[KiCadPourRequest]) -> String {
+    planned
+        .iter()
+        .map(|pour| {
+            let region = pour.region.as_ref().map_or(String::new(), |region| {
+                format!(" (a region around {} pads)", region.pads.len())
+            });
+            format!("{} on {}{region}", pour.net, pour.layers.join(", "))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Adds a zone over the board outline or a requested pad region.
@@ -418,7 +575,10 @@ pub fn add_pour_zones(pcb: &mut Expr, requests: &[KiCadPourRequest]) -> Result<(
                     continue;
                 }
                 existing.insert(key);
-                format!("(uuid {id:?}) (name {name:?})")
+                // Above the whole-board zones (priority 0): where a region
+                // lies on another net's plane, the region is the copper
+                // (a split layer).
+                format!("(uuid {id:?}) (name {name:?}) (priority 1)")
             } else {
                 if !existing.insert(key) {
                     eprintln!(
