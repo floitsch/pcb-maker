@@ -189,10 +189,18 @@ Entry point and cookbook: [../agents.md](../agents.md).
     gets a next action naming the board's spans and `"blind_vias": true`. Pour nets keep through vias; a BGA's dog-bone takes
     the shortest span to a layer it can route on (a micro via at the
     project's micro via size). `PCB_ROUTER_BLIND_VIAS=1` forces it on.
-  - `automatic_planes` (default true): a board with four or more copper
-    layers and no pours gets ground as a plane on the first inner layer
-    and the supply rail with the most pads on the last inner layer, as a
-    designer would lay it out. `add_pours` replaces this.
+  - `automatic_planes` (default true): a board with at least two inner
+    copper layers and no pour of its own gets the ground net with the
+    most pads (a name with `GND`, `VSS...` or `0V`; at least three pads)
+    as a plane on the first inner layer, and the supply net with the
+    most pads on the last inner layer. A supply net is known by its name
+    alone, without its sheet path: it starts with `+`, with a voltage
+    (`3V3`, `5V`, `3.3V`, `12V_IN`) or with `VCC`, `VDD`, `VBUS`, `VIN`,
+    `VBAT`, `VSYS`, `VIO`, `VREF`, `AVCC`, `AVDD`, `DVDD` or `V+`, and
+    has at least three pads. A board whose rails have other names
+    (`PWR3V3`, `P5V`) gets the ground plane only: name the rail's plane
+    with `add_pours`. The log says what was planned: `automatic planes:
+    GND on In1.Cu; +3V3 on In2.Cu`. `add_pours` replaces this.
   - `exclusive_planes`: an inner-layer pour over the whole board is a
     plane. Left unset, the router first keeps other nets' tracks out of it
     (it stays whole) and, if connections stay open, then lets them cut it

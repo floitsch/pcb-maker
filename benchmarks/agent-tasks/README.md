@@ -88,11 +88,21 @@ under its own checkout where that one is not there.
 
 A layout is deterministic for a given input and binary, whatever its
 thread count, unless the wall clock cuts it (`cut`, compare.py's CUT: no
-evidence). One run per side answers a quality question. run.py pins the
-work rates at the reference's (`PCB_WORK_RATE=3.15e6,150e6`; `--work-rate
-measured` lets each binary measure its machine), and with pinned rates a
-binary stretches its wall-clock guards by up to four times on a loaded
-machine (`wall_stretch`) instead of cutting rows (docs/router.md).
+evidence). One run per side answers a quality question. The binary
+applies the reference's work rates (3.15e6 expansions, 150e6 placer units
+a second) whatever the machine and its load, so run.py pins nothing and
+rows say `work_rate_source` `reference`; `--work-rate <rates>` (or
+`PCB_WORK_RATE` in run.py's environment) pins other rates for an
+experiment. A binary from before 2026-12-04 applied what it measured at
+its start: give it `--work-rate 3.15e6,150e6`, else its rows say
+`measured`, depend on the load, and run.py warns (summary.json's
+`work_rate_sources` counts the rows per source). The wall clock is a
+safety stop: the binary cuts a row (`cut`) at 8 times its budget,
+stretched by up to four times on a slower or loaded machine
+(`wall_stretch`), and run.py's own timeout waits for that guard at its
+longest plus 300 s, so the harness kills (`killed`) only a binary that
+hangs past its own guard (docs/router.md, "Determinism and the wall
+clock").
 
 - **Binaries and worktrees.** Work in a worktree of your own
   (`bash scripts/worktree.sh <name> <branch>`: `../pcb-maker-<name>` with
@@ -240,8 +250,8 @@ open in every round. 8 two-layer, 2 four-layer, 2 six-layer boards.
 **Budget.** `short.json`'s `budget_scale` (0.3333; `--budget-scale`
 overrides it) scales `total_seconds` 1500 to 500, `tuning.move_seconds` 600 to 200
 and `polish_seconds` 60 to 20; the harness's timeout is the budget times
-the wall guard (2) times the wall-stretch allowance, plus 300 s, at least
-1800 s. The scale bites where the final ladder runs, which is where the
+the binary's wall guard (8) times its largest stretch (4), plus 300 s, at
+least 1800 s. The scale bites where the final ladder runs, which is where the
 flips are: compare short-tier runs with short-tier runs.
 
 ## The schematic tier (`--tier schematic`)

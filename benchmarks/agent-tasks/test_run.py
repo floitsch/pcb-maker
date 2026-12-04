@@ -224,57 +224,67 @@ class Parallelism(unittest.TestCase):
 
 
 class WorkRateAndTimeout(unittest.TestCase):
-    def test_the_reference_rate_is_pinned_unless_asked_otherwise(self):
+    def test_nothing_is_pinned_unless_asked(self):
+        # The default: the binary applies the reference's rates by itself.
         environ = {}
         self.assertEqual(run.pin_work_rate(None, environ), run.REFERENCE_WORK_RATE)
-        self.assertEqual(environ["PCB_WORK_RATE"], "3.15e6,150e6")
+        self.assertNotIn("PCB_WORK_RATE", environ)
+        # The environment's pin stays; --work-rate pins.
         environ = {"PCB_WORK_RATE": "2e6"}
         self.assertEqual(run.pin_work_rate(None, environ), "2e6")
         self.assertEqual(environ["PCB_WORK_RATE"], "2e6")
         self.assertEqual(run.pin_work_rate("3e6,140e6", environ), "3e6,140e6")
         self.assertEqual(environ["PCB_WORK_RATE"], "3e6,140e6")
-        self.assertEqual(run.pin_work_rate("measured", environ), "measured")
-        self.assertNotIn("PCB_WORK_RATE", environ)
+        # No binary applies what it measures any more.
+        with self.assertRaisesRegex(ValueError, "measured is gone"):
+            run.pin_work_rate("measured", environ)
+        self.assertEqual(environ["PCB_WORK_RATE"], "3e6,140e6")
 
-    def test_the_timeout_follows_the_wall_guard(self):
+    def test_the_timeout_follows_the_binarys_stretched_guard(self):
         class Arguments:
             timeout_given = False
             timeout = run.DEFAULT_TIMEOUT_SECONDS
             budget_scale = 1.0
         arguments = Arguments()
-        # The layout's 1500 s at a guard of 2, plus 300 s.
-        self.assertEqual(run.scaled_timeout(arguments), 3300)
-        self.assertEqual(run.scaled_timeout(arguments, 1500, 3.0), 4800)
-        # At least 1800 s.
-        self.assertEqual(run.scaled_timeout(arguments, 40), 1800)
-        arguments.budget_scale = 2.0
-        self.assertEqual(run.scaled_timeout(arguments), 6300)
+        with patch.dict(os.environ):
+            os.environ.pop(run.WALL_STRETCH_VARIABLE, None)
+            # The binary's guard (8 times the budget) may stretch four
+            # times, whatever rates it applies.
+            self.assertEqual((run.WALL_GUARD, run.wall_stretch_allowance(arguments)), (8.0, 4.0))
+            # The layout's 1500 s, plus 300 s.
+            self.assertEqual(run.scaled_timeout(arguments), 1500 * 8 * 4 + 300)
+            # A layout's own wall_guard.
+            self.assertEqual(run.scaled_timeout(arguments, 1500, 3.0), 1500 * 3 * 4 + 300)
+            # At least 1800 s.
+            self.assertEqual(run.scaled_timeout(arguments, 40), 1800)
+            arguments.budget_scale = 2.0
+            self.assertEqual(run.scaled_timeout(arguments), 3000 * 8 * 4 + 300)
+            self.assertEqual(run.intake_timeout(30, run.wall_stretch_allowance(arguments)), 420.0)
+            # The binary's own cap on its stretch.
+            os.environ[run.WALL_STRETCH_VARIABLE] = "1"
+            self.assertEqual(run.scaled_timeout(arguments), 3000 * 8 + 300)
         # --timeout as given, beyond its fixed 300 s scaled.
         arguments.timeout_given, arguments.timeout = True, 1000
         self.assertEqual(run.scaled_timeout(arguments, 40), 1700)
         arguments.budget_scale = 1.0
         self.assertEqual(run.scaled_timeout(arguments, 40), 1000)
 
-    def test_the_timeout_allows_for_the_stretched_guard(self):
-        class Arguments:
-            timeout_given = False
-            timeout = run.DEFAULT_TIMEOUT_SECONDS
-            budget_scale = 1.0
-            work_rate = run.REFERENCE_WORK_RATE
-        arguments = Arguments()
-        # Pinned rates: the binary may stretch its guard four times.
-        self.assertEqual(run.wall_stretch_allowance(arguments), 4.0)
-        self.assertEqual(run.scaled_timeout(arguments), 1500 * 2 * 4 + 300)
-        self.assertEqual(run.intake_timeout(30, 4.0), 420.0)
-        arguments.work_rate = "measured"
-        self.assertEqual(run.scaled_timeout(arguments), 3300)
+    def test_rows_at_measured_rates_are_named(self):
+        rows = [{"work_rate_source": "reference"}, {"work_rate_source": "reference"},
+                {"work_rate_source": "PCB_WORK_RATE"}, {}]
+        self.assertEqual(run.work_rate_sources(rows), {"PCB_WORK_RATE": 1, "reference": 2})
+        self.assertIsNone(run.measured_rates_warning(rows))
+        # A binary from before 2026-12-04 without a pin.
+        warning = run.measured_rates_warning(rows + [{"work_rate_source": "measured"}])
+        self.assertIn("1 row(s) ran at the rates their binary measured", warning)
+        self.assertIn("--work-rate 3.15e6,150e6", warning)
 
     def test_rows_carry_the_verdicts_rates(self):
         row = {}
-        run.verdict_extras(row, {"work_rate": 3.15e6, "placer_work_rate": 150e6, "work_rate_source": "PCB_WORK_RATE",
+        run.verdict_extras(row, {"work_rate": 3.15e6, "placer_work_rate": 150e6, "work_rate_source": "reference",
                                  "work_rate_measured": 3.1e6, "placer_work_rate_measured": 1.4e8,
                                  "work_wall_ratio": 0.98765, "environment": {}})
-        self.assertEqual(row, {"work_rate": 3.15e6, "placer_work_rate": 150e6, "work_rate_source": "PCB_WORK_RATE",
+        self.assertEqual(row, {"work_rate": 3.15e6, "placer_work_rate": 150e6, "work_rate_source": "reference",
                                "work_rate_measured": 3.1e6, "placer_work_rate_measured": 1.4e8,
                                "work_wall_ratio": 0.988})
         rows = [{"work_rate_measured": 3.0e6, "work_wall_ratio": 0.9}, {"work_rate_measured": 3.2e6},
