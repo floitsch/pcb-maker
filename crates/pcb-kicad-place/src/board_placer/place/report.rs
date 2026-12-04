@@ -59,6 +59,7 @@ pub(super) fn placement_report(
         !placement.unplaced.is_empty() || !placement.illegal.is_empty(),
     );
     let utilization = room.utilization;
+    let sized_outline = sized_outline(&context.config, pcb, &room);
     let repeated_references = repeated_references(&lowered.references, uuids.len());
     let mut unplaced_parts = unplaced_parts(
         problem,
@@ -171,6 +172,7 @@ pub(super) fn placement_report(
         automatic_rear_retry: side_recovery.automatic_rear_retry,
         outline_from_input: context.outline_size.is_none(),
         outline_mm: context.outline_size,
+        sized_outline,
         edges_chosen: context.edges_chosen.clone(),
         seconds: context.started.elapsed().as_secs_f64(),
         work_seconds,
@@ -202,6 +204,56 @@ pub(super) fn placement_report(
 }
 
 /// Writes the report as `board-placer.json` into the output directory.
+/// The report of an outline the tool sized (`KiCadSizedOutline`), from
+/// what the preparation settled and the room at that size.
+fn sized_outline(
+    config: &KiCadBoardPlacerConfig,
+    pcb: &Expr,
+    room: &crate::placement_room::KiCadRoom,
+) -> Option<KiCadSizedOutline> {
+    let Some(KiCadConstraintsSource::Inline(constraints)) = &config.constraints else {
+        return None;
+    };
+    let outline = constraints.outline.as_ref()?;
+    let settled = outline.settled.as_ref()?;
+    let size = settled.size_mm;
+    let factor = crate::placement_constraints::default_area_factor(pcb);
+    let layers = if factor < 2.0 {
+        "more than two copper layers"
+    } else {
+        "two copper layers"
+    };
+    let mut summary = format!(
+        "outline {:.1} x {:.1} mm, sized from the parts: {factor} times their {:.0} mm2 with spacing (the median of designers' boards on {layers}) gives {:.1} x {:.1} mm",
+        size[0], size[1], settled.part_area_mm2, settled.area_size_mm[0], settled.area_size_mm[1],
+    );
+    if !settled.why.is_empty() {
+        summary.push_str(&format!("; raised because {}", settled.why.join("; ")));
+    }
+    summary.push_str(&format!(
+        "; the front is {:.0} % full, the back {:.0} % (parts with spacing over the usable area; placing gets hard above {:.0} %); the room's estimate of the smallest outline is {:.1} x {:.1} mm: nearer to it the parts have less room between them for tracks, below it they find no place; a place check and a layout of this project get this size at every seed; \"outline\": {{\"width\": {}, \"height\": {}}} in constraints.json pins it for later runs, and is where to give another size",
+        100.0 * room.utilization[0],
+        100.0 * room.utilization[1],
+        100.0 * room.target_utilization,
+        room.smallest_outline_mm[0],
+        room.smallest_outline_mm[1],
+        size[0],
+        size[1],
+    ));
+    Some(KiCadSizedOutline {
+        size_mm: size,
+        area_size_mm: settled.area_size_mm,
+        parts_mm2: (settled.part_area_mm2 * 10.0).round() / 10.0,
+        area_factor: (size[0] * size[1] / settled.part_area_mm2.max(1.0e-9) * 100.0).round()
+            / 100.0,
+        utilization: room.utilization,
+        raised_for: settled.why.clone(),
+        smallest_outline_mm: room.smallest_outline_mm,
+        pin: serde_json::json!({"outline": {"width": size[0], "height": size[1]}}),
+        summary,
+    })
+}
+
 pub(super) fn write_report(
     context: &PlaceContext,
     result: &KiCadBoardPlacerResult,

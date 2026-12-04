@@ -17,16 +17,17 @@ pub struct KiCadOutlineConstraint {
     pub height: Option<f64>,
     /// Board area per unit of part area when sizing automatically.
     /// Default: 2 on two layers, 1.5 on more, the median of 616 open-source
-    /// boards (1.9 and 1.4); `layout-kicad-board` grows it while the parts
-    /// do not fit or the first route leaves connections open.
+    /// boards (1.9 and 1.4), each side raised to what the parts need
+    /// beside area (`KiCadSettledOutline`): one size for the project.
     #[serde(default)]
     pub area_factor: Option<f64>,
     /// Width over height when sizing automatically (default 1.5).
     #[serde(default)]
     pub aspect: Option<f64>,
-    /// When sizing automatically, `layout-kicad-board` goes on shrinking the
-    /// board by a fifth while a quick route still completes: the smallest
-    /// board that routes.
+    /// When sizing automatically, `layout-kicad-board` places and routes a
+    /// quick probe at the area's size and goes on shrinking the board by a
+    /// fifth while the probe still completes: the smallest board that
+    /// routes. Its trials take their work out of the placement's share.
     #[serde(default)]
     pub shrink: bool,
     /// Top-left corner in board coordinates. Default: the old outline's
@@ -56,6 +57,24 @@ pub struct KiCadOutlineConstraint {
     /// `x`/`y` offset, radius and cutouts. They may not overlap.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<KiCadOutlineConstraint>,
+    /// Not an input: the size the placer settled for an outline sized
+    /// from the parts (`KiCadSettledOutline`), so that every later
+    /// application of this outline gives that size.
+    #[serde(skip)]
+    pub settled: Option<KiCadSettledOutline>,
+}
+
+/// The size of an outline sized from the parts, as the placer settled it:
+/// the parts' area times the designers' factor (`area_size_mm`), raised
+/// where the parts need more than area (`why`: a row, an edge's parts, a
+/// part longer than the side, held parts' area).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KiCadSettledOutline {
+    pub size_mm: [f64; 2],
+    pub area_size_mm: [f64; 2],
+    /// The footprints' body area with spacing, as `apply_outline` takes it.
+    pub part_area_mm2: f64,
+    pub why: Vec<String>,
 }
 
 /// A hole cut into an outline: a box (`x`, `y` ranges) or a polygon,
@@ -79,6 +98,14 @@ pub struct KiCadCutout {
 }
 
 impl KiCadOutlineConstraint {
+    /// Sized from the parts by the tool alone: no size, no polygon, no
+    /// pieces, no factor of the user's, and not `shrink` (the layout's
+    /// search by trial placements). The placer settles its size
+    /// (`settled`).
+    pub fn sized_by_tool(&self) -> bool {
+        self.automatic() && self.area_factor.is_none() && !self.shrink
+    }
+
     /// Sized from the parts: no size, no polygon, no pieces.
     pub fn automatic(&self) -> bool {
         self.width.is_none()
@@ -133,24 +160,7 @@ pub(crate) fn apply_outline(
     }
     let (width, height) = match (outline.width, outline.height) {
         (Some(width), Some(height)) => (width, height),
-        (None, None) => {
-            let area = part_area
-                * outline
-                    .area_factor
-                    .unwrap_or_else(|| default_area_factor(pcb));
-            let aspect = outline.aspect.unwrap_or(1.5).max(0.1);
-            let mut width = (area * aspect).sqrt();
-            // Both sides within 100 mm keeps the cheap fabs' flat price
-            // (docs/cost.md): give up the aspect before that.
-            if width > 100.0 && area <= 100.0 * 100.0 {
-                width = 100.0;
-            }
-            // Whole half millimetres, rounded up.
-            (
-                (width * 2.0).ceil() / 2.0,
-                (area / width * 2.0).ceil() / 2.0,
-            )
-        }
+        (None, None) => automatic_size(pcb, outline, part_area),
         _ => return Err("outline needs both width and height, or neither (automatic size)".into()),
     };
     if !(width > 0.0 && height > 0.0) {
@@ -224,8 +234,14 @@ fn remove_edge_cuts(items: &mut Vec<Expr>) {
 
 /// The automatic size of an outline sized from the parts: `area_factor`
 /// times their area at `aspect`, both sides within 100 mm when the area
-/// allows, in whole half millimetres.
+/// allows (the cheap fabs' flat price, docs/cost.md: the aspect is given
+/// up before that), in whole half millimetres; or the size the placer's
+/// preparation settled (`sized`). A function of the board and its
+/// constraints alone: the place check and the layout get the same size.
 fn automatic_size(pcb: &Expr, outline: &KiCadOutlineConstraint, part_area: f64) -> (f64, f64) {
+    if let Some(settled) = &outline.settled {
+        return (settled.size_mm[0], settled.size_mm[1]);
+    }
     let area = part_area
         * outline
             .area_factor

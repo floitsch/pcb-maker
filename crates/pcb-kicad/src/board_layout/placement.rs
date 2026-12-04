@@ -43,8 +43,8 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     let router_config = &ctx.router_config;
     let mut placer_config = layout_placer_config(config, router_config, ctx.source_directory)?;
     let placement_budget = placement_budget(config);
-    eprintln!("layout: sizing the outline");
-    crate::run_status::phase("sizing the outline", Some(ledger.work));
+    // (Only an outline with `shrink` is sized by trial placements; the
+    // placer settles any other automatic size as it prepares the board.)
     let outline_sizing = size_outline(
         ctx.source_directory,
         ctx.board_id,
@@ -181,6 +181,14 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
                 entry.edge = edge.clone();
             }
         }
+    }
+    // An outline the tool sized stays the placed one in every later
+    // application of the constraints.
+    if let Some(sized) = &placement.sized_outline
+        && let Some(outline) = automatic_outline(&mut placer_config)
+    {
+        outline.settled = Some(sized.settled());
+        eprintln!("layout: {}", sized.summary);
     }
     if !placement.unplaced.is_empty() || !placement.illegal.is_empty() {
         return Err(format!(

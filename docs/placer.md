@@ -746,9 +746,10 @@ made a small board's skeleton skip to the tight levels on a quarter of its
 seeds, the race kept those, and the board lost its strict pass; from about
 475 s the skeleton walks its levels on every seed.
 In a layout the seed's work is the placement's share (40 % of
-`total_seconds`: 600 s at the default) less what sizing the outline from
-the parts took (`board_layout/placement.rs`); a sizing of more than 100 s
-therefore leaves a default layout's placement plain. The report's
+`total_seconds`: 600 s at the default). An outline the tool sizes takes
+none of it (below, "Outline sizing"); only an outline with `shrink` is
+sized by trial placements, and their work comes out of the share
+(`board_layout/placement.rs`): the report's
 `skeleton_race.taken_seconds` and its summary say so.
 
 ## Panels
@@ -925,11 +926,35 @@ Off because the dense medians stayed flat.
 
 ## Outline sizing and the free dimension
 
-The placer places within a given outline; two layout features call it
-at several sizes. An outline sized from the parts (`size_outline` in
-`board_layout.rs`) starts at the size designers use, grows by a quarter
-while the parts do not fit or a quick route leaves connections open, and
-with `shrink` shrinks while it routes. A free dimension (`free_dimension`,
+The placer places within a given outline. An outline the tool sizes
+(`"outline": {}` without `area_factor` or `shrink`) is settled as the
+board is prepared (`settle_outline`, `board_placer/place/prepare.rs`),
+from the project alone: the parts' area with spacing times the factor
+designers use (`default_area_factor`: 2 on two copper layers, 1.5 on
+more) at the aspect, then each side raised to the room's
+`smallest_outline_mm` at that size (`placement_room::room`: the held
+parts' area beside the movable ones at 70 % utilization, large parts
+side by side, the largest part, every row and every edge's parts). The
+settled size is kept in the resolved constraints (`settled`, not an
+input), so every later application of the outline gives it, and reported
+as `sized_outline` (`KiCadSizedOutline`). It costs one lowering, and a
+second where the size was raised: no placement and no route, so the place
+check and the layout agree and the placement keeps its budget. Where a
+placement leaves parts without a place, `place_kicad_board` places again
+on `room.suggested_outline_mm` (at most three times), the step the
+verdict would otherwise hand the agent; that size depends on the
+placement and the report says so (`grown_from`).
+
+Until 2026-12-03 the layout sized by trial: a full placement and a
+60 s probe route per size, growing by a quarter while the probe left
+connections open. The probe's open count was not monotonic in the size
+and differed by seed (docs/experiments/sized-outline.md), the place check
+never grew, and the trials took the placement's work.
+
+Two layout features call the placer at several sizes. With `shrink`,
+`size_outline` in `board_layout.rs` places and probes at the area's size
+and shrinks by a fifth while the probe routes.
+A free dimension (`free_dimension`,
 `free_dimension.rs`) moves one edge of a rectangular outline, carrying the
 held parts within its band, and lays the board out at each size as an
 ordinary board to find the smallest clean one.

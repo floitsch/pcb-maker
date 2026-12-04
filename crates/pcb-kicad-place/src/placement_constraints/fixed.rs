@@ -240,8 +240,8 @@ pub(super) fn refuse_what_cannot_be_kept(
     mut cannot: Vec<String>,
 ) -> Result<(), String> {
     // A row or an edge's parts the outline cannot hold. Not for an
-    // outline sized from the parts: the layout grows it while parts do
-    // not fit.
+    // outline sized from the parts: the placer's preparation raises its
+    // size to hold them (`settle_outline`), from this lowering.
     let automatic = constraints
         .outline
         .as_ref()

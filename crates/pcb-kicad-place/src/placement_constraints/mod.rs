@@ -52,9 +52,9 @@ mod sides;
 
 use crate::footprint_bodies::courtyard_box;
 pub use crate::sub_boards::KiCadSubBoardConstraint;
-pub use board_outline::KiCadOutlineConstraint;
 pub(crate) use board_outline::apply_outline;
 pub use board_outline::default_area_factor;
+pub use board_outline::{KiCadOutlineConstraint, KiCadSettledOutline};
 pub use edge::KiCadEdgeConstraint;
 use edge::{apply_edges, edge};
 use fixed::{
