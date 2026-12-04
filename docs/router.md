@@ -1314,7 +1314,14 @@ deeper ball whose class via does not fit a diagonal gap gets a dog-bone: a
 stub and a via in the gap toward the nearer way out, at the largest size
 that keeps every clearance, fixed copper written only where the route uses
 it (`fanout_used`). A board with no plan routes exactly as with the switch
-off; an array whose class via fits is left to the search. Glasgow's inner
+off; an array whose class via fits is left to the search, with one
+exception: where two class vias one pitch apart leave no track of the
+class between them (copper or hole clearance; the via field would close
+every layer under the array) and a smaller size of the project's keeps
+that channel, the inner balls take the plan at the sizes that keep it
+(`vias_leave_channel`; cynthion's caBGA-256 at 0.8 mm: the class's
+0.457/0.203 mm via leaves 0.343 mm where a track asks 0.381 mm, the
+project's 0.41/0.15 mm leaves 0.39 mm; [experiments/dense-route.md](experiments/dense-route.md)). Glasgow's inner
 balls had taken 47 % of its search work; the fan-outs took it from 55 to 15
 open on the designer placement, and no other tier board moved. The placer
 keeps the far side free under the vias (the placer's `tuning.via_in_pad_far_side`).
