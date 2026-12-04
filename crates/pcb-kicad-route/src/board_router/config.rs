@@ -368,8 +368,10 @@ pub struct KiCadBoardRouterConfig {
     /// the class's and the project's via sizes that keeps every clearance,
     /// fixed copper of the ball's net that its route may end on, on any
     /// layer; written only where the net's route uses it; an array whose
-    /// class's via fits a gap is left to the search. Unset: on (since
-    /// 2026-11-04).
+    /// class's via fits a gap is left to the search, unless two such vias a
+    /// pitch apart leave no track of the class between them and a smaller
+    /// size of the project's does (the plan then takes that size). Unset:
+    /// on (since 2026-11-04).
     #[serde(default)]
     pub bga_fanout: Option<bool>,
     /// Pads walled in by their own footprint's copper (an inverted-F
