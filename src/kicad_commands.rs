@@ -357,6 +357,13 @@ pub(crate) fn cmd_score_kicad_board(arguments: Arguments) -> Result<(), String> 
     } = board_score_arguments(&arguments)?;
     pcb_kicad::check_board_id(board_id)?;
     let report = pcb_kicad::score_kicad_board(Path::new(directory), board_id)?;
+    if report.decoupling.rail_names_only {
+        // Beside the JSON on stdout: two boards of one design, one written
+        // by a script, are otherwise compared on unequal pin sets silently.
+        eprintln!(
+            "note: no pad of {board_id}.kicad_pcb has a pin type (the board was not updated from its schematic): the decoupling and supply measures rest on rail names only, and a supply pin on a net not named like a rail is not counted (decoupling.rail_names_only)"
+        );
+    }
     let mut json = serde_json::to_value(&report).map_err(|error| error.to_string())?;
     let board_name = format!("{board_id}.kicad_pcb");
     let written = Path::new(directory).join(&board_name);

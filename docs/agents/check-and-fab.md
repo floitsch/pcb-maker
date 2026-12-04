@@ -303,8 +303,13 @@ puts the same report into `board-layout.json` as `quality`. It covers:
   pad carries a power pin type or whose net is named like a rail, so a
   board whose pads carry no pin types (one written by a script) has fewer
   of them than the same design imported from its schematic: compare two
-  boards' shares only where `supply_pins` and `capacitors` agree. Decoupling capacitors
-  are those of at most 1 uF between a rail and ground; a regulator's
+  boards' shares only where `supply_pins` and `capacitors` agree. On a
+  rail its name shows both boards count the same pins; for a board
+  without any pin type the command says so in one line on stderr and
+  sets `decoupling.rail_names_only`. Decoupling capacitors
+  are those of at most 1 uF between a rail and ground (the value read
+  from the Value field, also as one word of a compound one:
+  `C_10u_0603`); a regulator's
   pins (an IC of at most eight pads on two rails or more, an LDO's input
   and output) count its rails' bulk capacitors too, whatever their
   value;
