@@ -17,10 +17,11 @@
 //! counted (`work_seconds_counted`), `work_seconds` moves by the routers'
 //! search work as it is done (`pcb_router::router::live_work_seconds`: a route
 //! that runs for minutes inside one phase showed the same work for 225 to
-//! 345 s, trial 2026-11-30); a placement's work is counted when its seeds
-//! end, so while only the placer runs the step says what is placed and
-//! the work stands. It records what the run passes in and reads that one
-//! counter: nothing here reads a clock the run decides by or draws a
+//! 345 s, trial 2026-11-30) and by the placer's work as its threads tell
+//! it (`pcb_placer::progress`: `placing` stood at work 0 for up to 13
+//! minutes, trial 2026-12-03), with `placement` saying how many seeds of
+//! the pool ended and the stage a seed last entered. It records what the
+//! run passes in and reads those counters: nothing here reads a clock the run decides by or draws a
 //! random number, and nothing the run decides by reads the counter, so a
 //! run routes the same board with or without it. Without `begin` every
 //! call does nothing.
@@ -96,6 +97,29 @@ pub fn beside(output_directory: &Path) -> PathBuf {
     output_directory.with_file_name(name)
 }
 
+/// The routers' search work and the placer's work of this process so far
+/// (`pcb_router::router::live_work_seconds`,
+/// `pcb_placer::progress::live_work_seconds`): what `work_seconds` moves
+/// by between two counts of the run.
+fn live_work_seconds() -> f64 {
+    pcb_router::router::live_work_seconds() + pcb_placer::progress::live_work_seconds()
+}
+
+/// The file's `placement` while a pool of placement seeds runs: the seeds
+/// finished of the pool's and the stage a seed last entered; `null` when
+/// no pool runs (before the first, and once every seed of the last ended).
+fn placement_json(progress: Option<pcb_placer::progress::Progress>) -> Value {
+    match progress {
+        Some(progress) if progress.seeds_finished < progress.seeds => json!({
+            "seeds_finished": progress.seeds_finished,
+            "seeds": progress.seeds,
+            "stage": progress.stage,
+            "stage_of": "the seed that last entered a stage (seeds run side by side): global, legalise with its relaxation level (the last levels place by the bodies alone: tight bodies), refine; skeleton: before them while a seed places its skeleton first",
+        }),
+        _ => Value::Null,
+    }
+}
+
 struct Status {
     directory: PathBuf,
     place: Place,
@@ -159,7 +183,7 @@ impl Status {
             work: 0.0,
             carried: 0.0,
             predicted_wall: None,
-            live_seen: pcb_router::router::live_work_seconds(),
+            live_seen: live_work_seconds(),
             shown: 0.0,
             budget,
             attempts: 0,
@@ -227,7 +251,8 @@ impl Status {
     }
 
     fn json(&mut self) -> Value {
-        let shown = self.shown_work(pcb_router::router::live_work_seconds());
+        let shown = self.shown_work(live_work_seconds());
+        let placement = placement_json(pcb_placer::progress::progress());
         json!({
             "schema_version": 1,
             "command": self.command,
@@ -237,6 +262,7 @@ impl Status {
             "phase_started": timestamp(self.phase_started),
             "step": self.step,
             "waiting": self.waiting,
+            "placement": placement,
             "started": timestamp(self.started),
             "updated": timestamp(self.updated),
             "started_unix": unix(self.started),
@@ -252,7 +278,7 @@ impl Status {
             "best_attempt": self.best.as_ref().map(|(id, attempt)| attempt.json(*id)),
             "ranking_count_unit": RANKING_UNIT,
             "updates": format!(
-                "at each phase change, each step a phase names and each attempt judged; otherwise every {} s while the process lives: work_seconds then moves by the routers' search work since the run last counted its work (work_seconds_counted), and stands while only the placer runs (step says what it places)",
+                "at each phase change, each step a phase names and each attempt judged; otherwise every {} s while the process lives: work_seconds then moves by the routers' search work and the placer's work since the run last counted its work (work_seconds_counted), and placement says where the placer's seeds are",
                 HEARTBEAT.as_secs()
             ),
         })
@@ -576,6 +602,40 @@ pub fn announce_phase(phase_name: &str, work_seconds: Option<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The 2026-12-03 trial: `placing` stood at work 0 for up to 13
+    /// minutes. While a pool of seeds runs the file says how many ended
+    /// and the stage; with no pool running it says nothing.
+    #[test]
+    fn the_placement_is_shown_while_its_seeds_run() {
+        use pcb_placer::progress::Progress;
+        assert_eq!(placement_json(None), Value::Null);
+        let running = placement_json(Some(Progress {
+            stage: Some("legalise, level 8 of 8 (tight bodies)".into()),
+            seeds_finished: 1,
+            seeds: 3,
+        }));
+        assert_eq!(running["seeds_finished"], 1);
+        assert_eq!(running["seeds"], 3);
+        assert_eq!(running["stage"], "legalise, level 8 of 8 (tight bodies)");
+        let ended = placement_json(Some(Progress {
+            stage: Some("refine".into()),
+            seeds_finished: 3,
+            seeds: 3,
+        }));
+        assert_eq!(ended, Value::Null);
+        // The placer's work moves the work shown as the routers' does.
+        let mut status = Status::new(
+            PathBuf::from("/nonexistent"),
+            Place::Beside,
+            "place",
+            Some(600.0),
+            0,
+        );
+        let live = status.live_seen;
+        assert_eq!(status.shown_work(live + 85.0), 85.0);
+        assert_eq!(status.shown_work(live + 900.0), 600.0);
+    }
 
     /// A continuing layout's trial, then the layout from nothing counting
     /// from nothing: the work shown goes on, and the end does not take the

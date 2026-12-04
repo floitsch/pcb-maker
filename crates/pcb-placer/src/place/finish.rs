@@ -28,6 +28,7 @@ fn finish(
     stages: &mut Vec<(&'static str, Vec<Pose>)>,
 ) {
     let refine_mark = mark();
+    crate::progress::stage("refine");
     // Escape demand: one state through the refinements, its measured
     // correction taken now and every so many kept moves.
     let mut escape = problem.escape.as_deref().map(|escape| {

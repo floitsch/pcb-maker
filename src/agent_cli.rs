@@ -2167,8 +2167,18 @@ fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let report = output.join("board-placer.json");
     set_target(command, report.clone(), outputs.clone());
     let started = Instant::now();
+    // The output directory appears only at the end (as a route's): the
+    // status is <out-dir>.status.json beside it meanwhile.
+    pcb_kicad::run_status::begin(
+        output,
+        pcb_kicad::run_status::Place::Beside,
+        "place",
+        config.work_seconds,
+    );
+    pcb_kicad::run_status::phase("placing", None);
     let result = pcb_kicad::place_kicad_board(Path::new(source), board_id, output, &config)
         .map_err(classify)?;
+    pcb_kicad::run_status::phase("checks and report", None);
     // Parts are the board's footprints; the placer's other objects are the
     // board's own marks (texts, graphics) and rule areas it keeps clear of
     // (the trial's "placed 38 of 52 components" counted them, 2026-10-26).
@@ -2863,11 +2873,7 @@ fn fab(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     facts.wall_seconds = started.elapsed().as_secs_f64();
     let mut verdict = pcb_kicad::judge(&facts);
     let drc = &manifest.drc;
-    let status = if manifest.released {
-        KiCadRunStatus::Complete
-    } else {
-        KiCadRunStatus::Incomplete
-    };
+    let status = pcb_kicad::fab_status(&manifest);
     verdict.status = status;
     verdict.exit_code = status.exit_code();
     // With the board it was laid out from: the findings between parts the
@@ -3903,7 +3909,8 @@ electrical test; <board-id>.net from the schematic), <board-id>.step (when kicad
 else listed in skipped), drc.json, erc.json and fab-manifest.json (every file with its sha256,
 the DRC and ERC counts, KiCad's version, layers, skipped, without_lcsc). verdict.json carries the
 verdict and fab_release. Exits 0 released, 1 refused (nothing exported; next_actions list the
-findings), 2 usage or input errors, 4 internal errors (kicad-cli failed).";
+findings) or released by --allow-findings (the files are written, the board does not pass: the
+verdict line names what was let through, fab_release.released is true), 2 usage or input errors, 4 internal errors (kicad-cli failed).";
 
 /// The commands for agents: name, one line, and the detailed help (when
 /// there is more to say than the usage line).

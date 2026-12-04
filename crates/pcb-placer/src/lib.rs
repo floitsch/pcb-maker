@@ -19,6 +19,7 @@ pub mod legal;
 pub mod orient;
 mod place;
 pub mod problem;
+pub mod progress;
 pub mod skeleton;
 pub mod stacks;
 pub mod view;
@@ -707,6 +708,7 @@ thread_local! {
 /// Whether the running placement has spent its work budget, counting
 /// `pending` work not yet added.
 pub(crate) fn out_of_work(pending: u64) -> bool {
+    progress::tick();
     STOP.with(|stop| stop.get().is_some_and(|stop| work() + pending >= stop))
 }
 
@@ -749,6 +751,7 @@ fn thread_cpu_seconds() -> Option<f64> {
 /// The ratio is work over CPU time (the wall clock on a busy machine runs
 /// on while the thread waits); near 1 when the work is calibrated.
 fn phase_line(debug: bool, name: &str, mark: Mark) {
+    progress::tick();
     if debug {
         let seconds = mark.0.elapsed().as_secs_f64();
         let cpu = match (mark.2, thread_cpu_seconds()) {
