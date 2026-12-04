@@ -1035,7 +1035,7 @@ pub fn prepare_route_reuse_withholding(
                                     Some(_) => "unsupported_partial_topology",
                                     None => reason,
                                 };
-                                let skipped = candidate.map_or(&old_net[..], |(name, _, _)| name);
+                                let skipped = candidate.map_or(old_net, |(name, _, _)| name);
                                 report.skip(why, skipped);
                                 continue;
                             };
