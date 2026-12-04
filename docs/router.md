@@ -307,7 +307,7 @@ hole, a via in a pad; `board_router/result.rs`, `router_planned`). No
 stub is kept, nothing is searched again, and its counts are not the
 run's work: routes and work units are the same with and without it.
 
-**A pad walled by its own footprint's copper.** To KiCad 10.0.7 a copper
+**A pad walled by its own footprint's copper.** To KiCad 10 a copper
 graphic of a footprint that is not a net tie is copper of no net, also
 where it touches or covers a pad of that footprint: it never conducts
 (two pads joined only by it stay unconnected), the pad it touches has a
@@ -366,7 +366,7 @@ contact with the graphic stays the run's. They are listed in
 `walled pad: ...` lines, and in a next action that offers to accept them
 or to rework the footprint: a net tie of the pads the graphic touches
 (`net_tie_pad_groups`), or the graphic as a custom pad's primitive where
-it touches one pad (kicad-cli 10.0.7 accepts both cleanly; a net tie
+it touches one pad (KiCad 10 accepts both cleanly; a net tie
 group of one pad does not). run.py's strict rule (rule 5) takes such a
 finding as the designer's when the designer's board pairs the graphic
 with a pad of the track's net, or with another pad of that footprint while
