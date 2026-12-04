@@ -185,9 +185,9 @@ const SPLIT_SHARE: f64 = 1.0 / 3.0;
 /// The pours to add to `pcb`: the requested ones, or else the automatic
 /// planes of a multilayer board (see `automatic_planes`): the ground of
 /// the most pads on the first inner layer, the supply of the most pads on
-/// the last one, and on that layer a region for every further supply of
-/// `SPLIT_PADS` pads whose pads lie apart from the other planned
-/// supplies' (`split_region`). A supply is told as the supply widths and
+/// the last one, and a region for every further supply of `SPLIT_PADS`
+/// pads whose pads lie apart from the other planned supplies'
+/// (`split_region`), on the plane's layer. A supply is told as the supply widths and
 /// the decoupling pull tell one (`supply_widths::supply`): by its name or
 /// by a power-input pin on it.
 pub fn planned_pours(
@@ -276,6 +276,9 @@ pub fn planned_pours(
         values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
     };
     let limit = SPLIT_SHARE * span(0) * span(1);
+    // The regions share the plane's layer and keep off its supply's pads.
+    // (On a layer of their own, the one before the plane's on six layers,
+    // they took the signals' room: docs/experiments/supply-planes.md.)
     let mut planned = vec![net_names.normalize(main).to_string()];
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     for net in further {
@@ -332,7 +335,8 @@ fn split_region(
         let separable = members.iter().all(|pad| pad.unique_reference)
             && (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) <= limit
             && !boxes.iter().any(|other| {
-                (0..2).all(|axis| bounds[axis] <= other[axis + 2] && other[axis] <= bounds[axis + 2])
+                (0..2)
+                    .all(|axis| bounds[axis] <= other[axis + 2] && other[axis] <= bounds[axis + 2])
             })
             && !pads.iter().any(|pad| {
                 pad.net
@@ -355,7 +359,8 @@ fn split_region(
     for first in 0..own.len() {
         for second in first + 1..own.len() {
             let (a, b) = (own[first].center, own[second].center);
-            if (a[0] - b[0]).hypot(a[1] - b[1]) <= SPLIT_LINK_MM && cluster[first] != cluster[second]
+            if (a[0] - b[0]).hypot(a[1] - b[1]) <= SPLIT_LINK_MM
+                && cluster[first] != cluster[second]
             {
                 let (from, to) = (cluster[second], cluster[first]);
                 for id in cluster.iter_mut().filter(|id| **id == from) {

@@ -79,15 +79,19 @@ pub struct KiCadBoardRouterConfig {
     #[serde(default)]
     pub maximum_iterations: Option<usize>,
     /// On a board with four or more copper layers and no copper pours,
-    /// ground becomes a plane on the first inner layer and the supply rail
-    /// with the most pads one on the last (default true; ignored when
-    /// `add_pours` is given).
+    /// ground becomes a plane on the first inner layer and the supply
+    /// with the most pads one on the last; further supplies of eight pads
+    /// or more whose pads lie apart get a region of that layer. A supply
+    /// is a net
+    /// with a rail's name or a power-input pin (default true; ignored
+    /// when `add_pours` is given).
     #[serde(default)]
     pub automatic_planes: Option<bool>,
     /// Keep other nets' tracks off inner-layer planes entirely.
     #[serde(default)]
     pub exclusive_planes: Option<bool>,
-    /// Cost factor of a track (or via) cutting a plane (default 3).
+    /// Cost factor of a track cutting a plane (default 3; a via through a
+    /// plane pays nothing for it).
     #[serde(default)]
     pub plane_cut_cost: Option<f64>,
     /// Narrowest track the board allows (neck-downs out of small pads).

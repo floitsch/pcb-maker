@@ -72,6 +72,9 @@ mod pour_request_tests {
     #[test]
     fn automatic_planes_know_power_pins_and_split_the_supply_layer() {
         // `rails`: (net, pads, x of the first pad, y, pin type).
+        let layers = std::cell::Cell::new(
+            r#"(0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal)"#,
+        );
         let board = |rails: &[(&str, usize, f64, f64, &str)]| {
             let mut pads = String::new();
             let mut number = 0;
@@ -85,9 +88,10 @@ mod pour_request_tests {
                 }
             }
             parse(&format!(
-                r#"(kicad_pcb (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+                r#"(kicad_pcb (layers {} (25 "Edge.Cuts" user))
                   (gr_rect (start 0 0) (end 60 40) (layer "Edge.Cuts"))
-                  (footprint "a" (at 0 0) (property "Reference" "U1") {pads}))"#
+                  (footprint "a" (at 0 0) (property "Reference" "U1") {pads}))"#,
+                layers.get()
             ))
             .unwrap()
         };
@@ -113,6 +117,22 @@ mod pour_request_tests {
             plan(&split),
             "GND on In1.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 8 pads)"
         );
+        // Six layers: the same, on the last inner layer.
+        layers.set(
+            r#"(0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (8 "In3.Cu" signal) (10 "In4.Cu" signal) (2 "B.Cu" signal)"#,
+        );
+        let rails = [
+            ("GND", 12, 2.0, 2.0, "passive"),
+            ("+3V3", 10, 2.0, 5.0, "passive"),
+            ("+1V2", 8, 20.0, 20.0, "passive"),
+            ("+2V5", 8, 3.5, 5.0, "passive"),
+        ];
+        assert_eq!(
+            plan(&board(&rails)),
+            "GND on In1.Cu; +3V3 on In4.Cu; +1V2 on In4.Cu (a region around 8 pads)"
+        );
+        layers
+            .set(r#"(0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal)"#);
         let mut written = split.clone();
         add_pour_zones(&mut written, &planned_pours(&split, &config).unwrap()).unwrap();
         let region = written
