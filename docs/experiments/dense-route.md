@@ -34,7 +34,7 @@ The rerun with main a2b191de (`build/scratch/dense-route/route/main`,
 27 open pads on 21 nets, all `no_path_hard:board`, every net with a ball
 on IC1 (outermost ball in ring 1: 11 pads, ring 2: 4, ring 3: 6, ring 4:
 3, ring 5: 3); 329 vias, all the class's, 54 of them in IC1's field; the
-kept rung again `pours=tracks`, 1199 s of work.
+kept rung again `pours=tracks`, 1062 s of work.
 
 ## The designer's escape against ours
 
