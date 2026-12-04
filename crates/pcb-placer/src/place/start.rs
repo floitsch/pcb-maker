@@ -156,6 +156,9 @@ impl<'a> Placing<'a> {
     pub(crate) fn global_stage(&self) -> global::GlobalResult {
         let (problem, config, debug) = (self.problem, self.config, self.debug);
         let global_mark = mark();
+        if !self.skip_global {
+            crate::progress::stage("global");
+        }
         let mut global = match self.start {
             Some(start) if start.stage == StartStage::Global => {
                 let mut warm = config.global.clone();

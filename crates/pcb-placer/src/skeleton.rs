@@ -642,7 +642,7 @@ pub fn place_skeleton(
     // is part of the board's (`first_fitting_level`).
     report.fitting_level = crate::first_fitting_level(problem, config);
     first.first_level = first.first_level.max(report.fitting_level);
-    let skeleton = place(&skeleton_problem, &first);
+    let skeleton = crate::progress::within("skeleton", || place(&skeleton_problem, &first));
     if std::env::var_os("PCB_PLACER_DEBUG").is_some() {
         eprintln!(
             "placer: skeleton placed: level {}, {} unplaced, {} illegal, work {:.0} s, wirelength {:.0}",

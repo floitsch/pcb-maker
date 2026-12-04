@@ -242,14 +242,19 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     machine shared with other work; the result does not depend on it (the
     budgets count work), only the wall clock does.
   - **Progress.** While a layout runs, `<out-dir>/status.json` says where
-    it is; a route's output directory appears only at the end, so its file
-    is `<out-dir>.status.json` beside the output and moves to
-    `<out-dir>/status.json` when the route is done. It holds `state`
+    it is; a route's and a place check's output directory appears only at
+    the end, so their file is `<out-dir>.status.json` beside the output
+    and moves to `<out-dir>/status.json` when the run is done. It holds `state`
     (`running`, `done`, `failed`), `phase` and `phase_started`, `step`
     (what the phase is doing: `size 2: the outline at 1.63 times the
     parts' area: placing`, `move trial: U4 at pose 3, rerouted and
     judged (2 open so far)`, `polishing the routes: clean-up, then via
-    reduction`, the ladder's `3 rungs side by side`), `waiting` (what the run waits
+    reduction`, the ladder's `3 rungs side by side`), `placement` (while
+    placement seeds run: `seeds_finished` of `seeds` in the pool that
+    runs, and `stage`, the stage the seed that last entered one is in:
+    `global`, `legalise, level 3 of 8`, `legalise, level 8 of 8 (tight
+    bodies)`, `refine`, with `skeleton: ` before it while a seed places
+    its skeleton first; `null` when no seed runs), `waiting` (what the run waits
     for outside its work: the machine's memory ledger while other runs
     hold the memory; `null` otherwise), `work_seconds` of
     `work_budget_seconds` (work units, as the budgets; `work_seconds`
@@ -265,14 +270,16 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     stopped moving is a run that stopped). `work_seconds_counted` is the
     work the run last counted (at a phase's or a step's boundary, at an
     attempt judged); `work_seconds` moves on with the routers' search
-    work as it is done, so it moves while a route runs for minutes inside
-    one step and while rungs run side by side. While the run runs it is
+    work and the placer's work as it is done (a seed tells its work at
+    each stage and about every second of work inside one), so it moves
+    while a placement or a route runs for minutes inside one step and
+    while rungs run side by side. While the run runs it is
     an estimate (a probe that is thrown away counts in it; it never runs
     back, and the search work alone never lifts it above the budget); the
     finished run's file has the counted work in both. A placement's work is
-    counted when its seeds end: while only the placer runs (`placing`, a
-    size's placement), `step` says what is placed and the work stands,
-    for up to the placement's length. The log has
+    counted when its seeds end; until then `work_seconds` moves by the
+    seeds' work as the run counts a pool (side by side). A place check's
+    `work_budget_seconds` is one seed's budget. The log has
     a `layout:` or `route:` line at the same points; `grep '^layout:'`
     follows a layout. A `free_dimension` search writes no status file.
 

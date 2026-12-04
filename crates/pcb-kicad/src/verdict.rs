@@ -7266,6 +7266,7 @@ mod tests {
                 },
             )]),
             skipped_nets: BTreeMap::new(),
+            skipped_net_names: BTreeMap::new(),
             keepout_skipped_nets: vec!["STP_RX".into()],
             withheld_nets: Vec::new(),
             previous_unconnected: None,

@@ -253,7 +253,13 @@ board's project has them: `net_settings` and
 and the width is not under the narrowest track the request allows.
 Otherwise a net with another width is not offered
 (`incompatible_track_width` in the log's `not offered:` and in the route
-report's `route_reuse.skipped_nets`) and is routed anew.
+report's `route_reuse.skipped_nets`) and is routed anew. The log's `not
+offered:` gives per reason the count, the first four nets (`and N more`;
+all of them in `route_reuse.skipped_net_names`) and the one thing the
+request can do: `incompatible_track_width 102 (/A, /B, /C, /D and 98
+more): a track's width is not the net's class or supply width now; to
+keep these, leave the width rules as the previous board's project has
+them ...`.
 An older protected-escape segment can qualify at its historical neck
 width when its generated UUID matches its exact geometry, net and
 originating pad. This compatibility check requires matching pad

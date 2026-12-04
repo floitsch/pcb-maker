@@ -101,6 +101,11 @@ fn run_pool<T: Send>(
     run: &(impl Fn(u64) -> T + Sync),
 ) -> Vec<T> {
     let count = (range.end - range.start) as usize;
+    // For a running run's status only (seeds finished of the pool).
+    pcb_placer::progress::pool_starts(
+        count as u64,
+        (count as u64).clamp(1, REFERENCE_THREADS as u64),
+    );
     let next = std::sync::atomic::AtomicU64::new(range.start);
     let slots: Vec<std::sync::Mutex<Option<T>>> =
         (0..count).map(|_| std::sync::Mutex::new(None)).collect();
@@ -113,6 +118,7 @@ fn run_pool<T: Send>(
                         break;
                     }
                     let result = run(index);
+                    pcb_placer::progress::seed_ends();
                     *slots[(index - range.start) as usize]
                         .lock()
                         .expect("placement slot") = Some(result);
