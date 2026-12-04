@@ -28,7 +28,7 @@ The environment variables are indexed in the hand-over
 
 | Table | Fields | File keys | Internal | With a doc comment | Named in router.md or placer.md |
 |---|---|---|---|---|---|
-| [Router settings](#router-settings) | 82 | 53 | 29 | 82 | 46 |
+| [Router settings](#router-settings) | 82 | 53 | 29 | 82 | 47 |
 | [Router settings: tuning](#router-settings-tuning) | 45 | 45 | 0 | 45 | 34 |
 | [Router settings: tuning.topological](#router-settings-tuningtopological) | 8 | 8 | 0 | 8 | 1 |
 | [Router settings: tuning.pin_swap](#router-settings-tuningpin_swap) | 5 | 5 | 0 | 5 | 1 |
@@ -72,7 +72,7 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
 | `hole_clearance_mm` | `f64` | `0.25` | router.md | Clearance between copper and a hole. |
 | `hole_to_hole_clearance_mm` | `f64` | `0.25` | - | Clearance between two holes. |
 | `maximum_iterations` | `Option<usize>` | unset | - | Router `max_iterations`: negotiation iterations at most (default 80). |
-| `automatic_planes` | `Option<bool>` | unset | - | On a board with four or more copper layers and no copper pours, ground becomes a plane on the first inner layer and the supply with the most pads one on the last; further supplies of eight pads or more whose pads lie apart get a region of that layer. A supply is a net with a rail's name or a power-input pin (default true; ignored when `add_pours` is given). |
+| `automatic_planes` | `Option<bool>` | unset | router.md | On a board with four or more copper layers and no copper pours, ground becomes a plane on the first inner layer and the supply with the most pads one on the last; further supplies of eight pads or more whose pads lie apart get a region of that layer. A supply is a net with a rail's name or a power-input pin (default true; ignored when `add_pours` is given). |
 | `exclusive_planes` | `Option<bool>` | unset | router.md | Keep other nets' tracks off inner-layer planes entirely. |
 | `plane_cut_cost` | `Option<f64>` | unset | router.md | Cost factor of a track cutting a plane (default 3; a via through a plane pays nothing for it). |
 | `neck_width_mm` | `Option<f64>` | unset | router.md | Narrowest track the board allows (neck-downs out of small pads). |
