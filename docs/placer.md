@@ -69,8 +69,13 @@ In the order the code runs, for one board:
 5. **Pick**: sort the seeds by the placer's key; write the first, return
    the other legal ones as alternatives.
 6. **Race** (`layout_kicad_board`, layout only): rank the placements by
-   RUDY and crossings, probe the best three with the router, route on with
-   one.
+   RUDY and crossings, probe the best three with the router
+   (`tuning.congestion_probes`, `race_probes` in
+   `board_layout/candidates.rs`; fewer where the final route would keep
+   less than `RACE_MIN_FINAL_SHARE`, 45 %, of the budget:
+   `race_probes_that_fit`), route on with one. The run's status line
+   "each kept seed's probe route" means these placements, not every seed
+   of the pool.
 
 ## Work, budgets and determinism
 

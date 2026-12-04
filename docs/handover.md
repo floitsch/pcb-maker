@@ -38,8 +38,9 @@ start from the netlist, an electrostatic global placement in which banks
 on a wide bus move as one body, an anneal with the ratsnest crossings in
 its cost, legalisation and refinement; with 500 s of placement work or
 more, the race over skeletons seats the active parts before the
-passives), ranks them by RUDY congestion, probes the best three with a
-short route and keeps the one with the fewest open terminals after the
+passives), ranks them by RUDY congestion, probes the best three
+(`tuning.congestion_probes`; fewer where the final route would keep
+less than 45 % of the budget) with a short route and keeps the one with the fewest open terminals after the
 rip-up. It then routes with the lattice router (PathFinder negotiation,
 pours as KiCad 10 fills them with thermal spokes, dog-bones for grid
 arrays, corridor stubs for pocketed pads, lattice lines at fine-pitch
@@ -410,7 +411,7 @@ threads, the rules end to end, KiCad's connectivity);
 golden table. A behaviour change shows as a golden diff:
 `PCB_UPDATE_GOLDEN=1 cargo test --release -p pcb-maker --test fixtures`
 (and `-p pcb-kicad-route fixture_tests`) rewrites them, to commit with the
-change; the KiCad goldens need kicad-cli 10.0.7.
+change; the KiCad goldens need kicad-cli (KiCad 10).
 
 ### What a package measures
 
