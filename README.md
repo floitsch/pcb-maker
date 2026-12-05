@@ -79,28 +79,28 @@ carries the date it was measured.
   these boards, they are not held out). Each is reduced to what an agent
   starts from (parts stacked, the designer's placement and copper gone,
   a `constraints.json` of fixed connectors and edges), and pcb-maker
-  places and routes **72 of 109** to a clean KiCad verdict under the
+  places and routes **71 of 109** to a clean KiCad verdict under the
   strict rule (0 unconnected, no copper error beyond what the designer's
-  board has at the same place; 70 under the per-type rule) within 1500 s
-  of work each, every board placed from stacked parts (sweep v53, the
-  nightly of 2026-12-04). Per board against the designer's own board
+  board has at the same place; 69 under the per-type rule) within 1500 s
+  of work each, every board placed from stacked parts (sweep v54, the
+  nightly of 2026-12-05). Per board against the designer's own board
   (medians): 0.64 times the vias, 0.96 times the track length, 0.90
   times the bends per connection, nothing left open on more than half
   the boards (4 % of the connections open on average), no via in a small
-  SMD pad. Of the 37 that fail, 19 are within five connections and five
+  SMD pad. Of the 38 that fail, 20 are within five connections and five
   errors of clean, 10 leave more than 20 connections open, and 1 has no
   result (1 the panel's 2 boards' parts are mixed: 392 movable parts
   belong to no sub-board). Routed by the same binary on the designer's
   own placement at the layout's routing budget, on all 100 target boards
-  our placement accounts for 53 % of the open connections and our router
-  for 47 % (64 % and 36 % without MegaDrive, whose designer placement
+  our placement accounts for 51 % of the open connections and our router
+  for 49 % (62 % and 38 % without MegaDrive, whose designer placement
   leaves as much open as ours or more)
-  ([results](docs/benchmarks.md#layout-sweep-v53-2026-12-04)).
+  ([results](docs/benchmarks.md#layout-sweep-v54-2026-12-05)).
 
 | Run | Boards | Result |
 | --- | --- | --- |
-| Layout from stacked parts and constraints, 1500 s of work (v53, nightly 2026-12-04, main 97fb1ca) | 109 | 72 clean (strict rule 5; 70 per type), 1103 connections open in all (1103 on the 108 boards with a result in v52 too, which left 1103 there), no row cut or killed |
-| Routing the designer's placement at the layout's routing budget, 813 s of work (matched designer tier, nightly 2026-12-04) | 109 | 78 clean (strict rule 5; 77 per type), 233 open on the 100 target boards, against 493 of the v53 layout there |
+| Layout from stacked parts and constraints, 1500 s of work (v54, nightly 2026-12-05, main bb91664) | 109 | 71 clean (strict rule 5; 69 per type), 1083 connections open in all (1083 on the 108 boards with a result in v53 too, which left 1103 there), no row cut or killed |
+| Routing the designer's placement at the layout's routing budget, 813 s of work (matched designer tier, nightly 2026-12-05) | 109 | 78 clean (strict rule 5; 77 per type), 233 open on the 100 target boards, against 473 of the v54 layout there |
 
 Against other open-source autorouters (measured 2026-10-15 to 23, not
 rerun since): on the same 109 placements pcb-maker passed 51 boards
@@ -146,9 +146,9 @@ footprint message and of the seed line.
   2026-12-03 a change request (`--reuse-routes`) continues on such a
   board instead of falling back to a layout from nothing.
 - **Placement is the larger gap.** On the designers' placements the same
-  router passes 78 of 109 against 72, and of the connections our layouts
-  leave open, 53 % go back to our placement and 47 % to our router
-  (nightly 2026-12-04). The worst boards: Batch_1 136 open against 2 on
+  router passes 78 of 109 against 71, and of the connections our layouts
+  leave open, 51 % go back to our placement and 49 % to our router
+  (nightly 2026-12-05). The worst boards: Batch_1 115 open against 2 on
   the designer's placement, OpenESC-30x30 4in1 82 against 15, glasgow
   revC3 65 against 18.
 - **Differential pairs** are off by default in a layout, and when asked
