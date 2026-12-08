@@ -24,7 +24,7 @@ pub(super) fn decoupling_relations(
     near_mm: f64,
     every_pin: bool,
 ) -> Result<(Vec<core::constraints::Relation>, DecouplingPads), String> {
-    use crate::quality::{capacitance, ground, rail_name, unfitted};
+    use crate::quality::{ground, plain_capacitance, rail_name, unfitted};
     use core::constraints::{Anchor, Relation};
     struct Supply {
         part: usize,
@@ -248,7 +248,7 @@ pub(super) fn decoupling_relations(
                     })
                     .and_then(|item| item.children().get(2).and_then(Expr::atom))
                     .unwrap_or("");
-                let bulk = capacitance(value).is_some_and(|farads| farads >= 4.7e-6);
+                let bulk = plain_capacitance(value).is_some_and(|farads| farads >= 4.7e-6);
                 let hot = usize::from(ground(a));
                 named_pads
                     .capacitors

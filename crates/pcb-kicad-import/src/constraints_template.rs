@@ -6,7 +6,7 @@
 //! that say what the agent decides.
 
 use super::*;
-use crate::quality::{capacitance, ground, rail_name};
+use crate::quality::{ground, plain_capacitance, rail_name};
 
 /// A footprint of the board as the template needs it.
 struct Part {
@@ -706,7 +706,7 @@ fn decoupling_parts_of<'a>(
 }
 
 fn default_decoupling_distance(part: &Part) -> f64 {
-    if capacitance(&part.value).is_some_and(|farads| farads >= 4.7e-6) {
+    if plain_capacitance(&part.value).is_some_and(|farads| farads >= 4.7e-6) {
         3.0
     } else {
         1.5

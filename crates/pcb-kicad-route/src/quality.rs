@@ -494,7 +494,11 @@ pub fn capacitance(value: &str) -> Option<f64> {
     })
 }
 
-fn plain_capacitance(value: &str) -> Option<f64> {
+/// A capacitor's value in farads where the whole field is the value. The
+/// placer's and the import's bulk test read this one: reading compound
+/// fields there moves capacitors between the bulk and the small limit,
+/// which is a placement change that has not been judged.
+pub fn plain_capacitance(value: &str) -> Option<f64> {
     let value = value.trim().replace('µ', "u").replace("μ", "u");
     let value = value.trim_end_matches(['F', 'f']).trim();
     let unit = value.find(|c: char| c.is_ascii_alphabetic())?;
