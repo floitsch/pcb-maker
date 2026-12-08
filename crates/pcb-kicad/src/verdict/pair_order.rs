@@ -8,7 +8,8 @@
 //! by the netlist and the footprints alone, wherever the parts are placed
 //! and however they are turned (a turn keeps left and right). Where they
 //! do not, a coupled route has to cross the two lines: one of them changes
-//! layer twice. The router plans such a crossing where it finds room and
+//! layer twice, or passes under the other line's series part between its
+//! pads. The router plans a crossing through vias where it finds room and
 //! leaves the pair as two nets where it does not; around fine-pitch pads
 //! it mostly does not. A pair's series parts side by side (`pair_rows`)
 //! pass the order on, so the chain's two ends decide
@@ -185,7 +186,7 @@ pub(super) fn action(pairs: &[CrossedPair]) -> Option<String> {
     };
     let (a, b) = (&first.ends[0].0, &first.ends[1].0);
     Some(format!(
-        "{LINE}{}{more}. Side by side on one layer two lines keep their order, and these pads ask for the other one wherever the parts stand: a coupled route has to cross the pair (two vias on one line), and where there is no room for that the pair is routed as two nets. Exchanging the pair's two pins at one of its parts in the schematic removes the crossing where the part allows it (assignable pins of an FPGA or a microcontroller, a link whose polarity the receiver may invert): at {a} or at {b} for the first",
+        "{LINE}{}{more}. Side by side on one layer two lines keep their order, and these pads ask for the other one wherever the parts stand: a coupled route has to cross the pair (two vias on one line, or one line under the other's series part between its pads), and where there is no room for that the pair is routed as two nets. Exchanging the pair's two pins at one of its parts in the schematic removes the crossing where the part allows it (assignable pins of an FPGA or a microcontroller, a link whose polarity the receiver may invert): at {a} or at {b} for the first",
         named.join("; ")
     ))
 }

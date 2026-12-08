@@ -334,6 +334,16 @@ Entry point and cookbook: [../agents.md](../agents.md).
     two nets ordinary nets from the first round (`diff_pairs.given_up`
     counts them, `diff_pairs.link_probe_seconds` is what the probe cost).
     Nothing to set.
+  - A pair whose pads lie in opposite orders at its two parts cannot run
+    side by side from one to the other: it has to cross (two vias on one
+    line), and around fine-pitch pads there is rarely room. The order is
+    the netlist's and the footprints', not the placement's, so with the
+    pairs on the verdict says it whatever the layout did: a next action
+    `differential pairs reach their two parts in opposite orders: ...`
+    names each pair with its pins at both parts (through its series
+    parts where it has them). Exchange the pair's two pins at one part in
+    the schematic where the part allows it (an FPGA's assignable pins, a
+    link whose receiver may invert the polarity) and import again.
   - `diff_pair_give_up` (default off; `PCB_ROUTER_DIFF_PAIRS_GIVE_UP=1`
     where the settings name none) goes on with it in the route: a link the
     negotiation finds no path
