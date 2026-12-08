@@ -28,7 +28,7 @@ pub enum Shape {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aabb {
     pub minimum: Point,
     pub maximum: Point,

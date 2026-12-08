@@ -376,6 +376,17 @@ impl ExitProbe {
                     .collect(),
                 _ => Vec::new(),
             };
+            // The prepared via fields those pads lie in
+            // (`Board::neck_fields`).
+            let fields: Vec<&crate::geometry::Aabb> = board
+                .neck_fields
+                .iter()
+                .filter(|field| {
+                    zones
+                        .iter()
+                        .any(|anchor| super::prepare::contains(field, *anchor))
+                })
+                .collect();
             let reach = self.neck_reach;
             let class_of = |cell: usize| -> usize {
                 let point = grid.center_of(cell);
@@ -384,7 +395,9 @@ impl ExitProbe {
                         if zones.iter().any(|anchor| {
                             (point[0] - anchor[0]).abs() <= reach + 1.0e-9
                                 && (point[1] - anchor[1]).abs() <= reach + 1.0e-9
-                        }) =>
+                        }) || fields
+                            .iter()
+                            .any(|field| super::prepare::contains(field, point)) =>
                     {
                         neck
                     }
@@ -798,6 +811,7 @@ mod tests {
             isolated_pad_obstacles: Vec::new(),
             pad_spokes: Default::default(),
             merged_pads: Vec::new(),
+            neck_fields: Vec::new(),
             no_via_pads: Vec::new(),
             fill_passes: Vec::new(),
             pin_row_gaps: Vec::new(),

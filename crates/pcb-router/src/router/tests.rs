@@ -721,6 +721,7 @@ fn diagonal_channel(notch: bool) -> (Router, [f64; 2]) {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -814,6 +815,7 @@ fn walled_in_pad() -> Router {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -899,6 +901,7 @@ fn halves(apart_trees: bool) -> Router {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -1046,6 +1049,7 @@ fn crossed_net_on(layers: usize) -> Router {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -1517,6 +1521,7 @@ fn board(
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -5280,6 +5285,7 @@ fn pin_row_board(left: f64, s_start: f64) -> Board {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: gaps,
@@ -5327,6 +5333,47 @@ fn the_pin_row_cost_keeps_other_nets_out_from_between_a_parts_pads() {
     };
     assert!(crosses(0.0));
     assert!(!crosses(5.0));
+}
+
+/// A net with narrow pads at both ends and a gap only its neck passes
+/// half way, beyond the neck's reach of either pad: it goes round. With
+/// the pads in a neck field (`Board::neck_fields`, a prepared via field)
+/// it is at the neck width throughout the field and takes the gap.
+#[test]
+fn a_net_with_a_narrow_pad_in_a_neck_field_necks_throughout_the_field() {
+    let mut board = pin_row_board(4.0, 2.0);
+    board.pin_row_gaps.clear();
+    board.classes[0].trace_width = 0.4;
+    let run = |board: &Board| {
+        let config = Config {
+            pitches: vec![0.05],
+            ..Config::default()
+        };
+        let result = crate::route(board, &config);
+        assert_eq!(result.status[3], crate::NetStatus::Routed);
+        let widths: Vec<f64> = result.routes[3]
+            .segments
+            .iter()
+            .map(|segment| segment.width)
+            .collect();
+        (crosses_the_row(&result.routes[3]), widths)
+    };
+    let (crosses, widths) = run(&board);
+    assert!(!crosses);
+    assert!(widths.contains(&0.4) && widths.contains(&0.15));
+    board.neck_fields = vec![crate::geometry::Aabb {
+        minimum: [3.0, 1.0],
+        maximum: [7.0, 9.0],
+    }];
+    let (crosses, widths) = run(&board);
+    assert!(crosses);
+    assert!(widths.iter().all(|width| *width == 0.15));
+    // A field the net has no narrow pad in changes nothing.
+    board.neck_fields = vec![crate::geometry::Aabb {
+        minimum: [3.0, 3.0],
+        maximum: [7.0, 7.0],
+    }];
+    assert!(!run(&board).0);
 }
 
 /// The same row with its gaps the clean-up's only (`cleanup_only`: a row
@@ -6042,6 +6089,7 @@ fn walled_pair(bounded: &str) -> RoutingResult {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -6143,6 +6191,7 @@ fn preferring_net(preferred: LayerMask) -> RoutingResult {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),
@@ -6522,6 +6571,7 @@ fn hug_board() -> Router {
         isolated_pad_obstacles: Vec::new(),
         pad_spokes: Default::default(),
         merged_pads: Vec::new(),
+        neck_fields: Vec::new(),
         no_via_pads: Vec::new(),
         fill_passes: Vec::new(),
         pin_row_gaps: Vec::new(),

@@ -152,6 +152,17 @@ impl Router {
                     if let Some(range) = self.grid.node_range(reach) {
                         neck_zones.push(range);
                     }
+                    // A prepared via field the pad lies in
+                    // (`Board::neck_fields`): the channels between its
+                    // vias go on beyond the reach.
+                    for field in &self.board.neck_fields {
+                        if contains(field, terminal.anchor)
+                            && let Some(range) = self.grid.node_range(*field)
+                            && !neck_zones.contains(&range)
+                        {
+                            neck_zones.push(range);
+                        }
+                    }
                 }
             }
         }
@@ -538,4 +549,9 @@ fn hash_polygon(hasher: &mut impl std::hash::Hasher, points: &[crate::geometry::
         hasher.write_u64(point[0].to_bits());
         hasher.write_u64(point[1].to_bits());
     }
+}
+
+/// Whether `point` lies in `area`, its border included.
+pub(super) fn contains(area: &crate::geometry::Aabb, point: crate::geometry::Point) -> bool {
+    (0..2).all(|axis| area.minimum[axis] <= point[axis] && point[axis] <= area.maximum[axis])
 }

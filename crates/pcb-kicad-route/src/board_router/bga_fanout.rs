@@ -39,6 +39,12 @@
 //! 0.457/0.203 mm via leaves 0.343 mm of copper gap where a track asks
 //! 0.381 mm, the designer's 0.41/0.15 mm leaves 0.39 mm.
 //!
+//! The plan names the field of each array's vias (`FanoutPlan::neck_fields`,
+//! the vias' box and half a pitch around): the balls' nets cross it at the
+//! neck width (`core::Board::neck_fields`), because the lattice has a node
+//! row in the centre of a one-track channel between two vias only where
+//! the array lies in its phase.
+//!
 //! The lowering makes each planned stub and via fixed copper of the
 //! ball's net (`<ball> fan-out stub`, `... fan-out via ring` on the ball's
 //! layer, `... fan-out via` on the others, `... fan-out hole`); on the
@@ -203,6 +209,9 @@ fn second_ring_protected<'a>(
 pub(crate) struct FanoutPlan {
     pub fanouts: Vec<PlannedFanout>,
     pub parts: Vec<PartPlan>,
+    /// Per part with a dog-bone, the box of its vias and half a pitch
+    /// around (`core::Board::neck_fields`).
+    pub neck_fields: Vec<core::geometry::Aabb>,
     pub work: u64,
 }
 
@@ -919,6 +928,21 @@ pub(crate) fn plan(
         }
         if summary.planned > 0 {
             plan.work += work;
+            // The field of the part's vias, half a pitch beyond the
+            // outermost: the channels between them are one track wide on
+            // every layer, so the balls' nets cross it at the neck width
+            // (`core::Board::neck_fields`).
+            let mut field = core::geometry::Aabb {
+                minimum: [f64::INFINITY; 2],
+                maximum: [f64::NEG_INFINITY; 2],
+            };
+            for fanout in &plan.fanouts[first..] {
+                field = field.union(core::geometry::Aabb {
+                    minimum: fanout.via,
+                    maximum: fanout.via,
+                });
+            }
+            plan.neck_fields.push(field.inflated(grid.pitch / 2.0));
         }
         plan.parts.push(summary);
     }
@@ -1675,6 +1699,23 @@ mod tests {
                 .iter()
                 .all(|fanout| (fanout.diameter, fanout.drill) == (0.41, 0.15))
         );
+        // The field the balls' nets cross at the neck width: the vias' box
+        // and half a pitch around, inside the array.
+        let [field] = planned.neck_fields[..] else {
+            panic!("one field: {:?}", planned.neck_fields);
+        };
+        let vias = |axis: usize| {
+            let values = planned.fanouts.iter().map(|fanout| fanout.via[axis]);
+            (
+                values.clone().fold(f64::INFINITY, f64::min),
+                values.fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
+        for axis in 0..2 {
+            let (low, high) = vias(axis);
+            assert!((field.minimum[axis] - (low - 0.4)).abs() < 1.0e-9);
+            assert!((field.maximum[axis] - (high + 0.4)).abs() < 1.0e-9);
+        }
         // A class whose track passes between two of its own vias keeps
         // them, and the search places them.
         let thin = core::RuleClass {
@@ -1692,6 +1733,7 @@ mod tests {
         config.project_rules.as_mut().unwrap().via_sizes = vec![[0.4572, 0.2032]];
         let none = run(&config, default);
         assert_eq!((none.fanouts.len(), none.parts[0].searched), (0, 36));
+        assert!(none.neck_fields.is_empty());
     }
 
     #[test]
