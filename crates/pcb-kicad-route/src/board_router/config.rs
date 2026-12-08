@@ -90,8 +90,9 @@ pub struct KiCadBoardRouterConfig {
     /// Keep other nets' tracks off inner-layer planes entirely.
     #[serde(default)]
     pub exclusive_planes: Option<bool>,
-    /// Cost factor of a track cutting a plane (default 3; a via through a
-    /// plane pays nothing for it).
+    /// Cost factor of a track cutting a plane, and of a via through a
+    /// pour on an outer layer (default 3; a via through an inner plane
+    /// pays nothing for it).
     #[serde(default)]
     pub plane_cut_cost: Option<f64>,
     /// Narrowest track the board allows (neck-downs out of small pads).

@@ -394,7 +394,7 @@ history) and (1 + present price × occupancy). On top come
 `layer_preference_cost` (10) off a net's preferred layers; plus
 `pin_row_cost` (2 mm) in another net's pin-row gap and `bend_cost` (0.1 mm
 per 45°; setting `tuning.bend_cost`). A via costs `via_cost` (8) with the same factors
-but the plane cut (its hole does not cut a pour: [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
+(of the plane cut only the outer layers': its hole does not cut an inner plane, [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
 (2) toward a pour. The heuristic is an octile bound aware of layer
 directions for up to 12 targets and an exact distance transform for larger
 trees. In *hard* mode (the repairs) any occupied cell is a wall.
@@ -556,9 +556,11 @@ a pour-net pad off its pour gets a stub and a via to the nearest free pour
 node. `PourMap::build` (`pcb-router/src/pour.rs`) labels the pieces where
 the pour's brush fits; `router/pour_analysis/` names the main piece.
 Other nets' tracks pay `plane_cut_cost` on a pour, scaled by the layer's coverage
-relative to the least covered layer; their vias through it do not (until 2026-12-04 a via paid the
-product over the pours it pierced, nine times its cost through two planes, and the
-connect rungs of a six-layer board lost their probes to `pours=tracks`). An *exclusive* rung (`exclusive_planes`) keeps one
+relative to the least covered layer; their vias pay it for the pours of the two outer layers
+only (`via_cut`; until 2026-12-04 a via paid the product over all the pours it pierced, nine
+times its cost through two planes, and the connect rungs of a six-layer board lost their
+probes to `pours=tracks`; free on every layer, the two-layer boards of the expansion tier
+lost two passes to vias among the signal tracks). An *exclusive* rung (`exclusive_planes`) keeps one
 inner plane (two from six layers) free of other nets' tracks. `add_pours` adds
 zones (`pour_plan.rs`; entries name `net` and `layers`). Without it and without a pour
 on the board, `planned_pours` plans a multilayer board's planes (`automatic_planes`):

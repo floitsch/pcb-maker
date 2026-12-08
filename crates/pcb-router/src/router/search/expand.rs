@@ -462,9 +462,9 @@ impl Router {
                 }
                 let mut cut = 1.0f32;
                 if marks & 1 != 0 {
-                    // A via's hole in another net's pour is no cut: only
-                    // tracks pay `layer_cut` (docs/router.md, "Copper
-                    // pours"); what is left is the pour's integrity.
+                    // A via's hole in another net's inner pour is no cut
+                    // (`via_cut`; docs/router.md, "Copper pours"); what
+                    // is left there is the pour's integrity.
                     for (cut_layer, covered) in self.covered.iter().enumerate() {
                         if pierced & (1 << cut_layer) != 0
                             && !covered.is_empty()
@@ -472,6 +472,7 @@ impl Router {
                             && covered[cell] as u32 != own
                         {
                             cut *= self.sever_factor(cut_layer, cell);
+                            cut *= self.via_cut(cut_layer);
                         }
                     }
                 }
@@ -572,10 +573,11 @@ impl Router {
         if marks & 1 != 0 {
             let cover = self.via_cover.get(cell).copied().unwrap_or(VIA_COVER_MIXED);
             if cover == VIA_COVER_MIXED {
-                // As above: the pour's integrity, not `layer_cut`.
+                // As above: `via_cut` and the pour's integrity.
                 for (layer, covered) in self.covered.iter().enumerate() {
                     if !covered.is_empty() && covered[cell] != 0 && covered[cell] as u32 != own {
                         cut *= self.sever_factor(layer, cell);
+                        cut *= self.via_cut(layer);
                     }
                 }
             } else if cover & 0xffff != own {
@@ -584,6 +586,7 @@ impl Router {
                 while layers_covered != 0 {
                     let layer = layers_covered.trailing_zeros() as usize;
                     cut *= self.sever_factor(layer, cell);
+                    cut *= self.via_cut(layer);
                     layers_covered &= layers_covered - 1;
                 }
             }
@@ -679,6 +682,23 @@ fn offer(
             heap.decrease(key, &mut scratch.nodes);
         } else {
             heap.push(key, &mut scratch.nodes);
+        }
+    }
+}
+
+impl Router {
+    /// What a via pays for another net's pour on `layer`: `layer_cut` on
+    /// an outer layer, nothing inside. An inner pour is a plane and closes
+    /// around the hole; an outer pour is the fill between a signal layer's
+    /// tracks and pads, where the via's pad takes a channel as well and the
+    /// fill around it is narrow (2026-12-08: free on every layer, the
+    /// expansion tier lost two passes; docs/experiments/supply-planes.md).
+    #[inline]
+    fn via_cut(&self, layer: usize) -> f32 {
+        if layer == 0 || layer + 1 == self.layer_cut.len() {
+            self.layer_cut[layer]
+        } else {
+            1.0
         }
     }
 }

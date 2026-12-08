@@ -26,8 +26,9 @@ Scripts: `experiments/supply-planes/` (`census.py`, `summary.py`,
   `pours=tracks` routes the supplies as surface chains. Of the 51
   designer-tier boards with four layers or more on the night of
   2026-12-04, 18 kept a `pours=tracks` attempt.
-- Changed: a via through a pour no longer pays the cut (tracks on it
-  still do); the automatic planes tell supplies as the supply widths do
+- Changed: a via through an inner pour no longer pays the cut (tracks on
+  it still do, and so does a via through an outer layer's pour: "The
+  second round"); the automatic planes tell supplies as the supply widths do
   (name or power-input pin) and give further supplies of eight pads a
   region of the supply layer where their pads lie apart.
 - Tried and removed: regions on a layer of their own on six layers.
@@ -229,8 +230,10 @@ when the connect attempt leaves pour pads open.
 
 ## What changed
 
-1. **A via through a pour does not pay the plane cut**
-   (`pcb-router/src/router/search/expand.rs`, both via prices). No setting.
+1. **A via through an inner pour does not pay the plane cut**
+   (`pcb-router/src/router/search/expand.rs`, both via prices, `via_cut`).
+   No setting. Until 2026-12-08 the branch freed the via on every layer;
+   the outer layers' pours are priced again ("The second round").
 2. **One recognition of a supply** (`pour_plan.rs` `planned_pours`):
    `supply_widths::supply`, a rail's name or a power-input pin, three pads.
    machdyne/eis (`/PWR3V3`, `/PWR1V2`) now plans `GND on In1.Cu; /PWR3V3 on
@@ -286,6 +289,73 @@ Rule: cynthion not more open with clearly less supply track on F and B;
 eis and hdmi not worse; expansion and fingerprints pooled not worse
 (unconnected, strict, new errors); the designer-tier boards pooled not
 worse.
+
+## The first judge (2026-12-04)
+
+`build/scratch/supply-planes/judge.md`, main fc398b75 against the via free
+on every layer: hdmi-mipi-bridge 2 -> 0 unconnected, eis complete on both
+with two supply pours, cynthion the same board on both sides; the expansion
+tier 569 -> 515 unconnected but 27 -> 25 passes (28 -> 26 strict); the 51
+designer boards 231 -> 237 unconnected, 34 -> 32 strict. Not merged.
+
+## The second round (2026-12-08)
+
+Scripts and outputs: `build/scratch/supply-planes-2/` (`diag.py`,
+`vias.py`, `screen.sh`, `screen2.sh`, `screen.md`, `screen2.md`,
+`causes-*/causes.md` from `scripts/nightly-causes.py --run`).
+
+### Why boards got worse with the via free everywhere
+
+The eleven boards that got worse in the first judge (six of the expansion
+tier, five of the designer tier), from the stored runs: the kept attempt,
+its vias and the router's open terminals with their reasons (`diag.py`),
+the vias of poured nets and of signals (`vias.py`), and the census of open
+causes on both sides.
+
+| Cause | Boards | Which |
+| --- | ---: | --- |
+| The kept attempt went from `pours=tracks` to a connect rung (its probe now leads), with half as many vias again; signal pads at dense parts end without a path (`no_path_hard:board`) | 3 | ZSWatch (164 -> 271 vias, 3 -> 6 open), rpi_cm5_dronecarrier (157 -> 271, 1 -> 15), vaio_re (364 -> 463, 3 -> 9) |
+| The same kind of attempt with more vias; one or two signal pins of a dense part without a path | 5 | musicbrain-busboard (241 -> 254 vias), facade60 (first attempt 113 vias, 2 open), koeg-board (288 -> 318), poly_corne_split42_right (798 -> 866), MokyaLora (the connect attempt 224 -> 280 vias and 2 open, then `pours=tracks` kept with 1) |
+| No cause in the change: the work deadline or the order of the rungs | 2 | Wonkle (361 -> 372 skipped at the deadline), 4in1-mini (`pours=tracks` kept on both sides, 36 -> 37) |
+| A pour pad off its pour's main piece that the pour model counted joined (the router complete, KiCad one item) | 1 | CleverHand (C2.2 on GND, the F.Cu ground pour in five pieces); also one of vaio_re's nine items |
+| Starved thermals | 0 | |
+
+So the pours were not perforated into islands (one item on each of two
+boards); the open items are signals (`open:no_path_hard:board` is the
+census cause of nearly all the new items). Free vias are more vias,
+of signals as of supplies, and on a board whose pours lie on the layers
+the signals route on (the expansion tier's two-layer boards) every one of
+them takes a channel of the other signal layer. Through an inner plane
+it takes nothing.
+
+### Screening (expansion tier, hdmi in route mode; a temporary environment switch, removed)
+
+| A via through other nets' pours pays | Expansion unconnected (main 569) | Passes / strict (main 27 / 28) | hdmi unconnected |
+| --- | ---: | --- | ---: |
+| nothing (the branch until now) | 515 | 25 / 26 | 0 |
+| nothing for a search to the net's own plane, the product otherwise | 574 | 28 / 29 | 2 (`pours=tracks` kept) |
+| the largest layer's cut instead of the product | 542 | 27 / 28 | 1 |
+| the same, nothing for a search to the net's own plane | 518 | 27 / 28 | 1 |
+| **the cut of the outer layers' pours only** | **506** | **28 / 29** | **0** |
+
+The last rule on the eight designer boards that moved in the first judge,
+against the night of 2026-12-08: unconnected 84 -> 75, passes 1 -> 2,
+strict 3 -> 3 (poly_corne_split42_right 4 -> 0 and a pass, the a13 module
+3 -> 0, MokyaLora and vaio_re as on main, koeg-board 0 -> 2 and its strict
+pass lost again, 4in1-mini 36 -> 37). The rule is the one kept (`via_cut`).
+Still open under it: CleverHand's pad (a pour-model miss, independent of the
+price, not fixed here), rpi_cm5_dronecarrier (1 -> 16, worse under every
+variant but main's price), koeg-board.
+
+### The second judge
+
+`experiments/supply-planes/queue_judge2.sh` (started by
+`build/scratch/supply-planes-2/start_judge.sh`), tables in
+`build/scratch/supply-planes-2/judge/judge.md`: main (the night of
+2026-12-08's binary; its tier logs are the night's own, the expansion tier
+rerun with that binary gave the same 46 boards) against `mine` (this
+branch) and `plan` (`supply-plan-only`: changes 2 and 3 without the via
+price), the stages and settings of the first judge, scale 0.558.
 
 ## Not done
 

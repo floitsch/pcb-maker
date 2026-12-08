@@ -1,16 +1,9 @@
-fingerprint after bend round: 53025491e70309d5
-fingerprint after bend round: 9aeb0671c535faf6
-fingerprint after clean-up: 53025491e70309d5
-fingerprint after clean-up: 9aeb0671c535faf6
-fingerprint after compaction: 236fde2b85c69f79
-fingerprint after compaction: 2490d5f4fbc83f0c
-fingerprint after straightening: 6839330dd62fc95e
-fingerprint after straightening: a7f0dedb12dba56e
-fingerprint after thermal spokes: 53025491e70309d5
-fingerprint after thermal spokes: 9aeb0671c535faf6
-fingerprint after via reduction: 53025491e70309d5
-fingerprint after via reduction: 9aeb0671c535faf6
-fingerprint before resolve: 4a32e25957ec7049
-fingerprint before resolve: b09061574eac127c
-fingerprint before stitching +5V: 2490d5f4fbc83f0c, 1 pieces, main 6, spoke islands []
-fingerprint before stitching GND: 2490d5f4fbc83f0c, 5 pieces, main 14, spoke islands []
+fingerprint after bend round: a31a2f87b485691b
+fingerprint after clean-up: a31a2f87b485691b
+fingerprint after compaction: 324759db0eb353be
+fingerprint after straightening: ff07d7dd343c694e
+fingerprint after thermal spokes: a31a2f87b485691b
+fingerprint after via reduction: a31a2f87b485691b
+fingerprint before resolve: d12fe72ca1c1c3b6
+fingerprint before stitching +5V: 324759db0eb353be, 1 pieces, main 6, spoke islands []
+fingerprint before stitching GND: 324759db0eb353be, 5 pieces, main 14, spoke islands []

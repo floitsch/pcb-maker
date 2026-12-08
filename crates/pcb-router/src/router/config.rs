@@ -220,8 +220,8 @@ pub struct Config {
     /// as `min,stall,pathless,max[,present]` (an experiment's).
     pub give_up: super::give_up::GiveUpRule,
     /// Cost factor for a trace step on a node covered by another net's
-    /// pour: cutting a plane is expensive. A via through one pays nothing
-    /// for it: its hole does not cut the plane.
+    /// pour: cutting a plane is expensive. A via pays it for the pours
+    /// of the outer layers only: its hole does not cut an inner plane.
     pub plane_cut_cost: f64,
     /// Weight of what a cut severs (default 0: off; two-layer boards
     /// only; 1 on the fence lost the 46 mm board's completeness): a step
