@@ -33,15 +33,19 @@ const MIN_LONG_MM: f64 = 5.0;
 /// What the `near` entry asks for between the two bodies.
 const NEAR_MM: f64 = 5.0;
 
-/// A part's pads: its pads' box and each pad's centre with its net.
-struct Part {
-    bounds: [f64; 4],
-    pads: Vec<(String, String, [f64; 2])>,
+/// A part's pads: its pads' box, each pad's centre with its net, and the
+/// numbers of its pads with copper on more than one layer (plated holes).
+pub(super) struct Part {
+    pub(super) bounds: [f64; 4],
+    pub(super) pads: Vec<(String, String, [f64; 2])>,
+    pub(super) through: BTreeSet<String>,
+    /// All its pads with copper, with a net or without.
+    pub(super) pad_count: usize,
 }
 
 impl Part {
     /// The larger side of the pads' box.
-    fn size(&self) -> f64 {
+    pub(super) fn size(&self) -> f64 {
         (self.bounds[2] - self.bounds[0]).max(self.bounds[3] - self.bounds[1])
     }
 
@@ -63,7 +67,10 @@ impl Part {
     }
 }
 
-fn parts(board: &Expr) -> BTreeMap<String, Part> {
+/// The board's parts by reference with their pads. A reference several
+/// footprints share (a panel's copies) is left out: which is meant is not
+/// told.
+pub(super) fn parts(board: &Expr) -> BTreeMap<String, Part> {
     let mut parts = BTreeMap::new();
     let mut shared = BTreeSet::new();
     for footprint in board
@@ -80,8 +87,14 @@ fn parts(board: &Expr) -> BTreeMap<String, Part> {
         let mut part = Part {
             bounds: [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
             pads: Vec::new(),
+            through: BTreeSet::new(),
+            pad_count: 0,
         };
-        for (name, (bounds, _, _, net)) in boxes {
+        for (name, (bounds, layers, _, net)) in boxes {
+            if layers.len() > 1 || layers.iter().any(|layer| !is_one_side(layer)) {
+                part.through.insert(name.clone());
+            }
+            part.pad_count += 1;
             part.bounds = [
                 part.bounds[0].min(bounds[0]),
                 part.bounds[1].min(bounds[1]),
@@ -96,8 +109,6 @@ fn parts(board: &Expr) -> BTreeMap<String, Part> {
                 ));
             }
         }
-        // A reference several footprints share (a panel's copies) is left
-        // out: which is meant is not told.
         if parts.insert(reference.clone(), part).is_some() {
             shared.insert(reference);
         }
@@ -106,6 +117,12 @@ fn parts(board: &Expr) -> BTreeMap<String, Part> {
         parts.remove(&reference);
     }
     parts
+}
+
+/// Whether a pad's copper layer name is one outer side's (`F.Cu`, not
+/// `*.Cu` or `F&B.Cu`).
+fn is_one_side(layer: &str) -> bool {
+    matches!(layer, "F.Cu" | "B.Cu")
 }
 
 /// The chains with series parts whose two farthest ends are farther apart
