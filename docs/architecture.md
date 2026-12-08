@@ -116,7 +116,7 @@ deadline is skipped and reported as cut.
 
 | # | Stage | Function, file | Hands on |
 | ---: | --- | --- | --- |
-| 1 | Outline sizing (only with an automatic outline) | `size_outline`, board_layout.rs | the outline in the placer config |
+| 1 | Outline shrinking (only with `"outline": {"shrink": true}`; any other automatic outline is settled by the placer's preparation, `settle_outline` in board_placer/place/prepare.rs) | `size_outline`, board_layout.rs | the outline in the placer config |
 | 2 | Placement | `place_kicad_board`, board_placer/place/ (below) | `placed/<id>.kicad_pcb`, `board-placer.json`, `KiCadBoardPlacerResult`: the kept poses and the other legal seeds' poses |
 | 3 | Pin swaps (with `pin_swaps` or `swappable`) | `swap_kicad_pins_in_place`, pin_swap.rs | the placed board, nets permuted |
 | 4 | Pours and classes added, the placed board lowered again | `add_pour_zones` (board_router/pour_plan.rs), `lower_placement` (board_placer/lower/) | the board as an `Expr`, a `pcb_placer::Problem` for the moves' legality |
@@ -272,8 +272,7 @@ top-level keys and the groups in separate tables.
 - **The topological engine** (`tuning.engine: "topological"`, pcb-topo) and
   `tuning.tighten`.
 - **Pad exits** (`pad_exits`, pcb-placer exits.rs, board_placer/exits.rs,
-  pcb-router router/pad_exits.rs), **pair rows** (`pair_rows`,
-  board_placer/pair_rows.rs, pcb-placer facing.rs), **length minima**
+  pcb-router router/pad_exits.rs), **length minima**
   (`length_minima`), **the length reroute** (`length_reroute`), **blind
   vias** (`blind_vias`, board_router/via_spans.rs).
 
@@ -295,7 +294,7 @@ git history has the code.
 | Exit codes, next actions, `verdict.json` | exit.rs (`EXIT_*`, `input_error`), verdict.rs (`judge`), src/agent_cli.rs |
 | The input checks before a run | src/agent_cli.rs (`check_project`, `check_constraints`, `check_pours`, `check_kicad`) |
 | Panels | board_placer/panel.rs (copies), outline_pieces.rs and sub_boards.rs (different boards) |
-| Differential pairs | board_router/diff_pairs/; pcb-router give_up.rs |
+| Differential pairs | board_router/diff_pairs/; pcb-kicad-route pair_chains.rs (the pairs with their series parts, read by the router and the placer); board_placer/pair_rows.rs, pcb-placer facing.rs (the series parts as rows); pcb-router give_up.rs |
 | Length and skew rules | board_router/lengths.rs, meander.rs, layer_preference.rs |
 | BGA fan-outs, vias in pads, via spans | board_router/bga_fanout.rs, via_in_pad.rs, via_spans.rs |
 | Lattice lines at pin rows | pcb-router pin_lines.rs; `race_lines_probe` in board_layout.rs; the ladder's probes in ladder.rs |

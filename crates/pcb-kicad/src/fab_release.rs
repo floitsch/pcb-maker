@@ -1261,6 +1261,40 @@ pub struct KiCadFabVerdictLines {
     pub input_observations: Vec<String>,
 }
 
+/// The status a fab run ends with: `complete` only for a release whose
+/// board passed the gate. A release that `--allow-findings` let through
+/// wrote its files, but the board does not pass: `incomplete` (exit 1, "the
+/// run finished and wrote its result, but connections are open"), as a
+/// refusal is; `fab_release.released` tells the two apart.
+pub fn fab_status(manifest: &KiCadFabRelease) -> crate::KiCadRunStatus {
+    if manifest.released && !manifest.drc.findings_allowed {
+        crate::KiCadRunStatus::Complete
+    } else {
+        crate::KiCadRunStatus::Incomplete
+    }
+}
+
+/// What `--allow-findings` let through, for the verdict line: the
+/// unconnected items and the blocking errors by type.
+fn allowed_findings(drc: &KiCadFabDrc) -> String {
+    let mut parts = Vec::new();
+    if drc.unconnected_items > 0 {
+        parts.push(format!("{} unconnected items", drc.unconnected_items));
+    }
+    if !drc.errors.is_empty() {
+        parts.push(format!(
+            "{} errors ({})",
+            drc.errors.values().sum::<usize>(),
+            drc.errors
+                .iter()
+                .map(|(kind, count)| format!("{kind} {count}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    parts.join(", ")
+}
+
 /// fab-kicad-board's verdict lines from its manifest, in the order of a
 /// layout's verdict: the release's own actions first (on a refusal what to
 /// fix, with `--input` the findings between parts the layout kept where
@@ -1334,9 +1368,12 @@ pub fn fab_verdict_lines(
         format!(
             "released{}: {} files, {}; {counts}",
             if drc.findings_allowed {
-                " with findings (--allow-findings)"
+                format!(
+                    ", not passed: --allow-findings let through {}",
+                    allowed_findings(drc)
+                )
             } else {
-                ""
+                String::new()
             },
             manifest.files.len(),
             manifest.zip.as_deref().unwrap_or("no zip")
@@ -1686,6 +1723,25 @@ mod tests {
                 .iter()
                 .all(|action| action.starts_with(crate::verdict::INPUT_TAG))
         );
+        assert_eq!(fab_status(&manifest), crate::KiCadRunStatus::Complete);
+        // Let through by --allow-findings (the 2026-12-03 trial: "verdict:
+        // complete (exit 0)" with 8 unconnected items): the files are
+        // written, the verdict is not a pass and names what was allowed.
+        manifest.drc.unconnected_items = 8;
+        manifest.drc.errors.insert("clearance".into(), 2);
+        manifest.drc.findings_allowed = true;
+        let allowed = fab_verdict_lines(&manifest, Vec::new(), 0, false);
+        assert!(
+            allowed.reason.starts_with(
+                "released, not passed: --allow-findings let through 8 unconnected items, 2 errors (clearance 2): 0 files"
+            ),
+            "{}",
+            allowed.reason
+        );
+        assert_eq!(fab_status(&manifest), crate::KiCadRunStatus::Incomplete);
+        manifest.released = false;
+        manifest.drc.findings_allowed = false;
+        assert_eq!(fab_status(&manifest), crate::KiCadRunStatus::Incomplete);
     }
 
     #[test]

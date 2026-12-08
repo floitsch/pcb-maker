@@ -80,6 +80,10 @@ pub struct Diagnostics {
     /// The nets the negotiation gave up (`Board::attachment`'s `give_up`:
     /// a differential pair's links), in the order they went, with why.
     pub released: Vec<super::ReleasedNet>,
+    /// The work of the link probe that came before the route, in seconds,
+    /// where links went in it and the route started again without them
+    /// (`Router::link_probe_round`); zero otherwise.
+    pub link_probe_seconds: f64,
     /// Every terminal the result leaves open, with why (`OpenReason`): of
     /// a `Partial` net its unconnected terminals, of an `Unreachable` net
     /// all of them. A record, not an input.

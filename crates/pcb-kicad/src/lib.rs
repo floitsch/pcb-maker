@@ -80,7 +80,7 @@ pub use verification::{
 };
 pub use work_rate::{
     KiCadMeasuredRate, KiCadWorkRate, WORK_RATE_VARIABLE, calibrate as calibrate_work_rate,
-    calibrate_reference_by_default, measure as measure_work_rate, parse_work_rate, work_rate,
+    measure as measure_work_rate, parse_work_rate, work_rate,
 };
 
 // A board routed (pcb-kicad-route).
@@ -135,6 +135,7 @@ pub use project_rules::{
 pub use quality::{KiCadDecoupling, KiCadQualityReport, score_kicad_board};
 
 // A board placed (pcb-kicad-place).
+pub use board_placer::KiCadSizedOutline;
 pub use board_placer::{
     BodyNearReseat, KiCadAutoRearRetry, KiCadAutoRearRetryStatus, KiCadBoardPlacerConfig,
     KiCadBoardPlacerResult, KiCadClosedPad, KiCadExitMove, KiCadPadExits, KiCadPadExitsCensus,
@@ -204,7 +205,7 @@ pub use designer_pours::{
 pub use fab_export::{KiCadFabExport, export_kicad_fab};
 pub use fab_release::{
     KiCadFabDrc, KiCadFabErc, KiCadFabFile, KiCadFabOptions, KiCadFabProfile, KiCadFabRelease,
-    KiCadFabVerdictLines, fab_kicad_board, fab_verdict_lines,
+    KiCadFabVerdictLines, fab_kicad_board, fab_status, fab_verdict_lines,
 };
 pub use fill_handoff::{
     FillConnectivityProof, FillDrcCounts, FillHandoff, FillPublication, HatchedNeckRepair,

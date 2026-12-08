@@ -149,7 +149,9 @@ pub struct KiCadNetlistImport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub footprint_findings: Vec<KiCadImportFootprintFinding>,
     /// Connectors the starter constraints put on an edge (USB, RF, audio,
-    /// barrel and D-sub, network, video, card edge, terminal blocks).
+    /// barrel and D-sub, network, video, card edge, terminal blocks by
+    /// footprint name; a connector by its reference whose courtyard
+    /// reaches beyond its pads on one side, marked `by its body`).
     pub edge_connectors: Vec<String>,
     /// With `--footprints-from`: footprints no library has, taken from the
     /// board (`R1: lib:R_0402 (the board's R1)`) and written to a library

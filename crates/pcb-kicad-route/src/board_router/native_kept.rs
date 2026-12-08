@@ -75,7 +75,7 @@ impl Drop for NativeInput {
 }
 
 fn deadline(config: &KiCadBoardRouterConfig) -> std::time::Instant {
-    let limit = std::time::Instant::now() + CHECK_WALL;
+    let limit = std::time::Instant::now() + pcb_router::router::safety_cap(CHECK_WALL);
     config.deadline.map_or(limit, |wall| limit.min(wall))
 }
 

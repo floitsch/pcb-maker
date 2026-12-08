@@ -621,14 +621,17 @@ fn a_route_kicad_did_not_check_is_never_complete() {
     assert_eq!(verdict["open_connections"], 0);
     assert_eq!(verdict["cut"], serde_json::json!([]));
     assert!(verdict["work_seconds"].as_f64().is_some());
-    // The rates were measured at the start, and recorded.
-    assert_eq!(verdict["work_rate_source"], "measured");
-    assert!(verdict["work_rate"].as_f64().is_some_and(|rate| rate > 0.0));
-    assert_eq!(verdict["work_rate"], verdict["work_rate_measured"]);
-    assert_eq!(
-        verdict["placer_work_rate"],
-        verdict["placer_work_rate_measured"]
-    );
+    // The reference's rates are applied whatever the machine measured
+    // at the start; the measurement is recorded beside them.
+    assert_eq!(verdict["work_rate_source"], "reference");
+    assert_eq!(verdict["work_rate"], 3.15e6);
+    assert_eq!(verdict["placer_work_rate"], 150e6);
+    for measured in ["work_rate_measured", "placer_work_rate_measured"] {
+        assert!(
+            verdict[measured].as_f64().is_some_and(|rate| rate > 0.0),
+            "{measured}"
+        );
+    }
     assert!(verdict["work_wall_ratio"].as_f64().is_some());
     assert!(
         stderr(&output).contains("work rate: "),
@@ -2554,10 +2557,19 @@ fn a_fab_release_is_gated_by_kicads_drc() {
         &out,
         &["--allow-findings", "--profile", "jlcpcb", "--no-step"],
     );
-    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    // The files are written, but the board does not pass: not "complete".
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
     let verdict: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("verdict.json")).unwrap()).unwrap();
-    assert_eq!(verdict["status"], "complete");
+    assert_eq!(verdict["status"], "incomplete");
+    assert!(
+        verdict["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("released, not passed: --allow-findings let through 1 unconnected items"),
+        "{verdict}"
+    );
+    assert_eq!(verdict["fab_release"]["released"], true);
     assert_eq!(verdict["fab_release"]["findings_allowed"], true);
     let manifest: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("fab-manifest.json")).unwrap()).unwrap();

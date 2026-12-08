@@ -328,10 +328,10 @@ pub struct KiCadBoardRouterConfig {
     /// a limit (the intake's 3 GiB).
     #[serde(default)]
     pub memory_mb: Option<f64>,
-    /// The search expansions a second of work stands for, pinned instead
-    /// of measured at the start (`work_rate` in a verdict: for reproducing
-    /// a run on another machine with the rate it recorded; docs/router.md,
-    /// "Determinism and the wall clock"). `PCB_WORK_RATE` wins over it.
+    /// The search expansions a second of work stands for, instead of the
+    /// reference's 3.15e6 (an experiment: the same budget then buys other
+    /// work; docs/router.md, "Determinism and the wall clock").
+    /// `PCB_WORK_RATE` wins over it.
     #[serde(default)]
     pub work_rate: Option<f64>,
     /// With `work_rate`: the placement units a second stands for (default:
@@ -368,8 +368,10 @@ pub struct KiCadBoardRouterConfig {
     /// the class's and the project's via sizes that keeps every clearance,
     /// fixed copper of the ball's net that its route may end on, on any
     /// layer; written only where the net's route uses it; an array whose
-    /// class's via fits a gap is left to the search. Unset: on (since
-    /// 2026-11-04).
+    /// class's via fits a gap is left to the search, unless two such vias a
+    /// pitch apart leave no track of the class between them and a smaller
+    /// size of the project's does (the plan then takes that size). Unset:
+    /// on (since 2026-11-04).
     #[serde(default)]
     pub bga_fanout: Option<bool>,
     /// Pads walled in by their own footprint's copper (an inverted-F

@@ -1,4 +1,4 @@
-# Hand-over (state as of 2026-12-02; measured by layout sweep v52, the nightly of 2026-12-02 on main a66acf9)
+# Hand-over (state as of 2026-12-08; measured by layout sweep v57, the nightly of 2026-12-08 on main 5d78b31)
 
 Read this first. It says what the tool does today, which benchmarks
 count, what is known to be wrong, how to work on the code and what still
@@ -23,10 +23,12 @@ incomplete, 2 input error, 3 cut by the wall clock, 4 internal error,
 the memory ledger's abort included). KiCad decides pass or fail, not the router's own count.
 
 Budgets are counted in work (search expansions and placement units at
-rates measured at the start, or pinned with `PCB_WORK_RATE`), not in
+the reference machine's rates, whatever this machine measures at the
+start; `PCB_WORK_RATE` pins other rates for an experiment), not in
 wall time, so a run is deterministic for its input, binary and rates
-whatever the thread count, unless the wall-clock guard (`wall_guard`,
-twice the budget) cuts it. A layout's default budget is 1500 s of work:
+whatever the thread count and the load, unless the wall-clock guard
+(`wall_guard`, 8 times the budget, stretched on a slower machine) cuts
+it. A layout's default budget is 1500 s of work:
 the placement race gets up to 40 %, the moves up to 65 % of the total,
 the final ladder what is left.
 
@@ -36,8 +38,9 @@ start from the netlist, an electrostatic global placement in which banks
 on a wide bus move as one body, an anneal with the ratsnest crossings in
 its cost, legalisation and refinement; with 500 s of placement work or
 more, the race over skeletons seats the active parts before the
-passives), ranks them by RUDY congestion, probes the best three with a
-short route and keeps the one with the fewest open terminals after the
+passives), ranks them by RUDY congestion, probes the best three
+(`tuning.congestion_probes`; fewer where the final route would keep
+less than 45 % of the budget) with a short route and keeps the one with the fewest open terminals after the
 rip-up. It then routes with the lattice router (PathFinder negotiation,
 pours as KiCad 10 fills them with thermal spokes, dog-bones for grid
 arrays, corridor stubs for pocketed pads, lattice lines at fine-pitch
@@ -53,7 +56,7 @@ room ([router.md](router.md), "Supply widths").
 Off by default, each a setting: blind, buried and micro vias
 (`blind_vias`), differential pairs in a layout (`diff_pairs`; route mode
 turns them on where the project's rules ask for pairs), `pad_exits`,
-`pair_rows`, `length_minima`, `length_reroute`, the topological engine
+`length_minima`, `length_reroute`, the topological engine
 (`tuning.engine: "topological"`). [config-reference.md](config-reference.md)
 has each setting with its doc comment.
 
@@ -65,22 +68,22 @@ The line below and the next paragraph are rewritten by the nightly;
 [benchmarks.md](benchmarks.md) has the table of the last 14 nights.
 
 <!-- nightly-state:begin -->
-**Nightly** 2026-12-02 (main a66acf9ae3f0, `build/nightly/2026-12-02/summary.md`): fingerprints identical; expansion 27/46 (strict 28), 569 open; short 10/12 (strict 10), 3 open; sweep 70/109 (strict 72), 1103 open; designer 77/109 (strict 78), 2717 open at 0.548; gap placement 51%, routing 49%.
+**Nightly** 2026-12-08 (main 5d78b314dbef, `build/nightly/2026-12-08/summary.md`): fingerprints identical; expansion 27/46 (strict 28), 569 open; short 9/12 (strict 10), 2 open; sweep 69/109 (strict 71), 1083 open; designer 77/109 (strict 78), 2712 open at 0.558; gap placement 50%, routing 50%.
 <!-- nightly-state:end -->
 
-**Layout sweep v52** (the nightly of 2026-12-02, main a66acf9, written
-by the nightly): **72 of 109 pass the strict rule** (70 the per-type
-rule), 1103 unconnected in all, strict errors 23, no row cut or killed,
+**Layout sweep v57** (the nightly of 2026-12-08, main 5d78b31, written
+by the nightly): **71 of 109 pass the strict rule** (69 the per-type
+rule), 1083 unconnected in all, strict errors 23, no row cut or killed,
 1 without a result; medians against the designer's board: vias x0.64,
 length x0.96, open 0.000 (mean 0.042), bends x0.90, stair-steps +23,
-crossings +1. Against the nightly of 2026-12-01: better 3, same 104,
-worse 1, strict passes 71 -> 72 (gained WLED_Matrix). The matched
-designer tier on the same binary (budget scale 0.548): 78 strict passes
-(77 per type); over the 100 target boards placement 51 %, routing 49 %
-of the open connections (placement 62 %, routing 38 % without
-MegaDrive). `build/nightly/2026-12-02/`; table, gap split, the costliest
-placements and the losers in
-[benchmarks.md](benchmarks.md#layout-sweep-v52-2026-12-02).
+crossings +1. Against the nightly of 2026-12-07: better 0, same 108,
+worse 0, strict passes 71 -> 71. The matched designer tier on the same
+binary (budget scale 0.558): 78 strict passes (77 per type); over the
+100 target boards placement 50 %, routing 50 % of the open connections
+(placement 62 %, routing 38 % without MegaDrive).
+`build/nightly/2026-12-08/`; table, gap split, the costliest placements
+and the losers in
+[benchmarks.md](benchmarks.md#layout-sweep-v57-2026-12-08).
 
 The strict rule became rule 5 on 2026-11-11: a track or via against a
 footprint's own copper graphic that walls in a pad of its net counts as
@@ -317,8 +320,6 @@ The code and the measurements are in git history (`git log -S <name>`).
   are glued.
 - Without the passives' stall stop: -2.2 %, p 0.17 (null).
 - A per-board first level for the passives: no rule found.
-- Pair rows that follow `diff_pairs`: more pairs coupled, more
-  connections open.
 - The placer's floor for length minima: lengths gained, connections
   lost; the length reroute: no length finding went.
 - More placer seeds: no seed holds the designer's arrangement.
@@ -409,7 +410,7 @@ threads, the rules end to end, KiCad's connectivity);
 golden table. A behaviour change shows as a golden diff:
 `PCB_UPDATE_GOLDEN=1 cargo test --release -p pcb-maker --test fixtures`
 (and `-p pcb-kicad-route fixture_tests`) rewrites them, to commit with the
-change; the KiCad goldens need kicad-cli 10.0.7.
+change; the KiCad goldens need kicad-cli (KiCad 10).
 
 ### What a package measures
 
@@ -555,7 +556,7 @@ are in [config-reference.md](config-reference.md).
 User-facing (`pcb-maker --help` lists them):
 
 - `RAYON_NUM_THREADS`: threads of the router's searches and of the placer's seed pool (default: every core); results do not depend on it.
-- `PCB_WORK_RATE`: `<expansions/s>[,<placer units/s>]`: the work rates pinned instead of measured at the start (a verdict's `work_rate` and `placer_work_rate` repeat its run; `3.15e6,150e6` is the reference's, run.py's default); wins over the router settings `work_rate` and `placer_work_rate`. `place-kicad-board` pins the reference's unless this or `--measure-work-rate` says otherwise. `pcb-maker calibrate-work-rate [rounds]` prints the measurement alone.
+- `PCB_WORK_RATE`: `<expansions/s>[,<placer units/s>]`: other work rates than the reference's (`3.15e6,150e6`, the default of every run: a budget is the same work on any machine and under any load), for an experiment; wins over the router settings `work_rate` and `placer_work_rate`. `pcb-maker calibrate-work-rate [rounds]` prints this machine's measurement alone.
 - `PCB_ROUTER_SEEDS`: `N`: with the `auto` router config, N seeds routed side by side and the best kept (the router setting `seeds`).
 - `PCB_SKIP_NATIVE`: with any router config (a file too, since 2026-10-21), no KiCad checks (`skip_native_verification`; machines without kicad-cli): the verdict is `router_complete_unverified` at best, exit 1.
 - `PCB_KICAD_CLI`: the kicad-cli program to run (default `kicad-cli` on the PATH; on macOS `/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`). The agent commands ask its version before any work: missing, failing or older than KiCad 10 is an input error, exit 2 (a warning where the run needs no KiCad).

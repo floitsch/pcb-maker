@@ -91,6 +91,7 @@ impl<'a> Descent<'a> {
             if self.iterate(iteration) {
                 break;
             }
+            crate::progress::tick();
         }
     }
 

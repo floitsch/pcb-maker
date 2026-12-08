@@ -425,7 +425,8 @@ pub(super) fn repair(
                         .as_str()
                         .ok_or("missing KiCad version")?;
                     let added = footprint_uuid(&addition).ok_or("missing bridge UUID")?;
-                    let wall = Instant::now() + std::time::Duration::from_secs(20);
+                    let wall = Instant::now()
+                        + pcb_router::router::safety_cap(std::time::Duration::from_secs(20));
                     let wall = deadline.map_or(wall, |limit| wall.min(limit));
                     let expired = || Instant::now() >= wall;
                     result.round_contact_native_checks += 1;

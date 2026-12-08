@@ -12,7 +12,7 @@
 //! fields an agent reads, so that the walkthrough of 2026-10-15
 //! (docs/handover.md) cannot rot.
 //!
-//! Needs `kicad-cli` (KiCad 9 or newer) on the PATH; without it the test
+//! Needs `kicad-cli` (KiCad 10) on the PATH; without it the test
 //! says so and passes. About 30 s.
 
 use std::{

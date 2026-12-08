@@ -161,6 +161,7 @@ fn rank(line: &str) -> Rank {
         || line.starts_with("give --reference or a region per board")
         || line.starts_with("the wall clock cut the run")
         || line.starts_with(crate::verdict::PARITY_REUSE_BLOCK)
+        || line.starts_with(crate::verdict::REUSE_REFUSED)
     {
         return Rank::First;
     }
@@ -171,6 +172,7 @@ fn rank(line: &str) -> Rank {
         || line.starts_with("classes went on layers ")
         || line.starts_with(crate::verdict::PAIRS_LINE)
         || line.starts_with(crate::verdict::COURTLESS_LINE)
+        || line.starts_with(crate::verdict::LONG_CHAIN_LINE)
     {
         return Rank::Quality;
     }
@@ -492,6 +494,21 @@ mod tests {
             printed[4],
             "nothing to do: 3 findings are the input's own: schematic parity findings (footprint_symbol_field_mismatch 44), 2 more (next_actions[0,5,6])"
         );
+    }
+
+    /// Trial 2026-12-03: after a refused continuation stdout had no line
+    /// with "reuse", and all 348 parts had moved.
+    #[test]
+    fn a_refused_continuation_is_said_first_with_why_and_what_it_cost() {
+        let refused = crate::verdict::reuse_refused_line(
+            "KiCad's check of the current input reached the DRC finding cap for clearance",
+            559.4,
+        );
+        let printed = lines(&["connections are open: 11 nets", &refused]);
+        assert!(printed[0].starts_with(crate::verdict::REUSE_REFUSED));
+        assert!(printed[0].contains("(559 s of work lost, every part and track is new): "));
+        assert!(printed[0].contains("KiCad's check of the current input"));
+        assert!(refused.contains("finding cap for clearance"));
     }
 
     #[test]

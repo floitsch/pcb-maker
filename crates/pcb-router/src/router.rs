@@ -89,7 +89,7 @@ pub use result::{
 };
 pub use subset::{SubsetNet, SubsetStanding};
 pub use trouble::TROUBLE_REPAIR_DEFAULT;
-pub use wall::{WALL_CUTS, note_wall_cut, wall_cuts, wall_guard};
+pub use wall::{SAFETY_CAP_MARGIN, WALL_CUTS, note_wall_cut, safety_cap, wall_cuts, wall_guard};
 
 use hash::*;
 use heap::*;
@@ -183,9 +183,14 @@ pub fn reference_time_scale() -> f64 {
     REFERENCE_EXPANSIONS_PER_SECOND / expansions_per_second()
 }
 /// How much longer than its work the clock may run before it stops a
-/// route-mode negotiation anyway (a loaded machine), on a machine as fast
-/// as its work rate says (`guard`).
-pub const GUARD: f64 = 4.0;
+/// route-mode negotiation anyway, on a machine as fast as its work rate
+/// says (`guard`). A safety stop for a run that is stuck, not a budget:
+/// what it cuts depends on the machine's load, so it has to stay out of a
+/// run that is merely slow. 8 leaves a machine that turns four times
+/// slower after its start (other jobs on every core) twice the wall clock
+/// its work then takes. Until 2026-12-03 it was 4, and the designer tier
+/// of that night was cut on three boards.
+pub const GUARD: f64 = 8.0;
 
 /// `Router::update`'s error for a board of other nets or rule classes (a
 /// layout's move that changes the differential pairs' plan: the links are
@@ -226,7 +231,7 @@ pub fn guard() -> f64 {
 /// than one pour analysis takes on a big board (a second of wall), so the
 /// guard cut such a phase before any work was done ("budget guard: 0 s of
 /// wall clock for a budget of 0 s of work", Batch_1 in route mode).
-pub const BUDGET_GUARD_FLOOR: f64 = 5.0;
+pub const BUDGET_GUARD_FLOOR: f64 = 20.0;
 
 /// Whether a phase budget of `budget` work seconds is over by the wall
 /// clock after `elapsed` seconds: `GUARD` times the budget, but never
@@ -1997,6 +2002,11 @@ pub struct Router {
     /// The nets the negotiation gave up (`give_up_round`), in the order
     /// they went (`Diagnostics::released`).
     released: Vec<ReleasedNet>,
+    /// The link probe while it runs (`give_up.rs`, `LinkProbe`).
+    link_probe: Option<Box<give_up::LinkProbe>>,
+    /// The work of a link probe whose route started again (`restart_without`):
+    /// what it cost to learn which links stand.
+    link_probe_seconds: f64,
     /// Called after every negotiation iteration with the routing as it
     /// stands (animations, diagnostics).
     frame_hook: Option<FrameHook>,

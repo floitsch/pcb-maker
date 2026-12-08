@@ -319,6 +319,11 @@ impl Builder {
             },
         });
         footprint.copper.push(vec![pad.obstacle]);
+        footprint.pad_ids.push(
+            form_atom(pad.expr, "uuid", 1)
+                .or_else(|| form_atom(pad.expr, "tstamp", 1))
+                .map(|uuid| uuid.trim_matches('"').to_string()),
+        );
         let mut back_geometry = None;
         for (mask, variant) in variants {
             let geometry = lower_pad(&variant, footprint.at)?.geometry;

@@ -94,14 +94,10 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      of work by default), the race's 16 seeds and the escape demand
      measured with the router config the layout will take (`--router
      <router.json>`, default `auto`: the project's rules); a file holding
-     only the placer object works too. It pins the reference's work rates
-     (`3.15e6,150e6`, `work_rate_source` `pinned reference`) unless
-     `PCB_WORK_RATE` or `--measure-work-rate` says otherwise, so that its
-     answer repeats on a loaded machine; at the same rates its placement
-     is the layout's byte for byte. A layout
-     measures its rates: when its parts find no place, its verdict names
-     the rates it placed at and the `PCB_WORK_RATE` that repeats its
-     placement. The check takes what the layout's placement takes (the
+     only the placer object works too. It places at the reference
+     machine's work rates, as the layout does (`work_rate_source`
+     `reference`), so its answer repeats on a loaded machine and its
+     placement is the layout's byte for byte. The check takes what the layout's placement takes (the
      seeds' pool), about a minute to several on a large board. What cannot fit is said at once, with exit
      2: a `region` smaller than its part, a `row` longer than the outline
      (as it may turn), a `row` whose pitch puts two of its parts' pads on
@@ -124,11 +120,14 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      the passives around it, held. It runs where a seed's placement work
      is at least `min_work_seconds` (500 s): the layout's default budget
      gives the placement 600, so a layout or a place check at the
-     defaults places by skeleton **where the outline is given**. Where
-     the outline is sized from the parts (`"outline": {}`, the import's
-     starter), the sizing's work comes out of those 600 s first, and a
-     board whose sizing takes more than 100 s places plain at the default
-     budget (machdyne/eis, 119 parts: 146 s of sizing left 454). A layout
+     defaults places by skeleton, also where the tool sizes the outline
+     (`"outline": {}`, the import's starter: the size is computed from
+     the project and takes none of the placement's work; `sized_outline`
+     in `board-placer.json` and the verdict says the size, what set it,
+     how full it is and the `outline` entry that pins it, and the place
+     check's size is the layout's). Only `"outline": {"shrink": true}`
+     sizes by trial placements, whose work comes out of those 600 s
+     first. A layout
      with `total_seconds` under 1250 or a place check with
      `PCB_PLACER_WORK_SECONDS` under 500 places plain too, as with the
      race off (a quick check then answers for the plain placement, not
@@ -213,41 +212,58 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      at most 600 s while connections are open and 60 s
      (`polish_seconds`) once everything is routed.
   - **The budget.** `total_seconds` in `layout.json` (default 1500) is
-    the layout's whole budget in seconds of work (search expansions and
-    placement units at rates the binary measures on this machine at its
-    start, so a second of work is about a second of its wall clock; the
-    run is the same on a loaded machine for the same rates): the placement
+    the layout's whole budget in seconds of work: search expansions and
+    placement units at the reference machine's rates (a Ryzen 5950X,
+    idle), so 1500 is the work that machine does in 1500 s, the same
+    amount on every machine and under any load. How long it takes here
+    is said at the start (`layout: a budget of 1500 s of work ...: expect
+    about 2100 to 3900 s of wall clock ...`, and `predicted_wall_seconds`
+    in `status.json`), from the machine's speed measured in the run's
+    first second; a busier machine takes longer and lays out the same
+    board. The placement
     race stops at 40 % of it, the moves at 65 %, the final route gets
     the rest. A small board needs far less: `"total_seconds": 30` lays
-    out a 68-net keyboard in about 15 s. The wall clock guards it at
-    `wall_guard` times (default 2; exit 3, `cut`);
-    `PCB_ROUTER_NO_WALL_GUARD=1` leaves it to the work alone.
+    out a 68-net keyboard in about 15 s. The wall clock only stops a
+    run that is stuck: at `wall_guard` times the budget (default 8),
+    times how much slower than the reference the machine measured at
+    the start (up to 4). A run it stops says so loudly (`wall guard: the
+    wall clock cut the run short ...`, exit 3, `cut` in the verdict):
+    its result depends on the load and is not the one another run would
+    give. `PCB_ROUTER_NO_WALL_GUARD=1` leaves it to the work alone.
   - **The work rates.** The first line on stderr is `work rate: ...`: the
-    rates applied and what the start-up calibration measured (about a
-    second; `work_rate`, `work_rate_source`, `work_rate_measured` in the
-    verdict). Results depend on the measured rates. To repeat a run
-    exactly, here or on another machine, pin the rates it recorded:
-    `PCB_WORK_RATE=<work_rate>,<placer_work_rate>` (the reference's:
-    `3.15e6,150e6`, which the benchmark tiers use), or the router
-    settings `work_rate` and `placer_work_rate`. `place-kicad-board`
-    pins the reference's by default (a check should not depend on the
-    load; `--measure-work-rate` measures as a layout does).
+    rates applied (the reference's, `3.15e6,150e6`, `work_rate_source`
+    `reference`) and what the machine measured at the start (about a
+    second; `work_rate_measured` in the verdict). The measurement only
+    predicts the wall clock and stretches the wall-clock guard; the
+    result does not depend on it, so there is nothing to pin to repeat
+    a run. `PCB_WORK_RATE=<expansions/s>,<placer units/s>` and the
+    router settings `work_rate` and `placer_work_rate` apply other
+    rates for an experiment (less or more work for the same budget); a
+    run's verdict records them.
   - **The threads.** `RAYON_NUM_THREADS=<n>` caps the router's search
     threads and the placer's seed pool (default: every core), for a
     machine shared with other work; the result does not depend on it (the
     budgets count work), only the wall clock does.
   - **Progress.** While a layout runs, `<out-dir>/status.json` says where
-    it is; a route's output directory appears only at the end, so its file
-    is `<out-dir>.status.json` beside the output and moves to
-    `<out-dir>/status.json` when the route is done. It holds `state`
+    it is; a route's and a place check's output directory appears only at
+    the end, so their file is `<out-dir>.status.json` beside the output
+    and moves to `<out-dir>/status.json` when the run is done. It holds `state`
     (`running`, `done`, `failed`), `phase` and `phase_started`, `step`
-    (what the phase is doing: `size 2: the outline at 1.63 times the
-    parts' area: placing`, `move trial: U4 at pose 3, rerouted and
+    (what the phase is doing: `size 2: the outline at 1.2 times the
+    parts' area: placing` (an outline with `shrink`), `move trial: U4 at pose 3, rerouted and
     judged (2 open so far)`, `polishing the routes: clean-up, then via
-    reduction`, the ladder's `3 rungs side by side`), `waiting` (what the run waits
+    reduction`, the ladder's `3 rungs side by side`), `placement` (while
+    placement seeds run: `seeds_finished` of `seeds` in the pool that
+    runs, and `stage`, the stage the seed that last entered one is in:
+    `global`, `legalise, level 3 of 8`, `legalise, level 8 of 8 (tight
+    bodies)`, `refine`, with `skeleton: ` before it while a seed places
+    its skeleton first; `null` when no seed runs), `waiting` (what the run waits
     for outside its work: the machine's memory ledger while other runs
     hold the memory; `null` otherwise), `work_seconds` of
-    `work_budget_seconds` (work units, as the budgets) and
+    `work_budget_seconds` (work units, as the budgets; `work_seconds`
+    never runs back), `predicted_wall_seconds` (a layout: from and to,
+    the wall clock the whole budget is expected to take on this machine
+    as measured at the start; a prediction, not a limit) and
     `work_seconds_counted`, `attempts_judged`, `first_route_router_open_terminals`,
     `best_attempt` (the ladder's best so far: `kicad_unconnected_items`
     where KiCad checked it, `router_unconnected_terminals`,
@@ -257,14 +273,16 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     stopped moving is a run that stopped). `work_seconds_counted` is the
     work the run last counted (at a phase's or a step's boundary, at an
     attempt judged); `work_seconds` moves on with the routers' search
-    work as it is done, so it moves while a route runs for minutes inside
-    one step and while rungs run side by side. While the run runs it is
+    work and the placer's work as it is done (a seed tells its work at
+    each stage and about every second of work inside one), so it moves
+    while a placement or a route runs for minutes inside one step and
+    while rungs run side by side. While the run runs it is
     an estimate (a probe that is thrown away counts in it; it never runs
     back, and the search work alone never lifts it above the budget); the
     finished run's file has the counted work in both. A placement's work is
-    counted when its seeds end: while only the placer runs (`placing`, a
-    size's placement), `step` says what is placed and the work stands,
-    for up to the placement's length. The log has
+    counted when its seeds end; until then `work_seconds` moves by the
+    seeds' work as the run counts a pool (side by side). A place check's
+    `work_budget_seconds` is one seed's budget. The log has
     a `layout:` or `route:` line at the same points; `grep '^layout:'`
     follows a layout. A `free_dimension` search writes no status file.
 

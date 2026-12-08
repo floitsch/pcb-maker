@@ -17,10 +17,11 @@
 //! counted (`work_seconds_counted`), `work_seconds` moves by the routers'
 //! search work as it is done (`pcb_router::router::live_work_seconds`: a route
 //! that runs for minutes inside one phase showed the same work for 225 to
-//! 345 s, trial 2026-11-30); a placement's work is counted when its seeds
-//! end, so while only the placer runs the step says what is placed and
-//! the work stands. It records what the run passes in and reads that one
-//! counter: nothing here reads a clock the run decides by or draws a
+//! 345 s, trial 2026-11-30) and by the placer's work as its threads tell
+//! it (`pcb_placer::progress`: `placing` stood at work 0 for up to 13
+//! minutes, trial 2026-12-03), with `placement` saying how many seeds of
+//! the pool ended and the stage a seed last entered. It records what the
+//! run passes in and reads those counters: nothing here reads a clock the run decides by or draws a
 //! random number, and nothing the run decides by reads the counter, so a
 //! run routes the same board with or without it. Without `begin` every
 //! call does nothing.
@@ -39,6 +40,9 @@ pub const HEARTBEAT: Duration = Duration::from_secs(30);
 
 /// What `work_seconds` and `work_budget_seconds` are in.
 const WORK_UNIT: &str = "seconds of an idle reference machine (work units, as the budgets are: total_seconds, ladder_budget_seconds), not wall time; attempts that run side by side each count";
+
+/// What `predicted_wall_seconds` is.
+const PREDICTED_WALL_UNIT: &str = "seconds of wall clock, from and to, that all of work_budget_seconds is expected to take on this machine as it measured its speed at the start (null: no budget or nothing measured); a prediction, not a limit: the run ends by its work, and load changes the wall clock, not the result";
 
 /// What an attempt's `ranking_count` is.
 const RANKING_UNIT: &str = "the ladder's ranking count of an attempt: the router's unconnected terminals and internal violations plus, when KiCad checked the attempt (counted_by kicad), KiCad's unconnected items; lower is better, and it is not the verdict's count";
@@ -93,6 +97,29 @@ pub fn beside(output_directory: &Path) -> PathBuf {
     output_directory.with_file_name(name)
 }
 
+/// The routers' search work and the placer's work of this process so far
+/// (`pcb_router::router::live_work_seconds`,
+/// `pcb_placer::progress::live_work_seconds`): what `work_seconds` moves
+/// by between two counts of the run.
+fn live_work_seconds() -> f64 {
+    pcb_router::router::live_work_seconds() + pcb_placer::progress::live_work_seconds()
+}
+
+/// The file's `placement` while a pool of placement seeds runs: the seeds
+/// finished of the pool's and the stage a seed last entered; `null` when
+/// no pool runs (before the first, and once every seed of the last ended).
+fn placement_json(progress: Option<pcb_placer::progress::Progress>) -> Value {
+    match progress {
+        Some(progress) if progress.seeds_finished < progress.seeds => json!({
+            "seeds_finished": progress.seeds_finished,
+            "seeds": progress.seeds,
+            "stage": progress.stage,
+            "stage_of": "the seed that last entered a stage (seeds run side by side): global, legalise with its relaxation level (the last levels place by the bodies alone: tight bodies), refine; skeleton: before them while a seed places its skeleton first",
+        }),
+        _ => Value::Null,
+    }
+}
+
 struct Status {
     directory: PathBuf,
     place: Place,
@@ -106,6 +133,13 @@ struct Status {
     work_before_ladder: f64,
     /// The work the run counted, as it last said.
     work: f64,
+    /// The work of an earlier pass of the run that its counter left
+    /// behind (`carry_work`): a continuing layout's trial, before the
+    /// layout from nothing counts from nothing again.
+    carried: f64,
+    /// The wall clock the whole budget is predicted to take on this
+    /// machine, from and to (`predicted_wall`).
+    predicted_wall: Option<(f64, f64)>,
     /// The routers' live search work when the file was last written, and
     /// the work it showed then (it never runs back while the run runs).
     live_seen: f64,
@@ -147,7 +181,9 @@ impl Status {
             phase_started: now,
             work_before_ladder: 0.0,
             work: 0.0,
-            live_seen: pcb_router::router::live_work_seconds(),
+            carried: 0.0,
+            predicted_wall: None,
+            live_seen: live_work_seconds(),
             shown: 0.0,
             budget,
             attempts: 0,
@@ -175,9 +211,10 @@ impl Status {
 
     /// The work never runs back: a layout's later ladders (the attempt
     /// after the narrow-signal step) count their own work from nothing,
-    /// so between two phases `work_seconds` is a lower bound.
+    /// so between two phases `work_seconds` is a lower bound. The run's
+    /// figures are on top of what an earlier pass left (`carried`).
     fn advance(&mut self, work: f64) {
-        self.work = self.work.max(work);
+        self.work = self.work.max(self.carried + work);
     }
 
     /// The work to show: what was shown before and the routers' search
@@ -214,7 +251,8 @@ impl Status {
     }
 
     fn json(&mut self) -> Value {
-        let shown = self.shown_work(pcb_router::router::live_work_seconds());
+        let shown = self.shown_work(live_work_seconds());
+        let placement = placement_json(pcb_placer::progress::progress());
         json!({
             "schema_version": 1,
             "command": self.command,
@@ -224,6 +262,7 @@ impl Status {
             "phase_started": timestamp(self.phase_started),
             "step": self.step,
             "waiting": self.waiting,
+            "placement": placement,
             "started": timestamp(self.started),
             "updated": timestamp(self.updated),
             "started_unix": unix(self.started),
@@ -232,12 +271,14 @@ impl Status {
             "work_seconds_counted": round(self.work),
             "work_budget_seconds": self.budget.map(round),
             "work_unit": WORK_UNIT,
+            "predicted_wall_seconds": self.predicted_wall.map(|(low, high)| json!([low.round(), high.round()])),
+            "predicted_wall_unit": PREDICTED_WALL_UNIT,
             "attempts_judged": self.attempts,
             "first_route_router_open_terminals": self.first_route_open,
             "best_attempt": self.best.as_ref().map(|(id, attempt)| attempt.json(*id)),
             "ranking_count_unit": RANKING_UNIT,
             "updates": format!(
-                "at each phase change, each step a phase names and each attempt judged; otherwise every {} s while the process lives: work_seconds then moves by the routers' search work since the run last counted its work (work_seconds_counted), and stands while only the placer runs (step says what it places)",
+                "at each phase change, each step a phase names and each attempt judged; otherwise every {} s while the process lives: work_seconds then moves by the routers' search work and the placer's work since the run last counted its work (work_seconds_counted), and placement says where the placer's seeds are",
                 HEARTBEAT.as_secs()
             ),
         })
@@ -379,6 +420,28 @@ pub fn begin(
         });
 }
 
+/// The wall clock the whole work budget is predicted to take on this
+/// machine, from `low` to `high` seconds (the work rates' measurement at
+/// the start): what an agent plans its wait by.
+pub fn predicted_wall(low: f64, high: f64) {
+    with(|status| {
+        status.predicted_wall = Some((low, high));
+        status.write();
+    });
+}
+
+/// A pass of the run ended with `work_seconds` counted and the next
+/// counts from nothing again (a continuing layout's trial, then the
+/// layout from nothing): the work reported from here on is on top of it,
+/// so that `work_seconds` goes on where the pass ended.
+pub fn carry_work(work_seconds: f64) {
+    with(|status| {
+        status.carried += work_seconds.max(0.0);
+        status.work_before_ladder = 0.0;
+        status.advance(0.0);
+    });
+}
+
 /// The run entered `phase`, with its work so far when the caller has it.
 pub fn phase(phase: &str, work_seconds: Option<f64>) {
     with(|status| {
@@ -513,8 +576,11 @@ pub fn finish(state: &str, work_seconds: Option<f64>) {
         }
         status.state = state.to_string();
         status.set_phase(state, work_seconds);
-        // The run is over: the work it counted is the work.
-        status.shown = status.work;
+        // The run is over: the work it counted is the work
+        // (`work_seconds_counted`), and what was shown never runs back
+        // (the search work shown meanwhile includes probes the run threw
+        // away and did not count).
+        status.shown = status.shown.max(status.work);
         status.live_seen = f64::INFINITY;
         status.write();
     });
@@ -536,6 +602,79 @@ pub fn announce_phase(phase_name: &str, work_seconds: Option<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The 2026-12-03 trial: `placing` stood at work 0 for up to 13
+    /// minutes. While a pool of seeds runs the file says how many ended
+    /// and the stage; with no pool running it says nothing.
+    #[test]
+    fn the_placement_is_shown_while_its_seeds_run() {
+        use pcb_placer::progress::Progress;
+        assert_eq!(placement_json(None), Value::Null);
+        let running = placement_json(Some(Progress {
+            stage: Some("legalise, level 8 of 8 (tight bodies)".into()),
+            seeds_finished: 1,
+            seeds: 3,
+        }));
+        assert_eq!(running["seeds_finished"], 1);
+        assert_eq!(running["seeds"], 3);
+        assert_eq!(running["stage"], "legalise, level 8 of 8 (tight bodies)");
+        let ended = placement_json(Some(Progress {
+            stage: Some("refine".into()),
+            seeds_finished: 3,
+            seeds: 3,
+        }));
+        assert_eq!(ended, Value::Null);
+        // The placer's work moves the work shown as the routers' does.
+        let mut status = Status::new(
+            PathBuf::from("/nonexistent"),
+            Place::Beside,
+            "place",
+            Some(600.0),
+            0,
+        );
+        let live = status.live_seen;
+        assert_eq!(status.shown_work(live + 85.0), 85.0);
+        assert_eq!(status.shown_work(live + 900.0), 600.0);
+    }
+
+    /// A continuing layout's trial, then the layout from nothing counting
+    /// from nothing: the work shown goes on, and the end does not take the
+    /// search work shown meanwhile back (671 then 548, trial 2026-12-03).
+    #[test]
+    fn the_work_never_runs_back_over_a_second_pass_or_at_the_end() {
+        let mut status = Status::new(
+            PathBuf::from("/nonexistent"),
+            Place::InDirectory,
+            "layout",
+            Some(1500.0),
+            0,
+        );
+        let mut seen = 0.0_f64;
+        let mut show = |status: &mut Status, live: f64| {
+            let shown = status.shown_work(status.live_seen + live);
+            assert!(shown >= seen, "{shown} after {seen}");
+            seen = shown;
+            shown
+        };
+        status.advance(300.0);
+        assert_eq!(show(&mut status, 0.0), 300.0);
+        // The trial's routers search on: 371 s shown beyond what is counted.
+        assert_eq!(show(&mut status, 371.0), 671.0);
+        // The trial is refused with 500 s counted; the next pass counts
+        // from nothing.
+        status.carried += 500.0;
+        status.advance(0.0);
+        assert_eq!(show(&mut status, 0.0), 671.0);
+        status.advance(48.0);
+        assert_eq!(show(&mut status, 0.0), 671.0);
+        status.advance(400.0);
+        assert_eq!(show(&mut status, 0.0), 900.0);
+        // The end: what was shown stays where the counted work is less.
+        status.shown = 950.0;
+        status.shown = status.shown.max(status.work);
+        assert_eq!(status.shown, 950.0);
+        assert_eq!(status.work, 900.0);
+    }
 
     fn attempt(name: &str, ranking: usize, kicad: Option<usize>) -> Attempt {
         Attempt {

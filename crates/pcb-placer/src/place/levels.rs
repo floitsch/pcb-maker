@@ -506,6 +506,11 @@ impl Placing<'_> {
                 continue;
             }
             let relaxed = ladder.relax(level, shape);
+            crate::progress::stage(format!(
+                "legalise, level {level} of {}{}",
+                level_count - 1,
+                if tight { " (tight bodies)" } else { "" }
+            ));
             // Bodies that need more room than a side has cannot all be placed
             // at this level: on to a looser one (OpenESC's boards, packed with
             // overlapping courtyards, fit only with tight bodies; every level

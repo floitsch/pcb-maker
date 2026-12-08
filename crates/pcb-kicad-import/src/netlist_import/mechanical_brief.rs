@@ -195,7 +195,8 @@ fn edge_distance(part: &Expr, outline: &[[f64; 2]]) -> Option<f64> {
     })
 }
 
-fn connector_reference(part: &Expr) -> bool {
+/// Whether the part's reference is a connector's (`J1`, `P2`, `CN3`).
+pub(super) fn connector_reference(part: &Expr) -> bool {
     let reference = footprint_reference(part).unwrap_or_default();
     let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
     matches!(prefix, "J" | "P" | "CN" | "CON" | "X" | "USB")

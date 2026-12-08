@@ -38,6 +38,37 @@ pub fn is_cosmetic_drc(kind: &str) -> bool {
     .any(|prefix| kind.starts_with(prefix))
 }
 
+/// KiCad's findings that neither added copper nor a part's pose can change:
+/// a footprint compared with its library, and a text's height and stroke.
+/// KiCad caps each finding type on its own (DRC_ENGINE's per-type limits),
+/// so their cap hides no finding a repair could cause. The checks run
+/// without the user's library tables (`kicad_config.rs`), which makes every
+/// board of 199 library footprints or more reach the library findings' cap:
+/// on the night of 2026-11-24 it refused the layout's open repair on 17
+/// sweep boards and the single-net closes of DSP-ADAU1452 and
+/// poly_kybd_split72_right, whose trials KiCad found closed and otherwise
+/// unchanged. The text findings reach theirs on jetson-nano and link.
+///
+/// Every step that compares two of KiCad's reports of one board with
+/// different copper reads the list here (the open repairs' `preserved`,
+/// the reuse trial's `compare_reports`), so that none of them refuses a
+/// board for a finding copper cannot cause: on 2026-12-03 the reuse trial
+/// had its own cap test, and no board of 199 library footprints could be
+/// continued (cynthion-hardware, 348).
+pub const COPPER_INDEPENDENT_TYPES: [&str; 4] = [
+    "lib_footprint_issues",
+    "lib_footprint_mismatch",
+    "text_height",
+    "text_thickness",
+];
+
+/// Whether a finding is of a type in `COPPER_INDEPENDENT_TYPES`.
+pub fn is_copper_independent_finding(finding: &Value) -> bool {
+    finding["type"]
+        .as_str()
+        .is_some_and(|kind| COPPER_INDEPENDENT_TYPES.contains(&kind))
+}
+
 /// Electrical and other design errors in a complete all-severity report.
 /// Open connections and schematic parity have their own counts.
 pub fn count_scoped_drc_errors(report: &Value) -> Option<usize> {
@@ -1071,7 +1102,7 @@ fn bounded_native_board_probe(
         .arg(version);
     let (status, log) = crate::ledger::kicad_check(|| {
         run_bounded_unreserved(&mut command, &scratch.0, || {
-            expired() || started.elapsed() >= Duration::from_secs(8)
+            expired() || started.elapsed() >= pcb_router::router::safety_cap(Duration::from_secs(8))
         })
     })
     .map_err(|error| format!("native KiCad {name} probe unavailable: {error}"))?;

@@ -72,6 +72,7 @@ pub fn finish_pairs(
         .iter()
         .map(|entry| entry.net)
         .collect();
+    finish.report.link_probe_seconds = result.diagnostics.link_probe_seconds;
     name_links_for_pairs(result, plan);
     // The links' copper.
     let mut candidates = finish.link_candidates(result, &causes, &why);

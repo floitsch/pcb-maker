@@ -148,7 +148,7 @@ condition on `B` never holds there); a hole over a maximum, and a
 padstack, get an exclusion. So does a finding KiCad reports against the
 board minimum (`(board minimum hole clearance 0.2500 mm; ...)`): KiCad says so where the rule that holds (a footprint's own
 clearance) is below the board setup's minimum, and applies the minimum,
-which no custom rule goes below (kicad-cli 10.0.7: a rule at 0.1 mm, also with `(severity ignore)`, leaves the
+which no custom rule goes below (kicad-cli 10: a rule at 0.1 mm, also with `(severity ignore)`, leaves the
 findings; a lower `min_hole_clearance` takes them away, for the whole
 board). A via's finding names no footprint and stays
 judged.
@@ -172,7 +172,7 @@ AE1's own fp_poly on F.Cu: KiCad shows shorting_items 2
 (verdict.walled_pads)`, and `next_actions` one line per footprint with the
 two ways on: accept the findings as forced by the footprint (KiCad's own
 DRC keeps reporting them; exclude them in its DRC dialog), or rework the
-footprint. KiCad 10.0.7 accepts the connection cleanly (kicad-cli, routed
+footprint. KiCad 10 accepts the connection cleanly (kicad-cli, routed
 boards) when the footprint is a net tie of the pads its copper touches,
 `Net tie pad groups "1,2"` in the footprint's properties
 (`(net_tie_pad_groups "1,2")` in the file; also for pads of one net, a
@@ -185,6 +185,16 @@ help. The line names the one that fits: `walled pads of AE1: AE1.1 [ANT]
 mark AE1 a net tie of the pads its copper touches: Net tie pad groups
 "1,2" in the footprint's properties ((net_tie_pad_groups "1,2") in the
 board file), ...`.
+
+The same holds for a pad that another net's pad of its own footprint walls
+in (a Kelvin sense resistor's sense pad inside its solder pad, a net tie's
+pads): it is wired across that pad, `walled_pads` lists it with
+`graphics` of kind `pad <number>` and `tie_declared`, and the findings
+between that pad and the crossing track do not count. Where the footprint
+declares the tie, KiCad allows the crossing but kicad-cli 10.0.8 reports it
+as `shorting_items` against a rounded-rectangle pad at random (run to run
+on one file), so the count there varies; undeclared, the line offers the
+`net_tie_pad_groups` to add.
 
 ## The input's own findings
 
@@ -221,7 +231,7 @@ apart`), and route mode, which keeps every part, says that
 none is the route's to move: a finding with a track or via of the route
 is the router's, one between the input's parts alone the input's. `next_actions` names them and
 how KiCad's own DRC accepts them, for the board's `.kicad_dru` (checked
-with kicad-cli 10.0.7): an edge clearance of
+with kicad-cli 10): an edge clearance of
 footprints, `(rule "input edge_clearance" (constraint edge_clearance (min
 0mm)) (severity ignore) (condition "A.memberOfFootprint('J2') ||
 A.memberOfFootprint('M1')"))`; of the board's own copper graphics, by

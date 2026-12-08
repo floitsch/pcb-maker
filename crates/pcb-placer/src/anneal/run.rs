@@ -269,6 +269,7 @@ impl<'a> Run<'a> {
                 break;
             }
             self.stage(config, stage);
+            crate::progress::tick();
         }
     }
 

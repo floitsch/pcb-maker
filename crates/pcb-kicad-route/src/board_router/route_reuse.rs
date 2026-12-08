@@ -29,6 +29,10 @@ pub struct KiCadRouteReuse {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub partial_nets: BTreeMap<String, KiCadRouteReusePartialNet>,
     pub skipped_nets: BTreeMap<String, usize>,
+    /// The nets behind `skipped_nets`' counts, by reason (the current
+    /// board's name where the net was matched, else the previous board's).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_net_names: BTreeMap<String, Vec<String>>,
     /// Prior nets withheld because their copper enters a current keepout.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keepout_skipped_nets: Vec<String>,
@@ -331,6 +335,101 @@ fn layer_stack_mismatch(prior: &Expr, current: &Expr) -> Result<Option<String>, 
     }))
 }
 
+impl KiCadRouteReuse {
+    /// A prior net is not offered for `reason`: counted and named.
+    fn skip(&mut self, reason: &str, net: &str) {
+        *self.skipped_nets.entry(reason.into()).or_default() += 1;
+        self.skipped_net_names
+            .entry(reason.into())
+            .or_default()
+            .push(net.to_string());
+    }
+
+    /// Why prior nets were not offered, for the log: per reason the count,
+    /// the first `limit` nets and what the request can do about it
+    /// (`not_offered_advice`); `none` when every net was offered. The
+    /// 2026-12-03 trial read `not offered: incompatible_track_width 102`
+    /// and could not tell which nets or what to change.
+    pub fn not_offered_summary(&self, limit: usize) -> String {
+        if self.skipped_nets.is_empty() {
+            return "none".into();
+        }
+        self.skipped_nets
+            .iter()
+            .map(|(reason, count)| {
+                let names = self
+                    .skipped_net_names
+                    .get(reason)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let mut shown = names
+                    .iter()
+                    .take(limit)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if names.len() > limit {
+                    shown.push_str(&format!(" and {} more", names.len() - limit));
+                }
+                let nets = if shown.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({shown})")
+                };
+                format!("{reason} {count}{nets}: {}", not_offered_advice(reason))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+/// For a reason a prior net is not offered (`skipped_nets`' keys): what
+/// it means and the one thing a request can do about it. Every such net
+/// is routed anew.
+pub fn not_offered_advice(reason: &str) -> &'static str {
+    match reason {
+        "incompatible_track_width" => {
+            "a track's width is not the net's class or supply width now; to keep these, leave the width rules as the previous board's project has them (the .kicad_pro's net_settings and design rules, the .kicad_dru, no net_classes in the router config) and no width under the narrowest the request allows"
+        }
+        "incompatible_track_layer" => {
+            "a track lies on a layer the request does not give the net; to keep these, leave the copper layers and the nets' allowed layers as the previous run had them"
+        }
+        "incompatible_via_geometry" => {
+            "a via is not the size and drill the request routes the net with; to keep these, leave the via dimensions as the previous run had them and give no via_in_pad"
+        }
+        "layer_geometry_rule" => {
+            "the project sets a track width per layer where these lie, so they are routed anew at it; nothing to do"
+        }
+        "differential_pair" => {
+            "with diff_pairs on, a pair keeps its previous copper only as a whole: both nets untouched by the change, the previous run with diff_pairs on too (its board-router.json beside the board) and the width rules as its project has them; else it is routed anew as a pair"
+        }
+        "length_or_skew_rule" => {
+            "nets under a length or skew rule are routed anew to meet it; nothing to do"
+        }
+        "current_copper" => {
+            "the current board has its own copper on these nets and that is kept; to take the previous board's instead, remove it from the input"
+        }
+        "new_native_finding" => {
+            "KiCad finds their prior copper in conflict with the current board (a part moved or changed onto it); nothing to do, or move less"
+        }
+        "copper_keepout" => {
+            "their prior copper enters a keepout of the current board; to keep it, take the keepout back"
+        }
+        "changed_terminals" | "changed_pad_contacts" | "merged_prior_nets" => {
+            "the nets' pads are not the previous board's (the schematic or a footprint changed, nets were joined); nothing to do: the change asks for it"
+        }
+        "unsupported_partial_topology" | "partial_candidate_limit" => {
+            "the nets changed by more than the one end pad a net can keep the rest of its copper through; nothing to do, or change one pad at a time"
+        }
+        "ambiguous_current_terminals"
+        | "ambiguous_or_insufficient_prior_terminals"
+        | "no_prior_terminals" => {
+            "their pads do not map to one net on both boards (a pad without a net, pads of one number on several nets, under two pads); nothing to do"
+        }
+        _ => "routed anew",
+    }
+}
+
 fn target_group<'a>(
     prior: &PadGroups,
     current: &'a PadGroups,
@@ -631,21 +730,87 @@ pub fn prepare_route_reuse_withholding(
     config: &KiCadBoardRouterConfig,
     withheld: &BTreeSet<String>,
 ) -> Result<(Option<Expr>, KiCadRouteReuse), String> {
+    let prepare = |pairs: &PairOffer| {
+        prepare_offering(source, current, current_board, config, withheld, pairs)
+    };
+    let none = PairOffer::Units(BTreeSet::new());
+    if !previous_run_paired(source) {
+        return prepare(&none).map(|(candidate, report, _)| (candidate, report));
+    }
+    // Each pair's nets as they would be offered alone, then only the
+    // pairs both of whose nets were.
+    let (candidate, report, alone) = prepare(&PairOffer::Probe)?;
+    if alone.is_empty() {
+        return Ok((candidate, report));
+    }
+    let units: BTreeSet<String> = alone
+        .iter()
+        .filter(|(_, partner)| alone.contains_key(*partner))
+        .map(|(net, _)| net.clone())
+        .collect();
+    if units.len() == alone.len() {
+        return Ok((candidate, report));
+    }
+    prepare(&PairOffer::Units(units)).map(|(candidate, report, _)| (candidate, report))
+}
+
+/// How the nets under an active pair rule (`diff_pairs` on) are offered.
+/// Their previous copper is the pair's: a pair with kept copper on one net
+/// only would be finished net by net beside it (the pair stage plans no
+/// pair with kept copper), so a pair is offered as a unit or not at all.
+enum PairOffer {
+    /// Every such net that is untouched by the change, to learn which
+    /// pairs are whole.
+    Probe,
+    /// These nets (normalized names), both of each pair.
+    Units(BTreeSet<String>),
+}
+
+/// Whether the run that wrote the previous board routed its pairs as
+/// pairs: its `board-router.json` beside the board says `diff_pairs.on`.
+/// Copper it routed net by net is not a pair's, and stays refused under a
+/// pair rule.
+fn previous_run_paired(source: &KiCadRouteReuseSource) -> bool {
+    fs::read(source.path.with_file_name("board-router.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|report| {
+            report.pointer("/diff_pairs/on") == Some(&serde_json::Value::Bool(true))
+        })
+}
+
+/// A candidate, its report and the nets under an active pair rule it
+/// offers (normalized name to partner).
+type Offering = (Option<Expr>, KiCadRouteReuse, BTreeMap<String, String>);
+
+/// `prepare_route_reuse_withholding` with the pairs offered as `pairs`
+/// says.
+fn prepare_offering(
+    source: &KiCadRouteReuseSource,
+    current: &Expr,
+    current_board: Option<&Path>,
+    config: &KiCadBoardRouterConfig,
+    withheld: &BTreeSet<String>,
+    pairs: &PairOffer,
+) -> Result<Offering, String> {
+    let mut offered_pairs = BTreeMap::new();
     let previous = &source.board;
     let mut report = KiCadRouteReuse::of(source);
     if let Some(reason) = layer_stack_mismatch(previous, current)? {
         report.reason = Some(reason);
-        return Ok((None, report));
+        return Ok((None, report, offered_pairs));
     }
     if config.route_reuse_clearance_unverified {
         report.reason =
             Some("router-only clearance overrides cannot be checked by KiCad DRC".into());
-        return Ok((None, report));
+        return Ok((None, report, offered_pairs));
     }
     let mut rules = crate::net_classes::with_net_classes(config, current)?;
     rules.apply_width_floor();
     let legacy_width =
         current_board.and_then(|path| legacy_escape_width(source, current, path, &rules));
+    let same_width_rules =
+        current_board.is_some_and(|path| width_rules_unchanged(source, path, &rules));
     let names = NetNames::of(current);
     let old_names = NetNames::of(previous);
     let layers = LayerTable::from_pcb(current)?;
@@ -934,7 +1099,8 @@ pub fn prepare_route_reuse_withholding(
                                     Some(_) => "unsupported_partial_topology",
                                     None => reason,
                                 };
-                                *report.skipped_nets.entry(why.into()).or_default() += 1;
+                                let skipped = candidate.map_or(old_net, |(name, _, _)| name);
+                                report.skip(why, skipped);
                                 continue;
                             };
                             (
@@ -949,20 +1115,14 @@ pub fn prepare_route_reuse_withholding(
                 }
             };
         if kept.contains(name) {
-            *report
-                .skipped_nets
-                .entry("current_copper".into())
-                .or_default() += 1;
+            report.skip("current_copper", name);
             continue;
         }
         if withheld
             .iter()
             .any(|blamed| names.normalize(blamed) == names.normalize(name))
         {
-            *report
-                .skipped_nets
-                .entry("new_native_finding".into())
-                .or_default() += 1;
+            report.skip("new_native_finding", name);
             report.withheld_nets.push(name.to_string());
             continue;
         }
@@ -975,19 +1135,57 @@ pub fn prepare_route_reuse_withholding(
                     && old_pads.nets[old_net].terminals == net.terminals
             })
             .map(|width| (width, net));
-        let eligible_legacy =
-            match check_route_geometry(&rules, &layers, names.normalize(name), &items, legacy) {
-                Ok(count) => count,
-                Err(reason) => {
-                    *report.skipped_nets.entry(reason.into()).or_default() += 1;
-                    continue;
+        // A net under an active pair rule keeps its copper with its
+        // partner's or not at all (`PairOffer`): untouched by the change
+        // (its pads and all of its copper as they were), under the same
+        // rules as the previous project's.
+        let pair_partner = rules
+            .diff_pairs_on()
+            .then(|| rules.diff_pair_rules.get(names.normalize(name)))
+            .flatten()
+            .map(|rule| rule.partner.clone());
+        if pair_partner.is_some() {
+            let untouched = same_width_rules
+                && partial.is_none()
+                && splice.is_none()
+                && old_net == name
+                && old_pads.nets[old_net].terminals == net.terminals;
+            let offered = untouched
+                && match pairs {
+                    PairOffer::Probe => true,
+                    PairOffer::Units(units) => units.contains(names.normalize(name)),
+                };
+            if !offered {
+                if std::env::var_os("PCB_ROUTER_DEBUG").is_some() {
+                    eprintln!(
+                        "route reuse: pair net {name} not offered: same width rules {same_width_rules}, whole copper {}, no splice {}, same name {}, same pads {}, probe {}",
+                        partial.is_none(),
+                        splice.is_none(),
+                        old_net == name,
+                        old_pads.nets[old_net].terminals == net.terminals,
+                        matches!(pairs, PairOffer::Probe)
+                    );
                 }
-            };
+                report.skip("differential_pair", name);
+                continue;
+            }
+        }
+        let eligible_legacy = match check_route_geometry(
+            &rules,
+            &layers,
+            names.normalize(name),
+            &items,
+            legacy,
+            same_width_rules,
+        ) {
+            Ok(count) => count,
+            Err(reason) => {
+                report.skip(reason, name);
+                continue;
+            }
+        };
         if keepouts.blocks_any(&items, &layers) {
-            *report
-                .skipped_nets
-                .entry("copper_keepout".into())
-                .or_default() += 1;
+            report.skip("copper_keepout", name);
             report.keepout_skipped_nets.push(name.to_string());
             continue;
         }
@@ -995,6 +1193,9 @@ pub fn prepare_route_reuse_withholding(
             continue;
         };
         report.matched_nets.push(name.to_string());
+        if let Some(partner) = pair_partner {
+            offered_pairs.insert(names.normalize(name).to_string(), partner);
+        }
         if let Some(evidence) = partial {
             report.partial_nets.insert(name.to_string(), evidence);
         }
@@ -1021,7 +1222,7 @@ pub fn prepare_route_reuse_withholding(
     }
     if copied.is_empty() {
         report.reason = Some("no prior copper passed the current route reuse checks".into());
-        return Ok((None, report));
+        return Ok((None, report, offered_pairs));
     }
     // A complete same-contact replay can keep the original track sequence
     // and IDs exactly. Compare the nets that actually supplied copper:
@@ -1053,7 +1254,7 @@ pub fn prepare_route_reuse_withholding(
         );
     }
     report.status = "prepared".into();
-    Ok((Some(candidate), report))
+    Ok((Some(candidate), report, offered_pairs))
 }
 
 fn legacy_escape_width(
@@ -1090,16 +1291,60 @@ fn legacy_escape_width(
         .filter(|width| width.is_finite())
 }
 
+/// Whether the request leaves the rules a track's width answers to as
+/// the previous board's project has them: the net classes with their
+/// assignments (`net_settings`) and the board's minimums
+/// (`board.design_settings.rules`) of the two `.kicad_pro` files, and the
+/// custom rules files, the same; no net class added by the router config
+/// (`net_classes`: it is written into the result's project, so the two
+/// would differ anyway) and no clearance KiCad cannot prove.
+///
+/// The previous run wrote every width under those rules and KiCad
+/// accepted its board, so a width that is not today's class width is no
+/// reason to drop a net's copper: the necks at fine-pitch pads (0.1 mm on
+/// a 0.127 mm class), a supply's width where the route narrowed it back,
+/// a pair's width. On cynthion-hardware 102 of 329 nets have a neck, and
+/// matching today's class width alone refused them all. KiCad's check of
+/// the trial still judges every kept track (`track_width`).
+fn width_rules_unchanged(
+    source: &KiCadRouteReuseSource,
+    current_board: &Path,
+    config: &KiCadBoardRouterConfig,
+) -> bool {
+    if !config.net_classes.is_empty() || config.route_reuse_clearance_unverified {
+        return false;
+    }
+    let rules = |board: &Path| -> Option<[serde_json::Value; 2]> {
+        let project: serde_json::Value =
+            serde_json::from_slice(&fs::read(board.with_extension("kicad_pro")).ok()?).ok()?;
+        Some([
+            project.pointer("/net_settings")?.clone(),
+            project.pointer("/board/design_settings/rules")?.clone(),
+        ])
+    };
+    let custom = |board: &Path| match fs::read(board.with_extension("kicad_dru")) {
+        Ok(text) => Some(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    };
+    let (Some(before), Some(now)) = (rules(&source.path), rules(current_board)) else {
+        return false;
+    };
+    let (Some(custom_before), Some(custom_now)) = (custom(&source.path), custom(current_board))
+    else {
+        return false;
+    };
+    before == now && custom_before == custom_now
+}
+
 fn check_route_geometry(
     config: &KiCadBoardRouterConfig,
     layers: &LayerTable,
     net: &str,
     items: &[&Expr],
     legacy: Option<(f64, &PadNet)>,
+    same_width_rules: bool,
 ) -> Result<usize, &'static str> {
-    if config.diff_pairs_on() && config.diff_pair_rules.contains_key(net) {
-        return Err("differential_pair");
-    }
     if config.length_matching_on()
         && config
             .length_rules
@@ -1169,7 +1414,20 @@ fn check_route_geometry(
             if form_f64(item, "width", 1).is_ok_and(|width| width + 0.000001 < floor) {
                 return Err("incompatible_track_width");
             }
+            // A width the previous run wrote under the same rules stays
+            // (`width_rules_unchanged`), down to the narrowest track the
+            // request allows.
+            let written = same_width_rules
+                && form_f64(item, "width", 1).is_ok_and(|width| {
+                    width + 0.000001 >= config.neck_width_mm.unwrap_or(0.0)
+                        && config
+                            .project_rules
+                            .as_ref()
+                            .and_then(|rules| rules.minimums.as_ref())
+                            .is_none_or(|minimums| width + 0.000001 >= minimums.track_width_mm)
+                });
             if let Some(rule) = geometry
+                && !written
                 && !matches(item, "width", rule.trace_width_mm)
                 && !supply_width.is_some_and(|width| matches(item, "width", width))
             {
@@ -1254,6 +1512,7 @@ impl KiCadRouteReuse {
             renamed_references: BTreeMap::new(),
             partial_nets: BTreeMap::new(),
             skipped_nets: BTreeMap::new(),
+            skipped_net_names: BTreeMap::new(),
             keepout_skipped_nets: Vec::new(),
             withheld_nets: Vec::new(),
             previous_unconnected: None,
@@ -1295,7 +1554,8 @@ impl KiCadRouteReuse {
         let native = read_typed_json(report)?;
         self.baseline_schematic_parity_by_type = drc::parity_counts(&native)?;
         if self.baseline_schematic_parity_by_type.is_empty() {
-            return Ok(());
+            // What else the input's report settles at once.
+            return drc::input_refusal(&native);
         }
         let findings = self
             .baseline_schematic_parity_by_type
@@ -2078,6 +2338,187 @@ mod tests {
         assert_eq!(report.skipped_nets["unsupported_partial_topology"], 1);
     }
 
+    /// Trial 2026-12-03 (cynthion-hardware): 102 of 329 nets have a
+    /// 0.1 mm neck at a fine-pitch pad on the 0.127 mm class, written by
+    /// the previous run; matching today's class width refused them all.
+    #[test]
+    fn a_width_the_previous_run_wrote_stays_while_the_rules_are_the_same() {
+        let parts = [
+            footprint("U1", r#""Signal""#, 1.0),
+            footprint("U2", r#""Signal""#, 2.0),
+        ];
+        let segment = |width: &str| {
+            format!(
+                r#"(segment (start 1.000000 4.000000) (end 2.000000 4.000000) (width {width}) (layer "F.Cu") (net "Signal") (uuid "0d5fd0a8-1a8a-4be6-9c2f-6c1f4f3c8a10"))"#
+            )
+        };
+        let current = board(&parts);
+        let temporary = Scratch::beside(&std::env::temp_dir().join("written-width")).unwrap();
+        let path = temporary.0.join("previous.kicad_pcb");
+        let current_path = temporary.0.join("current.kicad_pcb");
+        let source = |width: &str| KiCadRouteReuseSource {
+            board: board(&[parts[0].clone(), parts[1].clone(), segment(width)]),
+            path: path.clone(),
+            sha256: "fixture".into(),
+        };
+        let config = KiCadBoardRouterConfig {
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.127,
+                clearance_mm: 0.1,
+                via_size_mm: 0.45,
+                via_drill_mm: 0.2,
+            }),
+            project_rules: Some(crate::project_rules::KiCadProjectRulesReport::default()),
+            neck_width_mm: Some(0.1),
+            ..Default::default()
+        };
+        let offered = |width: &str, config: &KiCadBoardRouterConfig| {
+            let (candidate, report) = prepare_route_reuse_for_project(
+                &source(width),
+                &current,
+                Some(&current_path),
+                config,
+            )
+            .unwrap();
+            assert_eq!(
+                candidate.is_none(),
+                report.skipped_nets.get("incompatible_track_width") == Some(&1)
+            );
+            candidate.is_some()
+        };
+        let project = |class_width: f64| {
+            format!(
+                r#"{{"board": {{"design_settings": {{"rules": {{"min_track_width": 0.1}}}}}}, "net_settings": {{"classes": [{{"name": "Default", "track_width": {class_width}}}]}}}}"#
+            )
+        };
+        // No project beside the boards: the rules cannot be compared.
+        assert!(!offered("0.1", &config));
+        fs::write(path.with_extension("kicad_pro"), project(0.127)).unwrap();
+        fs::write(current_path.with_extension("kicad_pro"), project(0.127)).unwrap();
+        // The neck, a supply's width, the class width.
+        assert!(offered("0.1", &config));
+        assert!(offered("0.25", &config));
+        assert!(offered("0.127", &config));
+        // Not under the narrowest track the request allows.
+        assert!(!offered("0.09", &config));
+        // The request changed the class: only its width is taken.
+        fs::write(current_path.with_extension("kicad_pro"), project(0.15)).unwrap();
+        assert!(!offered("0.1", &config));
+        fs::write(current_path.with_extension("kicad_pro"), project(0.127)).unwrap();
+        // Custom rules on one side only.
+        fs::write(current_path.with_extension("kicad_dru"), "(version 1)").unwrap();
+        assert!(!offered("0.1", &config));
+        fs::write(path.with_extension("kicad_dru"), "(version 1)").unwrap();
+        assert!(offered("0.1", &config));
+        // A class the router config adds.
+        let mut classes = config.clone();
+        classes.net_classes.push(crate::KiCadNetClassRequest {
+            name: "Wide".into(),
+            nets: vec!["Signal".into()],
+            track_width_mm: Some(0.2),
+            clearance_mm: None,
+            via_diameter_mm: None,
+            via_drill_mm: None,
+        });
+        assert!(!offered("0.1", &classes));
+    }
+
+    #[test]
+    fn a_pair_under_an_active_rule_is_offered_whole_or_not_at_all() {
+        // Before 2026-12-04 no net under an active pair rule was offered
+        // (`differential_pair`): a change request with diff_pairs on
+        // routed every pair anew, whatever the change.
+        let parts = |moved: bool| {
+            vec![
+                footprint("U1", r#""D_P""#, 1.0),
+                footprint("U2", r#""D_P""#, 2.0),
+                footprint("U3", r#""D_N""#, 5.0),
+                footprint("U4", r#""D_N""#, if moved { 6.5 } else { 6.0 }),
+                footprint("U5", r#""Other""#, 9.0),
+                footprint("U6", r#""Other""#, 10.0),
+            ]
+        };
+        let track = |net: &str, x: f64, id: u32| {
+            let width = if net == "Other" { 0.2 } else { 0.15 };
+            format!(
+                r#"(segment (start {x:.6} 4.000000) (end {:.6} 4.000000) (width {width}) (layer "F.Cu") (net "{net}") (uuid "0d5fd0a8-1a8a-4be6-9c2f-6c1f4f3c8a{id}"))"#,
+                x + 1.0
+            )
+        };
+        let temporary = Scratch::beside(&std::env::temp_dir().join("pair-unit")).unwrap();
+        let path = temporary.0.join("previous.kicad_pcb");
+        let current_path = temporary.0.join("current.kicad_pcb");
+        let mut previous = parts(false);
+        previous.extend([
+            track("D_P", 1.0, 10),
+            track("D_N", 5.0, 11),
+            track("Other", 9.0, 12),
+        ]);
+        let source = KiCadRouteReuseSource {
+            board: board(&previous),
+            path: path.clone(),
+            sha256: "fixture".into(),
+        };
+        let project = r#"{"board": {"design_settings": {"rules": {"min_track_width": 0.1}}}, "net_settings": {"classes": [{"name": "Default", "track_width": 0.2}]}}"#;
+        fs::write(path.with_extension("kicad_pro"), project).unwrap();
+        fs::write(current_path.with_extension("kicad_pro"), project).unwrap();
+        let rule = |partner: &str| KiCadDiffPairRule {
+            partner: partner.into(),
+            ..Default::default()
+        };
+        let config = KiCadBoardRouterConfig {
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.2,
+                clearance_mm: 0.1,
+                via_size_mm: 0.45,
+                via_drill_mm: 0.2,
+            }),
+            project_rules: Some(crate::project_rules::KiCadProjectRulesReport::default()),
+            diff_pairs: Some(true),
+            diff_pair_rules: [("D_P".into(), rule("D_N")), ("D_N".into(), rule("D_P"))].into(),
+            ..Default::default()
+        };
+        let offered = |moved: bool, config: &KiCadBoardRouterConfig| {
+            let (_, report) = prepare_route_reuse_for_project(
+                &source,
+                &board(&parts(moved)),
+                Some(&current_path),
+                config,
+            )
+            .unwrap();
+            (
+                report.matched_nets.clone(),
+                report.skipped_nets.get("differential_pair").copied(),
+            )
+        };
+        let all = (vec!["D_N".to_string(), "D_P".into(), "Other".into()], None);
+        let sorted = |(mut nets, skipped): (Vec<String>, Option<usize>)| {
+            nets.sort();
+            (nets, skipped)
+        };
+        // The previous run's report is missing, or says it routed the
+        // pairs net by net: their copper is not a pair's.
+        let single = (vec!["Other".to_string()], Some(2));
+        assert_eq!(sorted(offered(false, &config)), single);
+        let report = path.with_file_name("board-router.json");
+        fs::write(&report, r#"{"diff_pairs": {"on": false}}"#).unwrap();
+        assert_eq!(sorted(offered(false, &config)), single);
+        // It routed them as pairs and the change touches neither net:
+        // both are offered, at the pair's width.
+        fs::write(&report, r#"{"diff_pairs": {"on": true}}"#).unwrap();
+        assert_eq!(sorted(offered(false, &config)), all);
+        // A pad of D_N moved: neither net of the pair is offered.
+        assert_eq!(sorted(offered(true, &config)), single);
+        // The request changed the rules: the pair is routed anew.
+        fs::write(current_path.with_extension("kicad_dru"), "(version 1)").unwrap();
+        assert_eq!(sorted(offered(false, &config)), single);
+        fs::remove_file(current_path.with_extension("kicad_dru")).unwrap();
+        // With diff_pairs off the nets are ordinary nets.
+        let mut off = config.clone();
+        off.diff_pairs = Some(false);
+        assert_eq!(sorted(offered(false, &off)), all);
+    }
+
     #[test]
     fn legacy_protected_width_needs_its_geometry_identity_and_same_current_rules() {
         let parts = [
@@ -2274,6 +2715,54 @@ mod tests {
         let (candidate, report) = prepare_route_reuse(&previous, &current, &wider).unwrap();
         assert!(candidate.is_none());
         assert_eq!(report.skipped_nets["incompatible_track_width"], 1);
+        // The log names the nets and what the request can do (the
+        // 2026-12-03 trial read "not offered: incompatible_track_width
+        // 102" and nothing else).
+        let names = &report.skipped_net_names["incompatible_track_width"];
+        assert_eq!(names.len(), 1);
+        let line = report.not_offered_summary(4);
+        assert!(
+            line.contains(&format!(
+                "incompatible_track_width 1 ({}): a track's width is not the net's class or supply width now; to keep these, leave the width rules",
+                names[0]
+            )),
+            "{line}"
+        );
+        let mut many = report.clone();
+        many.skipped_nets.insert("copper_keepout".into(), 6);
+        many.skipped_net_names.insert(
+            "copper_keepout".into(),
+            ["A", "B", "C", "D", "E", "F"].map(String::from).to_vec(),
+        );
+        assert!(
+            many.not_offered_summary(4).contains(
+                "copper_keepout 6 (A, B, C, D and 2 more): their prior copper enters a keepout"
+            ),
+            "{}",
+            many.not_offered_summary(4)
+        );
+        // Every reason the preparation gives has its own advice.
+        for reason in [
+            "incompatible_track_width",
+            "incompatible_track_layer",
+            "incompatible_via_geometry",
+            "layer_geometry_rule",
+            "differential_pair",
+            "length_or_skew_rule",
+            "current_copper",
+            "new_native_finding",
+            "copper_keepout",
+            "changed_terminals",
+            "changed_pad_contacts",
+            "merged_prior_nets",
+            "unsupported_partial_topology",
+            "partial_candidate_limit",
+            "ambiguous_current_terminals",
+            "ambiguous_or_insufficient_prior_terminals",
+            "no_prior_terminals",
+        ] {
+            assert_ne!(not_offered_advice(reason), "routed anew", "{reason}");
+        }
     }
 
     #[test]

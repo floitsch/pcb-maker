@@ -48,6 +48,10 @@ pub struct KiCadWalledPad {
     /// (type and description), set apart by the verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<String>,
+    /// Whether the footprint declares the pad and the pads that wall it
+    /// (`graphics` of kind `pad <number>`) one net tie group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tie_declared: bool,
 }
 
 /// The walled pads of a written board (`pcb`) under `config`, each with the
@@ -57,7 +61,9 @@ pub fn walled_pads_of(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
 ) -> Result<Vec<KiCadWalledPad>, String> {
-    if config.walled_pad_exits == Some(false) || !has_footprint_copper(pcb) {
+    if config.walled_pad_exits == Some(false)
+        || !(has_footprint_copper(pcb) || has_touching_pads(pcb))
+    {
         return Ok(Vec::new());
     }
     // The pads as the lowering met them: without the routed copper, which
@@ -108,6 +114,7 @@ pub fn walled_pads_of(
                 crossings,
                 touching: walled.touching,
                 findings: Vec::new(),
+                tie_declared: walled.tie_declared,
             }
         })
         .collect())
@@ -145,6 +152,55 @@ fn has_footprint_copper(pcb: &Expr) -> bool {
 
 /// A written track, arc or via: its uuid, net name, copper layers and
 /// points (a track's ends, an arc's start, middle and end, a via's centre).
+/// Whether a footprint of `pcb` may have two pads of different nets whose
+/// copper touches (lower/own_copper.rs, `OwnCopper::mates`): a declared
+/// net tie, or two such pads whose boxes (their sizes about their places,
+/// turned by quarter turns; the larger side both ways at another angle)
+/// meet. A cheap test before the board is lowered again.
+fn has_touching_pads(pcb: &Expr) -> bool {
+    let codes = net_codes(pcb);
+    pcb.children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+        .any(|footprint| {
+            if footprint.child("net_tie_pad_groups").is_some() {
+                return true;
+            }
+            let turn = form_at(footprint).map_or(0.0, |at| at[2]);
+            let boxes: Vec<(&str, [f64; 2], [f64; 2])> = footprint
+                .children()
+                .iter()
+                .filter(|child| child.head() == Some("pad"))
+                .filter_map(|pad| {
+                    let net = item_net(pad, &codes)?;
+                    let at = form_at(pad).ok()?;
+                    let width = form_f64(pad, "size", 1).ok()?;
+                    let height = form_f64(pad, "size", 2).unwrap_or(width);
+                    let quarter = (at[2] - turn).rem_euclid(180.0);
+                    let half = if quarter.abs() < 1.0e-6 {
+                        [width / 2.0, height / 2.0]
+                    } else if (quarter - 90.0).abs() < 1.0e-6 {
+                        [height / 2.0, width / 2.0]
+                    } else {
+                        [width.max(height) / 2.0; 2]
+                    };
+                    Some((net, [at[0], at[1]], half))
+                })
+                .collect();
+            boxes.iter().enumerate().any(|(index, (net, at, half))| {
+                boxes[index + 1..]
+                    .iter()
+                    .any(|(other, other_at, other_half)| {
+                        net != other
+                            && (0..2).all(|axis| {
+                                (at[axis] - other_at[axis]).abs()
+                                    <= half[axis] + other_half[axis] + 1.0e-6
+                            })
+                    })
+            })
+        })
+}
+
 struct RoutedItem {
     uuid: String,
     net: String,
@@ -162,7 +218,9 @@ fn routed_copper(pcb: &Expr, layers: &LayerTable) -> Vec<RoutedItem> {
         if !matches!(head, Some("segment" | "arc" | "via")) {
             continue;
         }
-        let Some(uuid) = form_atom(item, "uuid", 1).map(|uuid| uuid.trim_matches('"').to_string())
+        let Some(uuid) = form_atom(item, "uuid", 1)
+            .or_else(|| form_atom(item, "tstamp", 1))
+            .map(|uuid| uuid.trim_matches('"').to_string())
         else {
             continue;
         };

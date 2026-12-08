@@ -144,6 +144,14 @@ pub(super) fn apply_places(
     let mut pinned = Vec::new();
     let mut used = BTreeMap::new();
     let mut exact: BTreeMap<usize, (usize, bool)> = BTreeMap::new();
+    // The outline is the board's or the request's own, not one still to be
+    // sized from the parts.
+    let sized = problem.outline.len() >= 3
+        && bounds.iter().all(|value| value.is_finite())
+        && !constraints
+            .outline
+            .as_ref()
+            .is_some_and(KiCadOutlineConstraint::automatic);
     for entry in &constraints.place {
         let index = parts.instance(&entry.part, entry.uuid.as_deref(), &mut used)?;
         match (&entry.at, entry.x, entry.y) {
@@ -160,6 +168,9 @@ pub(super) fn apply_places(
             }
             (None, Some(x), Some(y)) => {
                 let pose = exact_pose(entry, [x, y], bounds, problem.poses[index].angle)?;
+                if let Some(refusal) = off_board(problem, index, entry, pose, bounds, sized) {
+                    return Err(refusal);
+                }
                 let explicit = entry.angle.is_some();
                 if let Some((kept_index, previous_explicit)) = exact.get_mut(&index) {
                     let previous = problem.poses[index];
@@ -208,6 +219,73 @@ pub(super) fn apply_places(
         }
     }
     Ok(pinned)
+}
+
+/// Why an exact `place` cannot be meant: the part's body would lie wholly
+/// outside the outline's box. `x`/`y` count from the outline's top-left
+/// corner unless `"origin": "absolute"`, and `describe-kicad-board` prints
+/// absolute positions: a position read there and given without the origin
+/// lands off the board by the corner's offset (trial 2026-12-03: J2 21 mm
+/// off, accepted, and reported after the run as a missed `edge`). `sized`:
+/// the outline is known (`apply_places`).
+fn off_board(
+    problem: &core::Problem,
+    index: usize,
+    entry: &KiCadPlaceConstraint,
+    pose: core::Pose,
+    bounds: [f64; 4],
+    sized: bool,
+) -> Option<String> {
+    if !sized {
+        return None;
+    }
+    let component = &problem.components[index];
+    let outside = |pose: core::Pose| {
+        let center = component.center(pose);
+        let half = component.half_extent(pose.angle);
+        center[0] + half[0] < bounds[0]
+            || center[0] - half[0] > bounds[2]
+            || center[1] + half[1] < bounds[1]
+            || center[1] - half[1] > bounds[3]
+    };
+    if !outside(pose) {
+        return None;
+    }
+    let absolute = entry.origin.as_deref() == Some("absolute");
+    let (x, y) = (entry.x.unwrap_or(0.0), entry.y.unwrap_or(0.0));
+    let other = if absolute {
+        core::Pose {
+            position: [bounds[0] + x, bounds[1] + y],
+            ..pose
+        }
+    } else {
+        core::Pose {
+            position: [x, y],
+            ..pose
+        }
+    };
+    let hint = match (absolute, outside(other)) {
+        (false, false) => {
+            "; the same numbers are on the board with \"origin\": \"absolute\" (describe-kicad-board prints absolute positions)"
+        }
+        (true, false) => "; the same numbers are on the board without \"origin\": \"absolute\"",
+        _ => "",
+    };
+    Some(format!(
+        "place {}: x {x}, y {y} ({}) puts the part off the board, at ({:.2}, {:.2}) mm in board coordinates; the outline's box is x {:.2} to {:.2}, y {:.2} to {:.2} mm{hint}",
+        entry.part,
+        if absolute {
+            "\"origin\": \"absolute\": board coordinates"
+        } else {
+            "counted from the outline's top-left corner, the default"
+        },
+        pose.position[0],
+        pose.position[1],
+        bounds[0],
+        bounds[2],
+        bounds[1],
+        bounds[3],
+    ))
 }
 
 /// A part put somewhere in words (`at`): an edge, a corner (two edges), or

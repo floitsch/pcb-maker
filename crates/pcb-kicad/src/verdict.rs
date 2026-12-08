@@ -39,6 +39,8 @@ mod hatched_neck;
 mod held_geometry;
 pub use held_geometry::{KiCadHeldPad, KiCadHeldPadShort};
 mod invalid_padstack;
+mod long_chains;
+pub(crate) use long_chains::LINE as LONG_CHAIN_LINE;
 mod mask_opening;
 mod outlines;
 mod parity;
@@ -370,7 +372,7 @@ pub fn route_candidate_ranker(
         let mut checks = 0;
         let reference = baseline.get_or_init(|| {
             let board = reference.as_ref()?;
-            let cap = Instant::now() + Duration::from_secs(20);
+            let cap = Instant::now() + pcb_router::router::safety_cap(Duration::from_secs(20));
             let deadline = deadline.map_or(cap, |deadline| deadline.min(cap));
             if Instant::now() >= deadline {
                 return None;
@@ -1581,6 +1583,18 @@ impl KiCadRouteReuseOutcome {
     }
 }
 
+/// The start of the line of a request with `--reuse-routes` whose
+/// previous board was not continued.
+pub const REUSE_REFUSED: &str = "--reuse-routes: not continued";
+
+/// That line: what happened and what the attempt cost first (a printed
+/// line is cut at `NEXT_LINE_CHARS`), then why.
+pub fn reuse_refused_line(reason: &str, work_seconds: f64) -> String {
+    format!(
+        "{REUSE_REFUSED} ({work_seconds:.0} s of work lost, every part and track is new): {reason} (route_reuse.incremental)"
+    )
+}
+
 /// Environment variables that change what a run does or reports (the
 /// router's seed and switches, KiCad's check and its repairs, the budgets'
 /// guards), echoed into the verdict when set.
@@ -1758,6 +1772,9 @@ pub struct KiCadRunFacts {
     /// A layout's parts inside the pads of a footprint without a
     /// courtyard, `(part, host)` (`courtless::parts_inside`).
     pub inside_courtless: Vec<(String, String)>,
+    /// A layout's differential pairs through series parts whose two
+    /// ends lie far apart (`long_chains::long_chains`).
+    pub long_pair_chains: Vec<long_chains::LongChain>,
     /// The differential pairs among the routed nets by KiCad's naming
     /// (`project_rules::diff_pair_of`, both nets routed), positive net
     /// first: what a run with `diff_pairs` off leaves as ordinary nets.
@@ -1801,6 +1818,8 @@ pub struct KiCadRunFacts {
     /// The placement's race over skeletons (board-placer.json's
     /// `skeleton_race`), when the placer ran with it on.
     pub skeleton_race: Option<crate::board_placer::KiCadSkeletonRaceReport>,
+    /// The outline the tool sized (board-placer.json's `sized_outline`).
+    pub sized_outline: Option<crate::KiCadSizedOutline>,
     /// The router file's values below the project's minimum that the run
     /// allowed, with what became of them.
     pub rule_overrides: Vec<crate::run_diagnosis::KiCadOverrideOutcome>,
@@ -2392,7 +2411,11 @@ fn closed_pads(facts: &KiCadRunFacts) -> Vec<KiCadClosedPadsNote> {
                 .filter(|net| open.contains(net.trim_start_matches('/')))
                 .cloned()
                 .collect(),
-            why: crate::board_router::CLOSED_PADS_WHY.into(),
+            why: if closed.why.is_empty() {
+                crate::board_router::CLOSED_PADS_WHY.into()
+            } else {
+                closed.why.clone()
+            },
         })
         .collect()
 }
@@ -2437,11 +2460,31 @@ fn via_in_pad_actions(facts: &KiCadRunFacts) -> Vec<String> {
         if nets.is_empty() {
             continue;
         }
+        // Where no via size fits either, the opt-in cannot work: say what
+        // closes the pads and what can change.
+        if !closed.no_via_fits.is_empty() {
+            actions.push(format!(
+                "{} ({}): pads {} have no way out between the footprint's own pads at their nets' narrowest track and clearance, and no via size keeps its clearances inside them, so via_in_pad cannot open them; open there: {}. A narrower track or clearance for those nets (net_classes) or another footprint opens them",
+                closed.part,
+                closed.footprint,
+                closed.no_via_fits.join(", "),
+                nets.iter().map(|net| net.as_str()).collect::<Vec<_>>().join(", "),
+            ));
+            if closed.no_via_fits.len() == closed.pads.len() {
+                continue;
+            }
+        }
         actions.push(format!(
             "{} ({}): pads {} have no way out but a via in the pad (no track passes between the pads around them), and no via may go into its pads; open there: {}. If the fab fills and caps vias in pads (via-in-pad, IPC-4761 type VII: JLCPCB, PCBWay and Eurocircuits make it at extra cost), add \"via_in_pad\": [\"{}\"] to the router config (or give the designer's board with --reference when it has vias in those pads): the router then puts a filled and capped via in each such pad",
             closed.part,
             closed.footprint,
-            closed.pads.join(", "),
+            closed
+                .pads
+                .iter()
+                .filter(|pad| !closed.no_via_fits.contains(pad))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
             nets.iter().map(|net| net.as_str()).collect::<Vec<_>>().join(", "),
             closed.part
         ));
@@ -2894,6 +2937,7 @@ impl KiCadRunFacts {
             pin_rows_missed: None,
             pairs_by_name: Vec::new(),
             inside_courtless: Vec::new(),
+            long_pair_chains: Vec::new(),
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -2905,6 +2949,7 @@ impl KiCadRunFacts {
             corridors: None,
             race: None,
             skeleton_race: None,
+            sized_outline: None,
             rule_overrides: Vec::new(),
             bus_groups: None,
             panel_copies: None,
@@ -3103,26 +3148,28 @@ pub struct KiCadVerdict {
     /// work nor its load (trial 5: three runs waited 5 minutes each, and
     /// nothing in the verdict said so).
     pub ledger_wait_seconds: f64,
-    /// `work_seconds` over `wall_seconds`: about 1 where the work rates
-    /// fit the machine (they are measured at the start unless pinned),
-    /// lower where the wall clock ran ahead of the work (load, KiCad's
-    /// checks beyond their model, a pinned rate faster than the machine,
-    /// the waits in the memory ledger: `ledger_wait_seconds`).
+    /// `work_seconds` over `wall_seconds`: about 1 on an idle machine as
+    /// fast as the reference (the work rates are the reference's unless
+    /// pinned), lower where the wall clock ran ahead of the work (a
+    /// slower machine, load, KiCad's checks beyond their model, the waits
+    /// in the memory ledger: `ledger_wait_seconds`).
     pub work_wall_ratio: Option<f64>,
     /// The search expansions a second of work stood for (`work_rate`).
     pub work_rate: f64,
     /// The placement units a second of work stood for.
     pub placer_work_rate: f64,
-    /// Where the rates came from: `measured` (the start-up calibration),
-    /// `PCB_WORK_RATE`, `config` (the router settings `work_rate`,
-    /// `placer_work_rate`) or `reference` (none calibrated).
+    /// Where the rates came from: `reference` (the default: the same
+    /// work for a budget on every machine and under any load),
+    /// `PCB_WORK_RATE` or `config` (the router settings `work_rate`,
+    /// `placer_work_rate`).
     pub work_rate_source: String,
-    /// What the start-up calibration measured, also beside a pinned rate.
+    /// What this machine measured at the start (its speed: reported, and
+    /// used for the wall-clock guards' stretch only).
     pub work_rate_measured: Option<f64>,
     pub placer_work_rate_measured: Option<f64>,
-    /// How many times the wall-clock guards stretched for pinned rates
-    /// faster than the machine measured (`KiCadWorkRate::wall_stretch`; 1
-    /// with the rates measured).
+    /// How many times the wall-clock guards stretched for rates faster
+    /// than the machine measured (`KiCadWorkRate::wall_stretch`; 1 on a
+    /// machine as fast as the rates).
     pub wall_stretch: f64,
     /// Where the results are: `project`, `board`, `drc`, `report`, ...
     pub outputs: BTreeMap<String, String>,
@@ -3320,6 +3367,14 @@ pub struct KiCadVerdict {
     /// when the race was off or the board a panel).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skeleton_race: Option<String>,
+    /// Placements and layouts of a project whose outline the tool sized
+    /// (`"outline": {}`): the size, the size the parts' area gives, what
+    /// raised or enlarged it, how full it is, the smallest outline the
+    /// room's estimate allows, the `outline` entry that pins it (`pin`),
+    /// and all of it in one line (`summary`). The size is the project's:
+    /// the same in a place check and a layout, at every seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sized_outline: Option<crate::KiCadSizedOutline>,
     /// The router file's values below the project's minimum that the run
     /// routed with (`allow_below_project_minimum`), each with the value
     /// requested, the project's minimum and its source, the value routed
@@ -3844,6 +3899,21 @@ fn next_actions(
     {
         actions.push(format!("--reuse-routes: {decision}"));
     }
+    // A board laid out from nothing although the request continued a
+    // previous one: that it was refused, why, and what the attempt cost,
+    // among the first lines (`next_lines::rank`). Every part and track of
+    // the returned board is new, and nothing else on stdout says so.
+    if let Some(plan) = facts
+        .route_reuse
+        .as_ref()
+        .and_then(|reuse| reuse.incremental.as_ref())
+        .filter(|plan| matches!(plan.status.as_str(), "fallback" | "skipped"))
+    {
+        actions.push(reuse_refused_line(
+            plan.reason.as_deref().unwrap_or("no reason recorded"),
+            plan.work_seconds,
+        ));
+    }
     // A continued board names the parts that are not where the previous
     // board has them, the farthest first, each with why.
     if let Some(line) = facts
@@ -3854,7 +3924,7 @@ fn next_actions(
     {
         actions.push(line);
     }
-    // A search at under half the reference's rate whose first route took
+    // A search pinned under half the reference's rate whose first route took
     // the whole budget (no move, no final ladder ran): the rate decided
     // the open connections, and its action comes before them (trial 5's
     // SmartSpin2k: 475 unconnected at 0.39 of the reference's rate, 51 at
@@ -4299,6 +4369,10 @@ fn next_actions(
     actions.extend(skeleton_budget_action(facts));
     actions.extend(pairs_line(facts, &actions));
     actions.extend(courtless::action(&facts.inside_courtless));
+    actions.extend(long_chains::action(
+        &facts.long_pair_chains,
+        &facts.fixed_parts,
+    ));
     actions.extend(
         facts
             .decoupling
@@ -5980,50 +6054,47 @@ pub fn custom_rules_line(
 }
 
 /// The next action an outline suggestion makes: the size to try, and why.
-/// A layout whose placement left parts without a place at the rates it
-/// measured: what the place check differs in. `place-kicad-board` places
-/// as the layout does (`placement_check_config`) at the reference's rates
-/// unless told otherwise; at the layout's rates it repeats the layout's
-/// placement (the OpenESC panel: the check placed every part, the layout,
-/// at 0.84 of the reference's placer rate and with the escape demand
-/// measured, left 8 without a place).
+/// A layout whose placement left parts without a place at work rates
+/// other than the reference's (`PCB_WORK_RATE`, the router settings
+/// `work_rate` and `placer_work_rate`: an experiment's): what the default
+/// differs in. On a board this full the rates decide which parts find a
+/// place (the OpenESC panel: every part placed at the reference's rates,
+/// 8 without a place at 0.84 of its placer rate).
 fn placement_rates_action(command: &str, rate: &crate::work_rate::KiCadWorkRate) -> Option<String> {
-    if !command.starts_with("layout") || rate.source != "measured" {
+    if !command.starts_with("layout") || rate.source == "reference" {
         return None;
     }
     Some(format!(
-        "this layout placed at the work rates measured at its start ({:.4e} expansions/s, {:.4e} placer units/s; {:.2} and {:.2} of the reference's): on a board this full the rates decide which parts find a place; place-kicad-board places as the layout does but at the reference's rates by default, and PCB_WORK_RATE={:.4e},{:.4e} repeats this placement, with place-kicad-board (the same layout config) or with the layout",
+        "this layout placed at the work rates {} set ({:.4e} expansions/s, {:.4e} placer units/s; {:.2} and {:.2} of the reference's): on a board this full the rates decide which parts find a place; without that setting the layout and place-kicad-board place at the reference's rates",
+        rate.source,
         rate.expansions_per_second,
         rate.placer_work_per_second,
         rate.expansions_per_second / pcb_router::router::REFERENCE_EXPANSIONS_PER_SECOND,
         rate.placer_work_per_second / pcb_placer::REFERENCE_WORK_PER_SECOND,
-        rate.expansions_per_second,
-        rate.placer_work_per_second,
     ))
 }
 
-/// A route or layout that left connections open at measured work rates
-/// under half the reference's (a loaded machine): its budget of seconds
-/// of work bought that share of the search the benchmarks' runs (pinned
-/// at the reference's rates) make, which the agent cannot tell from the
-/// result. Trial 4's Quanta75 layout measured 0.37 of the reference at
-/// load 30 and left 3 open where the nightly left 4 at full rates.
+/// A route or layout that left connections open at a search rate pinned
+/// under half the reference's (`PCB_WORK_RATE`, the router setting
+/// `work_rate`): its budget of seconds of work bought that share of the
+/// search a default run makes, which the agent cannot tell from the
+/// result. (Until 2026-12-03 the rates were measured at the start: trial
+/// 4's Quanta75 layout measured 0.37 of the reference at load 30 and left
+/// 3 open where the nightly left 4 at full rates.)
 fn search_rate_action(command: &str, rate: &crate::work_rate::KiCadWorkRate) -> Option<String> {
     let share = rate.expansions_per_second / pcb_router::router::REFERENCE_EXPANSIONS_PER_SECOND;
     if !(command.starts_with("layout") || command.starts_with("route"))
-        || rate.source != "measured"
+        || rate.source == "reference"
         || share >= 0.5
     {
         return None;
     }
     Some(format!(
-        "this run searched at {:.2} of the reference's rate ({:.4e} expansions/s measured at its start: a loaded machine), so its seconds of work bought {:.0} % of the search the benchmarks' runs make; rerun on an idle machine, or pin the reference's rates (PCB_WORK_RATE={:.4e},{:.4e}: the same work, about {:.1} times the wall here) before changing the design",
+        "this run searched at {:.2} of the reference's rate ({:.4e} expansions/s, set by {}), so its seconds of work bought {:.0} % of the search a default run makes; rerun without that setting (the reference's rates: the same board on any machine and under any load) before changing the design",
         share,
         rate.expansions_per_second,
+        rate.source,
         share * 100.0,
-        pcb_router::router::REFERENCE_EXPANSIONS_PER_SECOND,
-        pcb_placer::REFERENCE_WORK_PER_SECOND,
-        1.0 / share.max(1.0e-9),
     ))
 }
 
@@ -6151,7 +6222,8 @@ fn room_action_beside(
 /// The verdict of a finished run.
 /// The walled pad (`KiCadRunFacts::walled_pads`, by index) whose forced
 /// finding `finding` is: exactly two items, one a copper graphic of no net
-/// of the pad's footprint that the pad's corridors cut (by uuid), the other
+/// of the pad's footprint that the pad's corridors cut (by uuid) or a pad
+/// of that footprint they cut (a net tie's other pad, kind `pad <number>`), the other
 /// a track or via of the written board that runs in those corridors (by
 /// uuid). Any other contact with the graphic (another net's track, a track
 /// of the pad's net away from the corridors) is no walled pad's.
@@ -6162,12 +6234,14 @@ pub fn walled_pad_finding(finding: &DrcFinding, pads: &[crate::KiCadWalledPad]) 
     pads.iter().position(|pad| {
         let graphic = |index: usize| {
             let description = &finding.item_descriptions[index];
-            description.contains("[<no net>]")
+            let of_pad = description.starts_with("Pad ");
+            (of_pad || description.contains("[<no net>]"))
                 && item_footprint(description) == Some(pad.part.as_str())
                 && finding.items[index].uuid.as_ref().is_some_and(|uuid| {
-                    pad.graphics
-                        .iter()
-                        .any(|graphic| graphic.uuid.as_ref() == Some(uuid))
+                    pad.graphics.iter().any(|graphic| {
+                        graphic.kind.starts_with("pad ") == of_pad
+                            && graphic.uuid.as_ref() == Some(uuid)
+                    })
                 })
         };
         let crossing = |index: usize| {
@@ -6271,7 +6345,27 @@ pub fn walled_pads_actions(pads: &[crate::KiCadWalledPad]) -> Vec<String> {
                     .join(", "),
                 graphics.into_iter().collect::<Vec<_>>().join(" and "),
                 layers.into_iter().collect::<Vec<_>>().join(" and "),
-                walled_pad_choices(part, &touching)
+                if own.iter().any(|pad| {
+                    pad.graphics
+                        .iter()
+                        .any(|graphic| graphic.kind.starts_with("pad "))
+                }) {
+                    // One group per walled pad: itself and the pads that
+                    // wall it.
+                    let mut groups: Vec<String> = Vec::new();
+                    for pad in &own {
+                        let mut group: Vec<&str> =
+                            pad.touching.iter().map(String::as_str).collect();
+                        group.sort_by(|a, b| crate::canonical_order::natural_cmp(a, b));
+                        let group = group.join(",");
+                        if !groups.contains(&group) {
+                            groups.push(group);
+                        }
+                    }
+                    tied_pad_choices(part, &groups, own.iter().all(|pad| pad.tie_declared))
+                } else {
+                    walled_pad_choices(part, &touching)
+                }
             )
         })
         .collect()
@@ -6332,6 +6426,26 @@ fn walled_pad_choices(part: &str, touching: &[&str]) -> String {
     };
     format!(
         "the footprint draws copper of no net over those pads, so no track reaches them without touching that copper; these findings do not count here (verdict.walled_pads). Either accept them as forced by the footprint (KiCad's own DRC keeps reporting them: exclude them in its DRC dialog), or rework the footprint: {rework}; `walled_pad_exits: false` in the router config leaves such pads unwired instead"
+    )
+}
+
+/// The ways on for pads that another net's pad of their footprint walls
+/// (`groups`: each walled pad with the pads that wall it, `1,2`), a
+/// declared net tie or not.
+fn tied_pad_choices(part: &str, groups: &[String], declared: bool) -> String {
+    let rework = if declared {
+        format!(
+            "{part} declares them net ties, so a track of the inner pad's net that crosses the outer pad is allowed, but kicad-cli 10.0.8 reports it as shorting_items against a rounded-rectangle pad at random (differently from run to run on one file, never against a rectangular pad), and as clearance where the track turns within the outer pad's clearance: accept the findings (exclude them in KiCad's DRC dialog) or make the outer pad a rectangle in the footprint"
+        )
+    } else {
+        let quoted: Vec<String> = groups.iter().map(|group| format!("\"{group}\"")).collect();
+        let quoted = quoted.join(" ");
+        format!(
+            "either accept them as forced by the footprint, or declare the tie: Net tie pad groups {quoted} in the footprint's properties ((net_tie_pad_groups {quoted}) in the board file), with which KiCad allows those pads' nets to touch there"
+        )
+    };
+    format!(
+        "the footprint lays those pads inside another net's pad of its own, so no track reaches them without crossing that pad; these findings do not count here (verdict.walled_pads). {rework}; `walled_pad_exits: false` in the router config leaves such pads unwired instead"
     )
 }
 
@@ -6697,6 +6811,7 @@ pub(crate) fn judge_at(
             .skeleton_race
             .as_ref()
             .map(|race| race.summary.clone()),
+        sized_outline: facts.sized_outline.clone(),
         bus_groups: facts.bus_groups.clone(),
         panel_copies: facts.panel_copies.clone(),
         sub_boards: facts.sub_boards.clone(),
@@ -6864,6 +6979,7 @@ pub fn route_facts(
         facts.board_outlines = outlines::of_board(&board, report.as_ref());
         if command == "layout-kicad-board" {
             facts.inside_courtless = courtless::parts_inside(&board);
+            facts.long_pair_chains = long_chains::long_chains(&board);
         }
         facts.outline_waists = outlines::waists_of_board(&board, report.as_ref());
         let project_exists = project.is_file();
@@ -7169,6 +7285,7 @@ mod tests {
                 },
             )]),
             skipped_nets: BTreeMap::new(),
+            skipped_net_names: BTreeMap::new(),
             keepout_skipped_nets: vec!["STP_RX".into()],
             withheld_nets: Vec::new(),
             previous_unconnected: None,
@@ -9007,6 +9124,51 @@ mod tests {
     }
 
     #[test]
+    fn closed_pads_no_via_fits_in_are_not_offered_via_in_pad() {
+        // Trial 2026-12-03: the opt-in was offered for pads no via size
+        // fits in; that run returned the same board.
+        let report = crate::KiCadViaInPadReport {
+            closed: vec![crate::KiCadClosedPads {
+                part: "SW9".into(),
+                footprint: "t:SW_Small".into(),
+                pads: vec!["1 (COL)".into()],
+                nets: vec!["COL".into()],
+                why: crate::board_router::CLOSED_PADS_NO_VIA_WHY.into(),
+                no_via_fits: vec!["1 (COL)".into()],
+            }],
+            ..Default::default()
+        };
+        let mut unconnected_nets = BTreeMap::new();
+        unconnected_nets.insert("/COL".to_string(), 1);
+        let mut facts = routed(DrcTally {
+            unconnected: 1,
+            unconnected_nets,
+            ..Default::default()
+        });
+        facts.vias_in_pads = Some(report);
+        let verdict = judge(&facts);
+        let action = verdict
+            .next_actions
+            .iter()
+            .find(|action| action.starts_with("SW9 ("))
+            .expect("what closes the pads");
+        assert!(action.contains("via_in_pad cannot open them"), "{action}");
+        assert!(
+            !verdict
+                .next_actions
+                .iter()
+                .any(|action| action.contains("\"via_in_pad\":")),
+            "{:?}",
+            verdict.next_actions
+        );
+        assert!(
+            verdict.closed_pads[0]
+                .why
+                .starts_with("no track leaves, no via fits")
+        );
+    }
+
+    #[test]
     fn open_bga_balls_without_a_via_in_pad_name_the_opt_in() {
         let report = crate::KiCadViaInPadReport {
             closed: vec![crate::KiCadClosedPads {
@@ -9320,29 +9482,30 @@ mod tests {
 
     #[test]
     fn a_layout_without_a_place_for_its_parts_says_the_rates_it_placed_at() {
-        let measured = crate::work_rate::KiCadWorkRate {
+        let pinned = crate::work_rate::KiCadWorkRate {
             expansions_per_second: 2.4041e6,
             placer_work_per_second: 1.2539e8,
-            source: "measured".into(),
+            source: "PCB_WORK_RATE".into(),
             measured: None,
         };
-        let action = placement_rates_action("layout-kicad-board", &measured).unwrap();
+        let action = placement_rates_action("layout-kicad-board", &pinned).unwrap();
         assert!(
-            action.contains("PCB_WORK_RATE=2.4041e6,1.2539e8 repeats this placement"),
+            action.contains("the work rates PCB_WORK_RATE set (2.4041e6 expansions/s"),
             "{action}"
         );
         assert!(
             action.contains("0.76 and 0.84 of the reference's"),
             "{action}"
         );
-        // Pinned rates repeat by themselves, and a placement is the check.
-        let pinned = crate::work_rate::KiCadWorkRate {
-            source: "PCB_WORK_RATE".into(),
-            ..measured.clone()
-        };
-        assert_eq!(placement_rates_action("layout-kicad-board", &pinned), None);
-        assert_eq!(search_rate_action("layout-kicad-board", &pinned), None);
-        assert_eq!(placement_rates_action("place-kicad-board", &measured), None);
+        // The default says nothing, whatever the machine measured, and a
+        // placement is the check.
+        let reference = crate::work_rate::KiCadWorkRate::reference();
+        assert_eq!(
+            placement_rates_action("layout-kicad-board", &reference),
+            None
+        );
+        assert_eq!(search_rate_action("layout-kicad-board", &reference), None);
+        assert_eq!(placement_rates_action("place-kicad-board", &pinned), None);
     }
 
     #[test]
@@ -9684,7 +9847,7 @@ mod tests {
         let slow = crate::work_rate::KiCadWorkRate {
             expansions_per_second: 1.1644e6,
             placer_work_per_second: 4.8911e7,
-            source: "measured".into(),
+            source: "PCB_WORK_RATE".into(),
             measured: None,
         };
         let action = search_rate_action("layout-kicad-board", &slow).unwrap();
@@ -9692,10 +9855,7 @@ mod tests {
             action.contains("searched at 0.37 of the reference's rate"),
             "{action}"
         );
-        assert!(
-            action.contains("PCB_WORK_RATE=3.1500e6,1.5000e8"),
-            "{action}"
-        );
+        assert!(action.contains("set by PCB_WORK_RATE"), "{action}");
         assert!(search_rate_action("route-kicad-board", &slow).is_some());
         // Near the reference, or a placement: nothing to say.
         let near = crate::work_rate::KiCadWorkRate {
@@ -9778,7 +9938,7 @@ mod tests {
         let slow = crate::work_rate::KiCadWorkRate {
             expansions_per_second: 1.2193e6,
             placer_work_per_second: 6.4965e7,
-            source: "measured".into(),
+            source: "config".into(),
             measured: None,
         };
         let mut facts = open_layout();
@@ -9967,6 +10127,7 @@ mod tests {
             capacitor_median_mm: Some(6.94),
             capacitors_within_3mm: Some(share),
             worst_capacitors: vec![vec![], vec!["C4".into(), "C9".into()], vec!["C5".into()]],
+            rail_names_only: false,
         };
         facts.decoupling = Some(decoupling(0.071));
         let verdict = judge(&facts);
@@ -11555,6 +11716,7 @@ mod tests {
             crossings: vec!["t1".into(), "v1".into()],
             touching: vec!["1".into(), "2".into()],
             findings: Vec::new(),
+            tie_declared: false,
         }
     }
 
@@ -11644,6 +11806,86 @@ mod tests {
         let verdict = judge(&counted);
         assert_ne!(verdict.status, KiCadRunStatus::Complete);
         assert!(verdict.walled_pads.is_empty());
+    }
+
+    #[test]
+    fn a_net_ties_inner_pad_wired_across_its_outer_pad_is_set_apart() {
+        // cynthion's current-sense resistors: sense pad 2 inside solder
+        // pad 1, declared one net tie group. kicad-cli 10.0.8 reports the
+        // crossing track against the rounded-rectangle pad at random.
+        let walled = |declared: bool| crate::KiCadWalledPad {
+            part: "R1".into(),
+            pad: "2".into(),
+            net: "SENSE+".into(),
+            layer: "F.Cu".into(),
+            graphics: vec![crate::KiCadWalledGraphic {
+                uuid: Some("p1".into()),
+                kind: "pad 1".into(),
+            }],
+            crossings: vec!["t1".into()],
+            touching: vec!["2".into(), "1".into()],
+            findings: Vec::new(),
+            tie_declared: declared,
+        };
+        let crossing = input_finding(
+            "shorting_items",
+            &[
+                ("Pad 1 [VBUS] of R1 on F.Cu", "p1"),
+                ("Track [SENSE+] on F.Cu, length 0.2700 mm", "t1"),
+            ],
+        );
+        // Another track on that pad, or the same track on another pad,
+        // stays the run's.
+        let other_track = input_finding(
+            "shorting_items",
+            &[
+                ("Pad 1 [VBUS] of R1 on F.Cu", "p1"),
+                ("Track [SENSE+] on F.Cu, length 1.0000 mm", "t2"),
+            ],
+        );
+        let other_pad = input_finding(
+            "shorting_items",
+            &[
+                ("Pad 4 [VBUS_IN] of R1 on F.Cu", "p4"),
+                ("Track [SENSE+] on F.Cu, length 0.2700 mm", "t1"),
+            ],
+        );
+        let mut facts = routed(tally_drc(&report(vec![
+            crossing.clone(),
+            other_track,
+            other_pad,
+        ])));
+        facts.walled_pads = vec![walled(true)];
+        let verdict = judge(&facts);
+        assert_eq!(
+            verdict.walled_pads[0].findings,
+            ["shorting_items: shorting_items"]
+        );
+        assert_eq!(
+            verdict.new_findings,
+            [("shorting_items".to_string(), 2)].into_iter().collect()
+        );
+        let action = verdict
+            .next_actions
+            .iter()
+            .find(|line| line.starts_with("walled pads of R1: R1.2 [SENSE+] (KiCad shows shorting_items 1), wired through R1's own pad 1 on F.Cu: "))
+            .expect("the walled pad's action");
+        assert!(action.contains("R1 declares them net ties"), "{action}");
+        assert!(!action.contains("(net_tie_pad_groups"), "{action}");
+        // Alone it leaves the run complete; undeclared, the action offers
+        // the group.
+        let mut alone = routed(tally_drc(&report(vec![crossing])));
+        alone.walled_pads = vec![walled(false)];
+        let verdict = judge(&alone);
+        assert_eq!(verdict.status, KiCadRunStatus::Complete);
+        assert!(
+            verdict
+                .next_actions
+                .iter()
+                .any(|line| line.contains("(net_tie_pad_groups \"1,2\")")),
+            "{:?}",
+            verdict.next_actions
+        );
     }
 
     #[test]

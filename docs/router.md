@@ -307,7 +307,7 @@ hole, a via in a pad; `board_router/result.rs`, `router_planned`). No
 stub is kept, nothing is searched again, and its counts are not the
 run's work: routes and work units are the same with and without it.
 
-**A pad walled by its own footprint's copper.** To KiCad 10.0.7 a copper
+**A pad walled by its own footprint's copper.** To KiCad 10 a copper
 graphic of a footprint that is not a net tie is copper of no net, also
 where it touches or covers a pad of that footprint: it never conducts
 (two pads joined only by it stay unconnected), the pad it touches has a
@@ -335,6 +335,27 @@ designer's placement: wired anyway, the redundant crossings and corridors
 cost it 0 to 3 connections over four router seeds). `walled_pad_exits: false` leaves walled pads unwired
 (dead pads, as before 2026-11-11).
 
+**A pad walled by another pad of its footprint.** Two pads of one
+footprint and of two nets whose copper touches are joined by the footprint
+itself: a net tie's pads, a Kelvin sense resistor's sense pads (cynthion's
+`R_0603_1608Metric_Current_Sense`: 0.15 mm strips inside the solder pads,
+`net_tie_pad_groups "1, 2" "3, 4"`). Where the inner pad has no point that
+keeps its track's clearance from the outer one, it gets the same exits:
+straight corridors from its centre across the outer pad, fenced so that
+its track crosses along the axis. The outer pad's copper is cut back by
+the corridors in the model only: it stays that pad's terminal, its own net
+passes the fence, no copper of the inner pad's net is laid in the
+corridors, and every via keeps out of them. Declared a net tie or not
+makes no difference to the lowering; it does to KiCad (undeclared, the two
+pads are a `shorting_items` from the start and so is every track that
+crosses). kicad-cli 10.0.8 reports the crossing track of a declared tie
+against a rounded-rectangle outer pad as `shorting_items` at random, from
+run to run on one file, and never against a rectangular one
+(docs/experiments/net-ties.md); the verdict sets those findings apart with
+the walled pads' (`graphics` of kind `pad <number>`, `tie_declared`). The
+via-in-pad plan does not count such a pad as closed. Touching pads that
+each keep a free point (a bridged solder jumper) change nothing.
+
 What KiCad then reports there is the footprint's, not the route's: the
 verdict lowers the written board again without its routed copper
 (`walled_pads_of`), takes each walled pad's corridors and the written
@@ -345,7 +366,7 @@ contact with the graphic stays the run's. They are listed in
 `walled pad: ...` lines, and in a next action that offers to accept them
 or to rework the footprint: a net tie of the pads the graphic touches
 (`net_tie_pad_groups`), or the graphic as a custom pad's primitive where
-it touches one pad (kicad-cli 10.0.7 accepts both cleanly; a net tie
+it touches one pad (KiCad 10 accepts both cleanly; a net tie
 group of one pad does not). run.py's strict rule (rule 5) takes such a
 finding as the designer's when the designer's board pairs the graphic
 with a pad of the track's net, or with another pad of that footprint while
@@ -829,8 +850,8 @@ and completed no board, so it was dropped.
 
 Every budget is *work*, not wall time, so a busy machine routes the same
 way. A second of work is `expansions_per_second()` search expansions
-(`REFERENCE_EXPANSIONS_PER_SECOND` 3.15e6, a 5950X core) or the rate set at
-start-up; placement has its own rate (150e6). Results depend on the board,
+(`REFERENCE_EXPANSIONS_PER_SECOND` 3.15e6, a 5950X core) unless an
+experiment pins another rate; placement has its own rate (150e6). Results depend on the board,
 config, seeds and work rates. The thread count only changes how many
 routers run side by side: probes, rungs and seeds are judged and charged in
 order as if run one after another, and a rung the order never reached
@@ -840,13 +861,24 @@ limits gate probes and finer pitches. A debug flag only prints
 
 ### The machine's rates
 
-`crates/pcb-kicad-check/src/work_rate.rs`: route and layout runs measure the
-machine at start-up (a canned search, five rounds, the fastest counted
-because other jobs' bursts halve a round) and scale the reference rates.
-`PCB_WORK_RATE=<exp/s>[,<placer/s>]` pins them over the settings
-`work_rate` and `placer_work_rate`; the tiers pin `3.15e6,150e6`.
-`place-kicad-board` uses the reference rates unless pinned or given
-`--measure-work-rate`. Verdicts carry the rates, so a run can be repeated.
+`crates/pcb-kicad-check/src/work_rate.rs`: every run applies the reference
+rates (`work_rate_source` `reference`), so a budget is the same work on
+every machine and under any load. Place, route and layout runs still
+measure the machine at start-up (a canned search, five rounds, the fastest
+counted because other jobs' bursts halve a round; a canned placement): the
+measurement is printed, predicts the wall clock (`wall_seconds`, a
+layout's `predicted_wall_seconds` in `status.json`) and stretches the
+wall-clock guards (`wall_stretch`, at most 4), and decides nothing else.
+From 2026-10-21 to 2026-12-03 the measured rates were applied, and the
+load of the first second decided how much work a budget bought.
+`PCB_WORK_RATE=<exp/s>[,<placer/s>]` pins other rates over the settings
+`work_rate` and `placer_work_rate` (an experiment's).
+
+The wall clock is a safety stop: `GUARD` (8) times a route-mode phase's
+work, a layout's `wall_guard` (8) times its budget, both times the
+stretch; fixed caps of single steps go through `safety_cap` (4 times the
+idle allowance, times the stretch). A cut by a router's deadline or guard
+is noted (`note_wall_cut`: the log, the verdict's `cut`, exit 3).
 
 ### All the work charged
 
@@ -905,6 +937,13 @@ Its width and gap per layer come from the custom rule, else the class's
 pair values, else the net's width and clearance; it uses only the layers
 sharing its first layer's width and gap (`with_pairs`).
 
+The nets behind a pair's series resistors or capacitors (`/tmds_d2_p`
+and `/tmds_d2_n` behind the resistors of `/HDMI_D2_P` and `/HDMI_D2_N`)
+are ordinary nets to the router whatever the chain (`pair_chains.rs`
+names it for the placer's rows: docs/placer.md, "Pair chains"). Planned
+as pairs they cost connections on a dense board and coupled by detours
+(docs/experiments/pair-placement.md, "Third package").
+
 When two ordinary nets happen to follow KiCad's pair naming convention,
 list their exact pad net names together in the router JSON. This applies
 to direct routing, layout routing and inferred placement rows.
@@ -939,7 +978,14 @@ stubs with one bend (pad, knee, then along the run to the stub's end:
 lets either net take either side, the closest start first and with a
 bound on the bent stubs tried: a ball behind another on a grid's edge
 leaves through the gap beside the front ball, and the order that matches
-the link's other end is taken (`launch_on`). At a pair point with two
+the link's other end is taken (`launch_on`). A stub the link carries also
+keeps the pair's gap from what the link writes for the other net at the
+launch, the jog from its stub's end onto its track and the run's start
+(`stubs_clear_of_runs`): a stub from between the pads never comes near
+them, one that passes the other net's end on its way does, and its copper
+was refused after the route (Sisu's two USB pairs fell back with 0.100 mm
+between a stub and the other net's run, and the uncoupled routes then
+broke the board's gap rule). At a pair point with two
 links (a part the pair passes through), a link whose launch there leads
 away from its other end (more than 120 degrees off the line to the other
 launch, `AWAY_COSINE`) makes no run and its nets route as ordinary nets:
@@ -1142,6 +1188,39 @@ given up during the negotiation (`router/give_up.rs`;
 because ducktop2's left_io lost 3 of 6 coupled pairs while jetson stayed
 above its unplanned count. The hook is `Attachment::give_up` (`board.rs`).
 
+**The link probe.** Whatever `diff_pair_give_up` says, the first rounds
+of a fresh router's negotiation with links are a probe (`LinkProbe`,
+`link_probe_round`): the rule above names the links without a path (after
+the first round) and without room (eight to sixteen rounds from a price of
+100, about round 22 to 30). The probe ends with the first round at that
+price in which every link still standing is settled, and sixteen rounds
+after the price was reached at the latest. Where links went after the
+first round, the router goes back to what it was before the negotiation
+(`restart_without`: a copy taken then, an empty history), gives those
+links up there and negotiates from round one: their pairs' nets are
+ordinary nets of that route from its first round, where a net given up in
+the route joins a negotiation whose other nets have settled around it.
+A probe that gives nothing up, or only links without a path in its first
+round (their nets join in round two at the lowest price), is the route's
+own beginning and costs nothing; a restart costs the probe's work, which
+stays on the work clock (`diff_pairs.link_probe_seconds` in the report),
+and is taken only where the negotiation has that much work left. A unit
+test shows the restarted route equal, segment for segment, to a fresh
+router's on the board without the link. With `diff_pair_give_up` unset the
+links go in the probe only (`Attachment::give_up_in_probe_only`); with it
+the rule goes on in the route as before.
+
+What a link put on the board goes with it (`GiveUp::dropped_obstacles`,
+`Router::release`): its lead in front of the pads is copper of a net that
+routes no more, its stubs and stubs' ends are copper nobody writes, and
+left standing they walled the pair's own pads and their neighbours in.
+The router takes them off every layer, builds its maps again
+(`rebuild_on_board`, charged to the work clock) and the pair's nets route
+as nets that never were a link (in the route itself: but for starting
+later). Such a link is not
+tried again in the hard repair (`retry_released`): its place is the
+others' by then.
+
 ### The layout's own routes
 
 A layout plans pairs only with `diff_pairs` set: every routing stage then
@@ -1235,7 +1314,14 @@ deeper ball whose class via does not fit a diagonal gap gets a dog-bone: a
 stub and a via in the gap toward the nearer way out, at the largest size
 that keeps every clearance, fixed copper written only where the route uses
 it (`fanout_used`). A board with no plan routes exactly as with the switch
-off; an array whose class via fits is left to the search. Glasgow's inner
+off; an array whose class via fits is left to the search, with one
+exception: where two class vias one pitch apart leave no track of the
+class between them (copper or hole clearance; the via field would close
+every layer under the array) and a smaller size of the project's keeps
+that channel, the inner balls take the plan at the sizes that keep it
+(`vias_leave_channel`; cynthion's caBGA-256 at 0.8 mm: the class's
+0.457/0.203 mm via leaves 0.343 mm where a track asks 0.381 mm, the
+project's 0.41/0.15 mm leaves 0.39 mm; [experiments/dense-route.md](experiments/dense-route.md)). Glasgow's inner
 balls had taken 47 % of its search work; the fan-outs took it from 55 to 15
 open on the designer placement, and no other tier board moved. The placer
 keeps the far side free under the vias (the placer's `tuning.via_in_pad_far_side`).

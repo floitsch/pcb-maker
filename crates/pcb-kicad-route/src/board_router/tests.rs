@@ -4123,6 +4123,83 @@ mod terminal_tests {
         );
     }
 
+    /// A Kelvin sense resistor (cynthion's R_0603_1608Metric_Current_Sense:
+    /// sense pads 2 and 3, 0.15 mm strips inside the solder pads 1 and 4)
+    /// and a pad of each of its four nets.
+    fn kelvin_board(tie: &str) -> String {
+        let far = |reference: &str, x: f64, y: f64, net: usize, name: &str| {
+            format!(
+                r#"(footprint "R" (layer "F.Cu") (at {x} {y}) (property "Reference" "{reference}")
+                (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net {net} "{name}")))"#
+            )
+        };
+        format!(
+            r#"(kicad_pcb (version 20240108)
+          (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+          (net 0 "") (net 1 "A") (net 2 "SP") (net 3 "SN") (net 4 "B")
+          (gr_rect (start 0 0) (end 20 10) (layer "Edge.Cuts"))
+          (footprint "t:R_Current_Sense" (layer "F.Cu") (at 10 5)
+            (property "Reference" "R9") {tie}
+            (pad "1" smd roundrect (at -0.825 0) (size 0.8 0.95) (layers "F.Cu") (roundrect_rratio 0.25) (net 1 "A"))
+            (pad "2" smd rect (at -0.5 0) (size 0.15 0.5) (layers "F.Cu") (net 2 "SP"))
+            (pad "3" smd rect (at 0.5 0) (size 0.15 0.5) (layers "F.Cu") (net 3 "SN"))
+            (pad "4" smd roundrect (at 0.825 0) (size 0.8 0.95) (layers "F.Cu") (roundrect_rratio 0.25) (net 4 "B")))
+          {} {} {} {})"#,
+            far("R1", 3.0, 2.0, 1, "A"),
+            far("R2", 3.0, 8.0, 2, "SP"),
+            far("R3", 17.0, 8.0, 3, "SN"),
+            far("R4", 17.0, 2.0, 4, "B"),
+        )
+    }
+
+    #[test]
+    fn a_kelvin_resistors_sense_pads_are_reached_across_their_solder_pads() {
+        // Before 2026-12-03 the sense pads were dead (`no_legal_access`:
+        // no point of them keeps a track's clearance from the solder pad
+        // around them) and cynthion kept 8 unconnected items on its four
+        // current-sense resistors. Declared a net tie or not, each sense
+        // pad leaves across its solder pad (lower/own_copper.rs).
+        let config = rules();
+        let mut quiet = core_config(&config);
+        quiet.verbose = false;
+        for tie in [r#"(net_tie_pad_groups "1, 2" "3, 4")"#, ""] {
+            let lowered = lower(&parse(&kelvin_board(tie)).unwrap(), &config, false).unwrap();
+            let walled: Vec<(&str, &str)> = lowered
+                .walled_pads
+                .iter()
+                .map(|pad| (pad.pad.as_str(), pad.net.as_str()))
+                .collect();
+            assert_eq!(walled, [("2", "SP"), ("3", "SN")], "{tie}");
+            let board = lowered.board;
+            let (result, _) = route_measured(&board, &quiet);
+            for (index, net) in board.nets.iter().enumerate() {
+                assert!(
+                    matches!(result.status[index], core::NetStatus::Routed),
+                    "{tie} {}: {:?}",
+                    net.name,
+                    result.status[index]
+                );
+            }
+        }
+        // With the exits off the sense pads stay dead, as before.
+        let off = KiCadBoardRouterConfig {
+            walled_pad_exits: Some(false),
+            ..rules()
+        };
+        let board = lower(&parse(&kelvin_board("")).unwrap(), &off, false)
+            .unwrap()
+            .board;
+        let (result, _) = route_measured(&board, &quiet);
+        for (index, net) in board.nets.iter().enumerate() {
+            assert_eq!(
+                matches!(result.status[index], core::NetStatus::Routed),
+                matches!(net.name.as_str(), "A" | "B"),
+                "{}",
+                net.name
+            );
+        }
+    }
+
     #[test]
     fn a_net_ties_bridge_keeps_every_via_out() {
         // brown-studios/pdlc's NT1: a via of EN, one of the tie's own

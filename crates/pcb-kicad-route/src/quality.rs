@@ -95,6 +95,11 @@ pub struct KiCadDecoupling {
     /// on its rail, plus the rail's bulk capacitors for a regulator pin).
     #[serde(skip)]
     pub worst_capacitors: Vec<Vec<String>>,
+    /// No pad of the board has a pin type (it was not imported from its
+    /// schematic): the rails are the nets named like one, and a supply
+    /// pin on a net with another name is not counted. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rail_names_only: bool,
 }
 
 /// A schematic-informed near constraint and its current body-to-pin gap.
@@ -477,8 +482,19 @@ pub fn rail_name(net: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-/// A capacitor's value in farads ("100n", "0.1uF", "4u7", "10 µF").
+/// A capacitor's value in farads ("100n", "0.1uF", "4u7", "10 µF"), also
+/// as one word of a compound field ("C_10u_0603", "CAP 100n X7R": the
+/// first word that reads as a value).
 pub fn capacitance(value: &str) -> Option<f64> {
+    plain_capacitance(value).or_else(|| {
+        value
+            .split(['_', ' ', '/', ',', ';', '(', ')'])
+            .filter(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+            .find_map(plain_capacitance)
+    })
+}
+
+fn plain_capacitance(value: &str) -> Option<f64> {
     let value = value.trim().replace('µ', "u").replace("μ", "u");
     let value = value.trim_end_matches(['F', 'f']).trim();
     let unit = value.find(|c: char| c.is_ascii_alphabetic())?;
@@ -703,7 +719,8 @@ pub fn score_kicad_board(directory: &Path, board_id: &str) -> Result<KiCadQualit
         pcb_kicad_file::board_stats::saved_copper(&pcb)?.track_length_mm,
     );
     let rails = supply_rails(&parts);
-    let decoupling = decoupling_of(&parts, &rails);
+    let mut decoupling = decoupling_of(&parts, &rails);
+    decoupling.rail_names_only = !has_pin_types(&pcb);
     let crystals = crystals_of(&parts, &rails);
     let separation = separation_of(&parts, &rails);
     let assembly = assembly_of(&parts, outline);
@@ -732,6 +749,16 @@ pub fn score_kicad_board(directory: &Path, board_id: &str) -> Result<KiCadQualit
         hot_parts,
         cost,
     })
+}
+
+/// Whether any pad of the board carries a pin type (KiCad writes them
+/// when the board is updated from its schematic).
+fn has_pin_types(pcb: &Expr) -> bool {
+    pcb.children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+        .flat_map(Expr::children)
+        .any(|child| child.head() == Some("pad") && child.child("pintype").is_some())
 }
 
 /// The bounding box `[min x, min y, max x, max y]` of the board outline,
@@ -834,11 +861,6 @@ fn economy_of(
     }
 }
 
-/// A net that is a supply rail by name (not ground).
-fn is_rail(net: &str) -> bool {
-    !ground(net) && rail_name(net)
-}
-
 /// An IC: a U or IC part of three pads or more.
 fn is_ic(part: &Part) -> bool {
     matches!(part.prefix(), "U" | "IC") && part.pads.len() >= 3
@@ -858,21 +880,27 @@ fn is_connector(part: &Part) -> bool {
     matches!(part.prefix(), "J" | "P" | "CN" | "CON" | "USB" | "X") || part.mouth.is_some()
 }
 
-/// The rails: nets that carry an IC's power pin or are named like a rail
-/// (any part's pads).
+/// The rails: the supply nets that are no ground, by the recognition the
+/// supply widths share (`supply_widths::supply`): a net named like a rail
+/// or with a power-input pin on any part.
 fn supply_rails(parts: &[Part]) -> BTreeSet<String> {
-    let mut rails = BTreeSet::new();
-    for part in parts {
-        for pad in &part.pads {
-            if let Some(net) = &pad.net
-                && !ground(net)
-                && (pad.power_pin || is_rail(net))
-            {
-                rails.insert(net.clone());
-            }
+    let mut power_pins: BTreeMap<&str, usize> = BTreeMap::new();
+    for pad in parts.iter().flat_map(|part| &part.pads) {
+        if let Some(net) = &pad.net {
+            *power_pins.entry(net).or_default() += usize::from(pad.power_pin);
         }
     }
-    rails
+    power_pins
+        .into_iter()
+        .filter(|(net, power_pins)| {
+            let facts = crate::supply_widths::NetFacts {
+                power_pins: *power_pins,
+                ..Default::default()
+            };
+            !ground(net) && crate::supply_widths::supply(net, &facts).is_some()
+        })
+        .map(|(net, _)| net.to_string())
+        .collect()
 }
 
 /// A regulator: an IC of at most eight pads with supply pins on two
@@ -893,7 +921,11 @@ fn is_regulator(part: &Part, rails: &BTreeSet<String>) -> bool {
             >= 2
 }
 
-/// Decoupling: supply pins of ICs against small capacitors between a
+/// Decoupling: supply pins of ICs (on a rail its name shows, every pad of
+/// an IC, so a board whose pads carry no pin types counts the same pins
+/// there as the same design updated from its schematic; on a rail only a
+/// power-input pin shows, the power-input pins, which such a board does
+/// not have: `rail_names_only`) against small capacitors between a
 /// rail and ground. Parts that are not fitted (`unfitted`) stay out on
 /// both sides: an absent IC's pins need no capacitor and an absent
 /// capacitor serves no pin.
@@ -928,7 +960,7 @@ fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
         for pad in &part.pads {
             if let Some(net) = &pad.net
                 && rails.contains(net)
-                && (pad.power_pin || is_rail(net))
+                && (pad.power_pin || rail_name(net))
             {
                 supply_pads.entry(net.clone()).or_default().push(pad.center);
             }
@@ -983,7 +1015,7 @@ fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
             let Some(net) = &pad.net else {
                 continue;
             };
-            if !rails.contains(net) || !(pad.power_pin || is_rail(net)) {
+            if !rails.contains(net) || !(pad.power_pin || rail_name(net)) {
                 continue;
             }
             let bulk = regulator.then(|| bulk_pads.get(net)).flatten();
@@ -1061,6 +1093,7 @@ fn decoupling_of(parts: &[Part], rails: &BTreeSet<String>) -> KiCadDecoupling {
             .take(5)
             .map(|(_, _, serving)| serving.clone())
             .collect(),
+        rail_names_only: false,
     }
 }
 
@@ -1778,7 +1811,17 @@ mod tests {
             let got = capacitance(value).unwrap();
             assert!((got - farads).abs() < farads * 1e-9, "{value}: {got}");
         }
+        // A compound field: the first word that reads as a value.
+        for (value, farads) in [
+            ("C_10u_0603", 1e-5),
+            ("CAP 100n X7R", 1e-7),
+            ("C_0603_4u7", 4.7e-6),
+        ] {
+            let got = capacitance(value).unwrap();
+            assert!((got - farads).abs() < farads * 1e-9, "{value}: {got}");
+        }
         assert!(capacitance("DNP").is_none());
+        assert!(capacitance("C_0603").is_none());
         for value in [
             "ESDA6V1BC6",
             "USBLC6-2SC6",
@@ -1844,6 +1887,57 @@ mod tests {
         fs::remove_dir_all(&directory).ok();
         let esd = report.unwrap().esd;
         assert_eq!(esd, vec![("U1".to_string(), Some(4.0))]);
+    }
+
+    #[test]
+    fn a_board_without_pin_types_says_its_supply_pins_are_by_name() {
+        // One design twice: updated from its schematic (pin types) and
+        // written by a script (none). U1's pin on +3V3 counts on both;
+        // its core supply on the net CORE shows only by its pin type.
+        // Before 2026-12-04 the two were compared without a word.
+        let board = |pin_types: bool| {
+            let power = if pin_types {
+                "(pintype \"power_in\")"
+            } else {
+                ""
+            };
+            let passive = if pin_types {
+                "(pintype \"passive\")"
+            } else {
+                ""
+            };
+            format!(
+                r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end 40 20) (layer "Edge.Cuts"))
+            (footprint "SOIC" (layer "F.Cu") (at 5 10) (property "Reference" "U1") (property "Value" "IC")
+              (pad "1" smd rect (at 0 0) (size 0.3 1) (layers "F.Cu") (net 2 "+3V3") {power})
+              (pad "2" smd rect (at 0.5 0) (size 0.3 1) (layers "F.Cu") (net 1 "GND") {power})
+              (pad "3" smd rect (at 1 0) (size 0.3 1) (layers "F.Cu") (net 3 "CORE") {power}))
+            (footprint "C_0402" (layer "F.Cu") (at 4 10) (property "Reference" "C1") (property "Value" "C_100n_0402")
+              (pad "1" smd rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "+3V3") {passive})
+              (pad "2" smd rect (at 0 1) (size 0.5 0.5) (layers "F.Cu") (net 1 "GND") {passive})))"#
+            )
+        };
+        let score = |pin_types: bool| {
+            let directory = std::env::temp_dir().join(format!(
+                "pcb-maker-pin-types-{pin_types}-{}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join("b.kicad_pcb"), board(pin_types)).unwrap();
+            let report = score_kicad_board(&directory, "b");
+            fs::remove_dir_all(&directory).ok();
+            report.unwrap().decoupling
+        };
+        let (typed, untyped) = (score(true), score(false));
+        assert_eq!((typed.supply_pins, typed.rail_names_only), (2, false));
+        assert_eq!((untyped.supply_pins, untyped.rail_names_only), (1, true));
+        // The pin both see, with the capacitor of the compound value.
+        assert_eq!(typed.capacitors, 1);
+        assert_eq!(untyped.worst, vec![("U1:1".to_string(), Some(1.0))]);
+        let json = |decoupling: &KiCadDecoupling| serde_json::to_value(decoupling).unwrap();
+        assert_eq!(json(&untyped)["rail_names_only"], true);
+        assert!(json(&typed).get("rail_names_only").is_none());
     }
 
     #[test]

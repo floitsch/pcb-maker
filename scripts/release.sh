@@ -16,11 +16,14 @@
 #       LICENSE, VERSION, docs/agents.md, docs/agents/, docs/constraints.md, skills/pcb-maker/SKILL.md) and
 #       <dist>/VERSION (the commit, its date, the build date)
 #   bash scripts/release.sh publish <dist>
-#       deletes the `snapshot` release and its tag and creates them again at
-#       HEAD with every archive in <dist>, VERSION and SHA256SUMS
+#       updates the `snapshot` release in place (it is created where there
+#       is none, never deleted first): the tag moves to HEAD, every archive
+#       in <dist>, VERSION and SHA256SUMS are uploaded over the old ones,
+#       and an asset <dist> does not have is removed
 #
-# Publishing replaces the whole release: a local run on Linux publishes
-# linux-x86_64 only (the next push to main brings macos-aarch64 back).
+# Publishing replaces the whole release's content: a local run on Linux
+# publishes linux-x86_64 only (the next push to main brings macos-aarch64
+# back).
 # HEAD must be clean and on origin (the tag is made on GitHub's copy).
 
 set -euo pipefail

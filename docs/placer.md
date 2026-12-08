@@ -69,8 +69,13 @@ In the order the code runs, for one board:
 5. **Pick**: sort the seeds by the placer's key; write the first, return
    the other legal ones as alternatives.
 6. **Race** (`layout_kicad_board`, layout only): rank the placements by
-   RUDY and crossings, probe the best three with the router, route on with
-   one.
+   RUDY and crossings, probe the best three with the router
+   (`tuning.congestion_probes`, `race_probes` in
+   `board_layout/candidates.rs`; fewer where the final route would keep
+   less than `RACE_MIN_FINAL_SHARE`, 45 %, of the budget:
+   `race_probes_that_fit`), route on with one. The run's status line
+   says so ("a probe route of each of the best-ranked placements"): not
+   every seed of the pool is probed.
 
 ## Work, budgets and determinism
 
@@ -82,7 +87,7 @@ Every legality test, anneal move and wirelength evaluation books work
 lets the legaliser, eviction, refinement and repair passes stop inside a
 pass. Work turns into seconds at `work_per_second`: 150 M units a second
 on one thread of the reference machine (`REFERENCE_WORK_PER_SECOND`),
-scaled to the machine at start-up unless `PCB_WORK_RATE` pins it (see
+on every machine unless `PCB_WORK_RATE` pins another rate (see
 [router.md](router.md) for the machine's rates). Because budgets count
 work, a busy or slower machine places the same way; the wall clock only
 guards the layout (`wall_guard`).
@@ -314,17 +319,39 @@ part right after its anchor. An RP2350 board's capacitors within 3 mm of a
 pin went from 14 % to 50 %, but the dense boards routed no better and the
 OpenESC boards' capacitors moved away.
 
+### Pair chains
+
+A differential pair is two nets KiCad's name rule pairs, and the *chain*
+they belong to (`pcb_kicad_route::pair_chains`; the verdict's long-chain
+line uses it too, the router plans named pairs only): the pair continues through a series part on each line
+(two two-pad parts of one kind by their references' letters, the same pad
+on the pair, the nets behind them two more lines with at most six pads
+each) to the nets behind them, whatever those are called (`/HDMI_D2_P` at
+the socket, `/tmds_d2_p` at the FPGA), and on through further series
+parts. A stage behind series parts counts only where a part carries both
+of its lines or it leads on to such a stage: two lines that part ways
+behind their resistors are no pair there. Where a line has two candidate
+parts none is taken.
+
+The placer places a chain's series parts as **pair rows**, from the
+netlist alone. It does not weigh the chain's nets: three times the weight
+(the class of the nets designers keep short) was measured and removed
+(docs/experiments/pair-placement.md: it did not bring the tester's FPGA to
+its socket and lengthened the chains at one seed of three).
+
 ### Pair rows
 
-`pair_rows` (off; `board_placer/pair_rows.rs`, `facing.rs`) places a
-differential pair's two series parts (AC-coupling capacitors, series
-resistors: two free two-pad parts of one footprint on the two nets of a
-pair KiCad pairs by name) as a `row` of two, so that the router can couple
-the pair through them. The pitch is the pair's track width plus gap, at
-least the courtyards' width; after the refinement each row turns to face
-its pair's source and destination (`facing::face`). On the measured boards
-the pairs without two parts side by side fell from 14 to 3, but the pairs
-coupled barely changed and the connections moved both ways.
+`pair_rows` (unset: on where the router's `diff_pairs` is on, `pair_rows_with`; `board_placer/pair_rows.rs`, `facing.rs`) places the two
+series parts between two stages of a pair chain (AC-coupling capacitors,
+series resistors, ferrites: two free parts of one footprint on one side)
+as a `row` of two, as designers do (over the 109 sweep boards the two
+parts are 1.1 mm apart in the median on the designers' boards and within
+3 mm for 84 %; without rows ours were 5.1 mm apart and within 3 mm for
+23 %: [pair-placement.md](experiments/pair-placement.md)), and so that
+the router can couple the pair through them. The pitch is the pair's
+track width plus gap, at least the courtyards' width; after the
+refinement each row turns to face its pair's source and destination
+(`facing::face`).
 
 Pair rows use mobility after the brief takes effect, including
 `move_all` for footprints parked outside the outline after import.
@@ -333,12 +360,6 @@ holds and other authored placement relations keep parts out of inferred
 rows. The layout carries the placed row definitions
 through routing. Each `pair_row` status checks the saved origins and
 relative angle, and `distance_mm` gives their measured separation.
-
-### Following diff_pairs
-
-`PAIR_ROWS_FOLLOW_DIFF_PAIRS` (false) keeps an unset `pair_rows` off
-where the router plans pairs (`pair_rows_for`): following coupled no more
-pairs and cost connections on two boards.
 
 ## Global placement
 
@@ -728,9 +749,10 @@ made a small board's skeleton skip to the tight levels on a quarter of its
 seeds, the race kept those, and the board lost its strict pass; from about
 475 s the skeleton walks its levels on every seed.
 In a layout the seed's work is the placement's share (40 % of
-`total_seconds`: 600 s at the default) less what sizing the outline from
-the parts took (`board_layout/placement.rs`); a sizing of more than 100 s
-therefore leaves a default layout's placement plain. The report's
+`total_seconds`: 600 s at the default). An outline the tool sizes takes
+none of it (below, "Outline sizing"); only an outline with `shrink` is
+sized by trial placements, and their work comes out of the share
+(`board_layout/placement.rs`): the report's
 `skeleton_race.taken_seconds` and its summary say so.
 
 ## Panels
@@ -910,20 +932,35 @@ Off because the dense medians stayed flat.
 `place/side_assign.rs::assign_sides`, in `prepare` after the first
 lowering (`lower_with_sides`); the board is lowered again with the choice.
 
-- **When:** the front's `room.utilization` is over the target (0.7) and no
+- **When:** the front's `room.utilization` is over 0.65 (`TWO_SIDES_ABOVE`) and no
   free surface-mount part is on the back (a schematic import's state; a
   free part on the back says the sides were chosen and they stand; a
   connector or a panel's repeated reference there says nothing). With
   `placer.allow_back` set the parts it names are the candidates and the
   second condition falls away. The census of 109 designers' boards
   (`experiments/two-sided.md` on the branch of that name) is the reason
-  for the trigger: of 22 boards whose parts would fill one side beyond 70 %
-  of the designer's outline, 20 use both sides; of 79 below, 20.
+  for the trigger: of 26 boards whose parts would fill one side beyond 65 %
+  of the designer's outline, 23 use both sides; of 77 below, 19 (beyond
+  70 %: 22 of 24, and 20 of 79). The level is below what an outline the
+  tool sizes on more than two layers gives one side by construction
+  (1 / 1.5, 67 %, before the margin): at 0.7 such a board fell on either
+  side of the line (cynthion: 68 %).
 - **Candidates:** front-side parts with surface-mount pads on the front
   only, not fixed, with no constraint of the brief, no slot and no mark
-  attached; connectors and switches stay (`reached_by_hand`).
+  attached; connectors and switches stay (`reached_by_hand`), and parts
+  of 32 pads and more (`LARGE_IC_PADS`): on the designers' boards that use
+  both sides 46 of 54 such ICs are on the front.
 - **How much:** the area that leaves both sides equally full,
   `(front * usable_back - back * usable_front) / (usable_front + usable_back)`.
+  A side's share here includes the pin fields of the other side's
+  movable through-hole parts (`pin_fields`: the box around a part's holes
+  and plated pads, at most its body): `room.utilization` counts a
+  through-hole part on its own side only, but its pins cross every layer
+  and no part escapes among them. On a board of sockets (ecad-viewer
+  video: 45 through-hole parts, the front at 70.3 %, the back at 0 by the
+  room) the equal level by the room alone sent every surface-mount part
+  to the back, five QFPs among them, and left 196 to 269 connections open
+  against 0 to 75.
 - **Which:** a two-way partition by the netlist. The count is the nets of
   2 to 8 parts, not poured, with surface-mount parts on both sides
   (drilled pads are on both and count for neither). The first choice
@@ -951,16 +988,40 @@ cynthion it left 203 nets with pads on both sides against the designer's
 
 ## Outline sizing and the free dimension
 
-The placer places within a given outline; two layout features call it
-at several sizes. An outline sized from the parts (`size_outline` in
-`board_layout.rs`) starts at the size designers use, grows by a quarter
-while the parts do not fit or a quick route leaves connections open, and
-with `shrink` shrinks while it routes. The sides are chosen at each size
-before the room is asked ("Sides chosen by the tool"), so a board whose
-parts do not fit one side at the designers' size (1.5 or 2 times the
-parts' area) is laid out on two sides at that size instead of growing
-to a one-sided one; the `front` entries the tool prints
-(`sides.front_only`) keep it one-sided and it grows as before. A free dimension (`free_dimension`,
+The placer places within a given outline. An outline the tool sizes
+(`"outline": {}` without `area_factor` or `shrink`) is settled as the
+board is prepared (`settle_outline`, `board_placer/place/prepare.rs`),
+from the project alone: the parts' area with spacing times the factor
+designers use (`default_area_factor`: 2 on two copper layers, 1.5 on
+more) at the aspect, then each side raised to the room's
+`smallest_outline_mm` at that size (`placement_room::room`: the held
+parts' area beside the movable ones at 70 % utilization, large parts
+side by side, the largest part, every row and every edge's parts). The
+settled size is kept in the resolved constraints (`settled`, not an
+input), so every later application of the outline gives it, and reported
+as `sized_outline` (`KiCadSizedOutline`). It costs one lowering, and a
+second where the size was raised: no placement and no route, so the place
+check and the layout agree and the placement keeps its budget. The room
+is asked after the sides are chosen at the area's size ("Sides chosen by
+the tool"): a board whose parts would fill the front beyond the target
+there is sized for two sides and stays at the designers' size instead of
+being raised to the one-sided one. With the `front` entries the tool
+prints (`sides.front_only`) it is one-sided and sized so. Where a
+placement leaves parts without a place, `place_kicad_board` places again
+on `room.suggested_outline_mm` (at most three times), the step the
+verdict would otherwise hand the agent; that size depends on the
+placement and the report says so (`grown_from`).
+
+Until 2026-12-03 the layout sized by trial: a full placement and a
+60 s probe route per size, growing by a quarter while the probe left
+connections open. The probe's open count was not monotonic in the size
+and differed by seed (docs/experiments/sized-outline.md), the place check
+never grew, and the trials took the placement's work.
+
+Two layout features call the placer at several sizes. With `shrink`,
+`size_outline` in `board_layout.rs` places and probes at the area's size
+and shrinks by a fifth while the probe routes.
+A free dimension (`free_dimension`,
 `free_dimension.rs`) moves one edge of a rectangular outline, carrying the
 held parts within its band, and lays the board out at each size as an
 ordinary board to find the smallest clean one.
@@ -1104,7 +1165,7 @@ that the switch off places byte for byte as before.
 
 One line each: what it was and why it failed. Code for removed switches is
 in git history. The switches still in the code that stay off (bus groups,
-`decoupling_near`, pair rows, length minima, pad exits, the race's route
+`decoupling_near`, length minima, pad exits, the race's route
 probe) say why in their sections above; so do the density target, the
 greedy legaliser and `tuning.whitespace_fill`.
 

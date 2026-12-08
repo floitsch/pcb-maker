@@ -347,7 +347,7 @@ pub(super) fn propose(
                     }
                     let witness = teardrop::witness(item, target.native_net)?;
                     let filled = filled_board.get_or_init(|| {
-                        let deadline = Instant::now() + LOCAL_WALL;
+                        let deadline = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
                         native_report::read_refilled_board(path, || Instant::now() >= deadline).ok()
                     });
                     let contact = teardrop::contact(
@@ -438,7 +438,7 @@ pub(super) fn propose(
                         || (!teardrop_contacts.is_empty() && pairs.len() > 1)
                     {
                         let mut branch_rules = rules.clone();
-                        let end = Instant::now() + LOCAL_WALL;
+                        let end = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
                         let deadline = rules.deadline.map_or(end, |limit| limit.min(end));
                         branch_rules.deadline = Some(deadline);
                         let search_work =
@@ -485,7 +485,7 @@ pub(super) fn propose(
                             compact_via(&rules, board.classes[board.nets[net].class])
                     {
                         let alternate = board_with_preset(board.clone(), net, size);
-                        let deadline = started + LOCAL_WALL;
+                        let deadline = started + pcb_router::router::safety_cap(LOCAL_WALL);
                         let mut branch_rules = rules.clone();
                         branch_rules.deadline = Some(deadline);
                         let mut alternative = search_branches(
@@ -804,7 +804,7 @@ fn refilled_partition(
         budget.native_checks += 1;
     }
     let original = fs::read(path).map_err(|error| error.to_string())?;
-    let limit = Instant::now() + LOCAL_WALL;
+    let limit = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
     let end = deadline.map_or(limit, |deadline| deadline.min(limit));
     let result =
         native_report::connectivity_partition(path, version, true, || Instant::now() >= end);
@@ -1339,7 +1339,7 @@ fn search(
             false
         }
     });
-    let local_deadline = Instant::now() + LOCAL_WALL;
+    let local_deadline = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
     let config = core::router::Config {
         pitches: vec![size.pitch],
         via_cost: 2.0,

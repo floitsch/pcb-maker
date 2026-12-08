@@ -39,8 +39,13 @@ status changed). Its last line is the guard's verdict.
   marker: night, sweep log, main) to compare with. Older ones are
   removed, so the file does not grow; git keeps them;
 - README.md: the "Boards harvested from GitHub" bullet from "pcb-maker
-  places and routes" on, and the two rows of the newest nightly above
-  the table's first layout row (an earlier nightly's two rows replaced);
+  places and routes" on; the table that begins "| Run | Boards | Result"
+  (its header and its two rows, the layout sweep and the matched designer
+  tier: the whole table is the nightly's, no row of it is kept); and the
+  "Placement is the larger gap." bullet of "Known limits" (the strict
+  passes on the designers' placements against ours, the gap's shares,
+  the three boards whose placement costs most). No number of the night
+  is hand-written there;
 - docs/handover.md: the title's state, the nightly state line, the
   night note after the last "**Layout sweep vN**" paragraph (an earlier
   nightly's note replaced).
@@ -513,6 +518,12 @@ README_BULLET = "- **Boards harvested from GitHub**"
 README_SPLIT = "pcb-maker places and routes"
 README_LAYOUT_ROW = "| Layout from stacked parts and constraints"
 README_DESIGNER_ROW = "| Routing the designer's placement at the layout's routing budget"
+# The README's results table: found by its header's beginning (a fourth
+# column of an older README included), written with this header.
+README_TABLE = "| Run | Boards | Result |"
+README_TABLE_RULE = "| --- | --- | --- |"
+# The bullet of "Known limits" the nightly writes whole.
+README_LIMIT = "- **Placement is the larger gap.**"
 HANDOVER_TITLE = "# Hand-over ("
 HANDOVER_NOTE = "**Layout sweep v"
 NOISE = REPO / "benchmarks/agent-tasks/dense-noise.json"
@@ -926,8 +937,8 @@ def binary_label(run):
 
 class Writeup:
     """The night's published write-up: the sweep section of
-    docs/benchmarks.md, the README's headline and rows, the hand-over's
-    title and night note."""
+    docs/benchmarks.md, the README's headline, table and limits bullet,
+    the hand-over's title and night note."""
 
     def __init__(self, compare, record, nights, benchmarks_text, root=None, spreads=None):
         self.compare = compare
@@ -1016,7 +1027,7 @@ class Writeup:
         text = (f"Written by the nightly (`scripts/nightly-report.py --docs`) from `build/nightly/{self.night}/`: "
                 f"main {self.short_sha()}" + (f" ({'; '.join(since)})" if since else "")
                 + f", binary `{Path(self.record['binary']).name}` (sha256 {(self.record.get('binary_sha256') or '?')[:12]}), "
-                f"tasks {task_text}, `--quality`, at the pinned work rates"
+                f"tasks {task_text}, `--quality`, at the reference's work rates"
                 + (f" (the measured router rate had a median of {scientific(median(rates))}, work over wall "
                    f"{median(ratios):.2f})" if rates and ratios else "")
                 + f", {sweep.get('jobs', '?')} jobs x {sweep.get('threads', '?')} threads, `--order peak-desc`, "
@@ -1302,8 +1313,9 @@ class Writeup:
                 f"designer's own board (medians): {medians}{open_text} "
                 f"({(m['open_share_mean'] or 0):.0%} of the connections open on average), {pads}. Of the "
                 f"{self.fails['fails']} that fail, {self.fails['near']} are within five connections and five "
-                f"errors of clean, {self.fails['far']} leave more than 20 connections open, and {len(none)} have "
-                f"no result" + (f" ({none_text})" if none_text else "") + ". Routed by the same binary on the "
+                f"errors of clean, {self.fails['far']} leave more than 20 connections open, and {len(none)} "
+                f"{'has' if len(none) == 1 else 'have'} no result" + (f" ({none_text})" if none_text else "")
+                + ". Routed by the same binary on the "
                 f"designer's own placement at the layout's routing budget, on {'all ' if g['both'] == g['boards'] else ''}"
                 f"{g['both']} target boards our placement accounts for "
                 + (f"{g['placement_gap'] / g['layout_open']:.0%} of the open connections and our router for "
@@ -1329,7 +1341,7 @@ class Writeup:
                   f"{self.short_sha()}) | {o['rows']} | {o['passes_strict']} clean ({rule_text}; {o['passes']} per "
                   f"type), {o['unconnected']} connections open in all{compared}, "
                   + ("no row cut or killed" if not cut and not killed else f"{cut} rows cut, {killed} killed")
-                  + " | - |")
+                  + " |")
         d = self.designer_numbers["objectives"]
         budgets = sorted({row["budget_seconds"] for row in self.designer["rows"].values()
                           if row.get("budget_seconds") is not None})
@@ -1340,8 +1352,31 @@ class Writeup:
         designer = (f"{README_DESIGNER_ROW}, {work} (matched "
                     f"designer tier, nightly {self.night}) | {d['rows']} | {d['passes_strict']} clean ({rule_text}; "
                     f"{d['passes']} per type), {g['designer_open']} open on the {g['both']} target boards, against "
-                    f"{g['layout_open']} of the v{self.number} layout there | - |")
+                    f"{g['layout_open']} of the v{self.number} layout there |")
         return layout, designer
+
+    def readme_limit(self):
+        """The "Placement is the larger gap." bullet of the README's
+        "Known limits": the strict passes of the matched designer tier
+        against the sweep's, the gap's shares over the target boards, the
+        three boards whose placement costs most."""
+        o = self.mine["objectives"]
+        d = self.designer_numbers["objectives"]
+        g = self.gap
+        text = (f"{README_LIMIT} On the designers' placements the same router passes {d['passes_strict']} of "
+                f"{d['rows']} against {o['passes_strict']}")
+        if g["layout_open"]:
+            text += (f", and of the connections our layouts leave open, {g['placement_gap'] / g['layout_open']:.0%} "
+                     f"go back to our placement and {g['routing_gap'] / g['layout_open']:.0%} to our router")
+        text += f" (nightly {self.night})."
+        costly = sorted((entry for entry in self.gap_table if (entry["placement_gap"] or 0) > 0),
+                        key=lambda entry: (-entry["placement_gap"], entry["name"]))[:3]
+        if costly:
+            items = [f"{name_of(entry['name'])} {entry['layout']} " + ("open against " if index == 0 else "against ")
+                     + f"{entry['designer']}" + (" on the designer's placement" if index == 0 else "")
+                     for index, entry in enumerate(costly)]
+            text += f" The worst board{'s' if len(costly) > 1 else ''}: " + ", ".join(items) + "."
+        return text.replace("%", " %")
 
 
 # --- merging the write-up into the documents --------------------------------------
@@ -1364,31 +1399,44 @@ def merge_section(text, night, number, section):
     return text[:end].rstrip("\n") + "\n\n" + section + ("\n" + text[end:] if end < len(text) else "")
 
 
-def merge_readme(text, headline, rows):
-    """README.md with the headline bullet's measured part and the two
-    rows of the newest nightly: the bullet that begins with README_BULLET
-    from README_SPLIT on; the nightly's earlier rows (the ones that name
-    a nightly) removed and the two rows put above the first layout row."""
-    lines = text.split("\n")
-    start = next((i for i, line in enumerate(lines) if line.startswith(README_BULLET)), None)
+def bullet_span(lines, prefix):
+    """(start, end) of the list item of `lines` that begins with `prefix`
+    (its continuation lines included), or None."""
+    start = next((i for i, line in enumerate(lines) if line.startswith(prefix)), None)
     if start is None:
-        raise ValueError(f"README.md has no bullet that begins with {README_BULLET}")
+        return None
     end = start + 1
     while end < len(lines) and lines[end].startswith("  ") and not lines[end].startswith("- "):
         end += 1
-    bullet = " ".join(line.strip() for line in lines[start:end])
+    return start, end
+
+
+def merge_readme(text, headline, rows, limit):
+    """README.md with the night's parts, every one replaced whole so that
+    writing a night again changes nothing: the bullet that begins with
+    README_BULLET from README_SPLIT on (`headline`); the table whose
+    header begins with README_TABLE, written as that header and `rows`
+    (no other row of it stays); the bullet that begins with README_LIMIT
+    (`limit`)."""
+    lines = text.split("\n")
+    span = bullet_span(lines, README_BULLET)
+    if span is None:
+        raise ValueError(f"README.md has no bullet that begins with {README_BULLET}")
+    bullet = " ".join(line.strip() for line in lines[span[0]:span[1]])
     if README_SPLIT not in bullet:
         raise ValueError(f"README.md's {README_BULLET} bullet has no '{README_SPLIT}'")
-    bullet = bullet.split(README_SPLIT, 1)[0] + headline
-    wrapped = wrap(bullet, subsequent="  ").split("\n")
-    lines[start:end] = wrapped
-    lines = [line for line in lines if not ((line.startswith(README_LAYOUT_ROW) or line.startswith(README_DESIGNER_ROW))
-                                            and ", nightly 20" in line.split("|")[1])]
-    first = next((i for i, line in enumerate(lines) if line.startswith(README_LAYOUT_ROW)
-                  or line.startswith(README_DESIGNER_ROW)), None)
+    lines[span[0]:span[1]] = wrap(bullet.split(README_SPLIT, 1)[0] + headline, subsequent="  ").split("\n")
+    first = next((i for i, line in enumerate(lines) if line.startswith(README_TABLE)), None)
     if first is None:
-        raise ValueError(f"README.md has no row that begins with {README_LAYOUT_ROW}")
-    lines[first:first] = list(rows)
+        raise ValueError(f"README.md has no table that begins with {README_TABLE}")
+    last = first + 1
+    while last < len(lines) and lines[last].startswith("|"):
+        last += 1
+    lines[first:last] = [README_TABLE, README_TABLE_RULE, *rows]
+    span = bullet_span(lines, README_LIMIT)
+    if span is None:
+        raise ValueError(f"README.md has no bullet that begins with {README_LIMIT}")
+    lines[span[0]:span[1]] = wrap(limit, subsequent="  ").split("\n")
     return "\n".join(lines)
 
 
@@ -1439,7 +1487,8 @@ def write_up(checkout, record, nights, harness=REPO, root=None, spreads=None):
     handover = merge_state(texts["docs/handover.md"], state_line(record))
     handover = merge_handover(handover, writeup.handover_title(), writeup.handover_note())
     new = {"docs/benchmarks.md": benchmarks,
-           "README.md": merge_readme(texts["README.md"], writeup.readme_headline(), writeup.readme_rows()),
+           "README.md": merge_readme(texts["README.md"], writeup.readme_headline(), writeup.readme_rows(),
+                                     writeup.readme_limit()),
            "docs/handover.md": handover}
     return new, writeup
 

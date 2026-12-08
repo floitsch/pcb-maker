@@ -6,8 +6,9 @@
 use super::*;
 
 /// Starter constraints: every part placed, the outline sized from the
-/// parts, the plug-in connectors on an edge (facing out when the
-/// footprint shows which way it opens). Returns the `edge` entries and the
+/// parts, the plug-in connectors on an edge (by footprint name, facing out
+/// when the footprint shows which way it opens) and the connectors whose
+/// body reaches beyond their pads on one side (by reference and shape). Returns the `edge` entries and the
 /// report's lines.
 pub(super) fn edge_entries(board: &Expr) -> Result<(Vec<serde_json::Value>, Vec<String>), String> {
     let mut edges = Vec::new();
@@ -35,15 +36,34 @@ pub(super) fn edge_entries(board: &Expr) -> Result<(Vec<serde_json::Value>, Vec<
             .children()
             .iter()
             .any(|item| item.head() == Some("pad") && item.child("net").is_some());
-        if reference.is_empty() || !wired || !edge_connector(name) {
+        if reference.is_empty() || !wired {
+            continue;
+        }
+        let named = edge_connector(name);
+        let mouth = crate::footprint_bodies::connector_mouth(footprint)?.is_some();
+        // By its body: a connector by its reference whose courtyard
+        // reaches beyond its pads on one side (a right-angle header or
+        // socket, a horizontal receptacle no name in `edge_connector`
+        // covers). On the 109 designers' boards 79 of 114 such parts stand
+        // at the edge with that side outwards (69 %; most of them on 31 of
+        // the 43 boards that have any), against 21 to 37 % of the
+        // connectors without such a side and 41 % of the switches with
+        // one, which get no entry (census 2026-12-04; the 2026-12-03
+        // trial's PMOD sockets stood 1.7 mm inside the edge).
+        let by_body = !named && mouth && super::mechanical_brief::connector_reference(footprint);
+        if !named && !by_body {
             continue;
         }
         let mut edge = serde_json::json!({"part": reference, "edge": "any", "flush": true});
-        if crate::footprint_bodies::connector_mouth(footprint)?.is_some() {
+        if mouth {
             edge["opening_outwards"] = true.into();
         }
         edges.push(edge);
-        edge_connectors.push(format!("{reference} ({name})"));
+        edge_connectors.push(if by_body {
+            format!("{reference} ({name}; by its body: a connector that reaches beyond its pads on one side)")
+        } else {
+            format!("{reference} ({name})")
+        });
     }
     Ok((edges, edge_connectors))
 }
@@ -200,6 +220,68 @@ impl<'a> StarterFiles<'a> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The 2026-12-03 trial: only the USB connectors got an `edge` entry;
+    /// the right-angle PMOD sockets stood 1.7 mm inside the edge. A
+    /// connector by its reference whose courtyard reaches beyond its pads
+    /// on one side gets one by its body (69 % of such stand at the edge on
+    /// the designers' boards); a switch of that shape (41 %), a connector
+    /// without such a side and an unwired one get none.
+    #[test]
+    fn a_connector_whose_body_reaches_beyond_its_pads_on_one_side_gets_an_edge_entry() {
+        let pads = r#"(pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (layers "*.Cu") (net 1 "A"))
+            (pad "2" thru_hole oval (at 0 2.54) (size 1.7 1.7) (layers "*.Cu") (net 2 "B"))"#;
+        let unwired = r#"(pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (layers "*.Cu"))
+            (pad "2" thru_hole oval (at 0 2.54) (size 1.7 1.7) (layers "*.Cu"))"#;
+        // The body lies 8.5 mm to the right of the pads; upright it does not.
+        let sideways = r#"(fp_rect (start -1.3 -1.3) (end 10.0 3.9) (layer "F.CrtYd"))"#;
+        let upright = r#"(fp_rect (start -1.3 -1.3) (end 1.3 3.9) (layer "F.CrtYd"))"#;
+        let part = |id: &str, reference: &str, pads: &str, courtyard: &str| {
+            format!(
+                r#"(footprint "{id}" (layer "F.Cu") (at 0 0)
+                  (property "Reference" "{reference}") {pads} {courtyard})"#
+            )
+        };
+        let board = parse(&format!(
+            "(kicad_pcb {} {} {} {} {})",
+            part(
+                "Connector_PinSocket_2.54mm:PinSocket_1x02_P2.54mm_Horizontal",
+                "J1",
+                pads,
+                sideways
+            ),
+            part(
+                "Connector_PinSocket_2.54mm:PinSocket_1x02_P2.54mm_Vertical",
+                "J2",
+                pads,
+                upright
+            ),
+            part("Button_Switch_THT:SW_Push_Side", "SW1", pads, sideways),
+            part(
+                "Connector_PinSocket_2.54mm:PinSocket_1x02_P2.54mm_Horizontal",
+                "J3",
+                unwired,
+                sideways
+            ),
+            part("Connector_USB:USB_C_Receptacle_X", "J4", pads, upright),
+        ))
+        .unwrap();
+        let (edges, report) = edge_entries(&board).unwrap();
+        assert_eq!(
+            edges,
+            [
+                serde_json::json!({"part": "J1", "edge": "any", "flush": true, "opening_outwards": true}),
+                serde_json::json!({"part": "J4", "edge": "any", "flush": true}),
+            ]
+        );
+        assert_eq!(
+            report,
+            [
+                "J1 (Connector_PinSocket_2.54mm:PinSocket_1x02_P2.54mm_Horizontal; by its body: a connector that reaches beyond its pads on one side)",
+                "J4 (Connector_USB:USB_C_Receptacle_X)",
+            ]
+        );
+    }
 
     #[test]
     fn a_kept_starter_is_told_what_the_new_one_has_that_it_lacks() {
