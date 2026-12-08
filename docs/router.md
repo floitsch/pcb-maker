@@ -673,9 +673,7 @@ errors, `repair_connection_width` (`crates/pcb-kicad-route/src/necks.rs`, via
 drop and nothing else gets worse; skipped past the deadline or without
 KiCad. `pcb-maker repair-kicad-necks` runs it alone. The router itself
 routes at the neck width within `neck_reach` (1.5 mm) of a net's narrow
-pads, and throughout a prepared via field a pad of the net lies in
-(`Board::neck_fields`, "Prepared fan-outs for BGAs"); `neck_width_mm`
-defaults to the project's minimum track width.
+pads; `neck_width_mm` defaults to the project's minimum track width.
 In route mode its KiCad checks count as no work. Where a check counts as
 work (a layout: its final ladder and the board it keeps), the repair makes
 only the checks the work left pays for: inside the ladder its budget or
@@ -1327,23 +1325,6 @@ project's 0.41/0.15 mm leaves 0.39 mm; [experiments/dense-route.md](experiments/
 balls had taken 47 % of its search work; the fan-outs took it from 55 to 15
 open on the designer placement, and no other tier board moved. The placer
 keeps the far side free under the vias (the placer's `tuning.via_in_pad_far_side`).
-
-The balls' nets cross the field of prepared vias at the neck width
-(`Board::neck_fields`: per array with a dog-bone, the box of its vias and
-half a pitch around; a net with a pad inside is at the neck width in all
-of it; a ball is usually no narrow pad and has no neck zone of its own).
-Two prepared vias a pitch apart leave one track's channel with little to
-spare (cynthion: 0.39 mm for the 0.381 mm a class track asks), and the
-lattice has a node row in its centre only when the array happens to lie
-in the lattice's phase: the vote of `Grid::choose` holds the channels for
-the neck width (0.018 mm of slack a side there, 0.0045 mm for the class's
-track). On the designer's placement of cynthion the array is on the
-lattice and class tracks pass; on our own placement of the same board it
-lies 0.005 and 0.01 mm off, and no class track passed between two vias on
-any layer: the regular rungs ended at 33 unconnected items where the
-search's own vias had ended at 2, the narrow-signal step took the signals
-through, and a supply ball deep in the field stayed walled in
-(`no_path_static`).
 `PCB_ROUTER_BGA_FANOUT_WHY` prints the plans; `PCB_ROUTER_NET_WORK=<file>`
 writes search work per net.
 

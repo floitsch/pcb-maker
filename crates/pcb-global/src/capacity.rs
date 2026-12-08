@@ -667,7 +667,6 @@ pub(crate) mod tests {
             isolated_pad_obstacles: Vec::new(),
             pad_spokes: Default::default(),
             merged_pads: Vec::new(),
-            neck_fields: Vec::new(),
             no_via_pads: Default::default(),
             fill_passes: Vec::new(),
             pin_row_gaps: Vec::new(),

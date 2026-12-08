@@ -154,20 +154,6 @@ impl Router {
                     }
                 }
             }
-            // The prepared via fields a pad of the net lies in
-            // (`Board::neck_fields`), whatever the pad's width: a ball is
-            // no narrow pad, and the channels between the field's vias
-            // are.
-            for field in &self.board.neck_fields {
-                if description
-                    .terminals
-                    .iter()
-                    .any(|terminal| contains(field, terminal.anchor))
-                    && let Some(range) = self.grid.node_range(*field)
-                {
-                    neck_zones.push(range);
-                }
-            }
         }
         let (plane, plane_class, mask_counts, masks_found) = self.prepared_pour_masks(net);
         let on_plane: Vec<bool> = terminal_nodes
@@ -552,9 +538,4 @@ fn hash_polygon(hasher: &mut impl std::hash::Hasher, points: &[crate::geometry::
         hasher.write_u64(point[0].to_bits());
         hasher.write_u64(point[1].to_bits());
     }
-}
-
-/// Whether `point` lies in `area`, its border included.
-pub(super) fn contains(area: &crate::geometry::Aabb, point: crate::geometry::Point) -> bool {
-    (0..2).all(|axis| area.minimum[axis] <= point[axis] && point[axis] <= area.maximum[axis])
 }

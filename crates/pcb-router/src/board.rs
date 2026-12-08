@@ -200,12 +200,6 @@ pub struct Board {
     /// other side of the board, U1.24's through-hole pad on F.Cu beside its
     /// B.Cu pad).
     pub merged_pads: Vec<MergedPad>,
-    /// Areas a net with a pad inside routes at the neck width throughout,
-    /// as within `Config::neck_reach` of a narrow pad: the field of vias
-    /// prepared under a grid array, whose vias a pitch apart leave one
-    /// track's channel on every layer (pcb-kicad's `bga_fanout`). A ball
-    /// need not be a narrow pad.
-    pub neck_fields: Vec<crate::geometry::Aabb>,
     /// Pads no via may overlap, as indices into `obstacles` (sorted): a
     /// via in a reflowed SMD pad takes the pad's solder down its hole
     /// (pcb-kicad lists every SMD pad but an exposed one unless the board

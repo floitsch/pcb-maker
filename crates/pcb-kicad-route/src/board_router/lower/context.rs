@@ -270,8 +270,6 @@ pub(super) struct Builder {
     pub pin_row_gaps: Vec<core::PinRowGap>,
     pub pad_spokes: HashMap<usize, core::PadSpokes>,
     pub merged_pads: Vec<core::MergedPad>,
-    /// The prepared via fields (`core::Board::neck_fields`).
-    pub neck_fields: Vec<core::geometry::Aabb>,
 }
 
 impl Builder {

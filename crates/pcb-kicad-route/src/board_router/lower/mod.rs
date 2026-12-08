@@ -254,7 +254,6 @@ impl Builder {
             pin_row_gaps,
             pad_spokes,
             merged_pads,
-            neck_fields,
             walled_pads,
             ..
         } = self;
@@ -295,7 +294,6 @@ impl Builder {
                 isolated_pad_obstacles,
                 pad_spokes,
                 merged_pads,
-                neck_fields,
                 no_via_pads: {
                     no_via_pads.sort_unstable();
                     no_via_pads
