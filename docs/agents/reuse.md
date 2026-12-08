@@ -269,7 +269,14 @@ rule keeps its own dimensions. The independent native check still
 decides whether the trial can be kept.
 An exact replay can also keep the previous board's copper item order
 and UUIDs when all donor tracks qualify and their IDs are unique.
-Nets with active length, skew or coupled-pair routing use ordinary routing.
+Nets with an active length or skew rule use ordinary routing. A
+differential pair under `diff_pairs` keeps its previous copper as a
+unit, both nets or neither: when the previous run routed its pairs as
+pairs too (its `board-router.json` beside the previous board says
+`diff_pairs.on`), the change touches neither net (their pads and all of
+their copper as they were) and the width rules are the previous
+project's. Otherwise both nets are listed under `differential_pair` and
+the pair is routed anew.
 A net can keep the connected portion of a proven segment tree when one
 terminal moves or leaves the net. For a short compatible move, the trial
 replaces the leaf's first segment with a connection to its original

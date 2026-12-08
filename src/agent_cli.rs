@@ -975,7 +975,7 @@ fn print_layout(
         .and_then(|trial| trial.size_mm)
     {
         println!(
-            "outline: {:.1} x {:.1} mm, sized from the parts ({} tried)",
+            "outline: {:.1} x {:.1} mm, sized from the parts by shrink ({} tried)",
             size[0],
             size[1],
             result.outline_sizing.len()
@@ -1257,6 +1257,7 @@ fn placement_facts(
     facts.cut = pcb_kicad::wall_cuts();
     facts.room = serde_json::from_value(report["room"].clone()).ok();
     facts.skeleton_race = serde_json::from_value(report["skeleton_race"].clone()).ok();
+    facts.sized_outline = serde_json::from_value(report["sized_outline"].clone()).ok();
     facts
 }
 
@@ -1741,6 +1742,9 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         &result.constraints,
         config.placer.tuning.refine_pad_near,
     );
+    if let Some(sized) = &facts.sized_outline {
+        println!("{}", sized.summary);
+    }
     print_layout(&result, &facts.constraints_missed).map_err(Failure::Internal)?;
     facts.board_mark_overlaps = result.labels.overlaps.clone();
     // Nothing ran after the first route: no move, no final ladder, nothing
@@ -1805,6 +1809,7 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     facts.automatic_rear_retry =
         serde_json::from_value(placed["automatic_rear_retry"].clone()).ok();
     facts.skeleton_race = serde_json::from_value(placed["skeleton_race"].clone()).ok();
+    facts.sized_outline = serde_json::from_value(placed["sized_outline"].clone()).ok();
     // The routed placement's (the race may keep another than the
     // placer's first-ranked).
     facts.closed_pads = result
@@ -2205,6 +2210,9 @@ fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         result.illegal,
         result.seconds,
     );
+    if let Some(sized) = &result.sized_outline {
+        println!("{}", sized.summary);
+    }
     let placed =
         serde_json::to_value(&result).map_err(|error| Failure::Internal(error.to_string()))?;
     let mut facts = placement_facts(command, &placed, config.tuning.refine_pad_near);

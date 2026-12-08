@@ -1815,6 +1815,8 @@ pub struct KiCadRunFacts {
     /// The placement's race over skeletons (board-placer.json's
     /// `skeleton_race`), when the placer ran with it on.
     pub skeleton_race: Option<crate::board_placer::KiCadSkeletonRaceReport>,
+    /// The outline the tool sized (board-placer.json's `sized_outline`).
+    pub sized_outline: Option<crate::KiCadSizedOutline>,
     /// The router file's values below the project's minimum that the run
     /// allowed, with what became of them.
     pub rule_overrides: Vec<crate::run_diagnosis::KiCadOverrideOutcome>,
@@ -2943,6 +2945,7 @@ impl KiCadRunFacts {
             corridors: None,
             race: None,
             skeleton_race: None,
+            sized_outline: None,
             rule_overrides: Vec::new(),
             bus_groups: None,
             panel_copies: None,
@@ -3360,6 +3363,14 @@ pub struct KiCadVerdict {
     /// when the race was off or the board a panel).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skeleton_race: Option<String>,
+    /// Placements and layouts of a project whose outline the tool sized
+    /// (`"outline": {}`): the size, the size the parts' area gives, what
+    /// raised or enlarged it, how full it is, the smallest outline the
+    /// room's estimate allows, the `outline` entry that pins it (`pin`),
+    /// and all of it in one line (`summary`). The size is the project's:
+    /// the same in a place check and a layout, at every seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sized_outline: Option<crate::KiCadSizedOutline>,
     /// The router file's values below the project's minimum that the run
     /// routed with (`allow_below_project_minimum`), each with the value
     /// requested, the project's minimum and its source, the value routed
@@ -6793,6 +6804,7 @@ pub(crate) fn judge_at(
             .skeleton_race
             .as_ref()
             .map(|race| race.summary.clone()),
+        sized_outline: facts.sized_outline.clone(),
         bus_groups: facts.bus_groups.clone(),
         panel_copies: facts.panel_copies.clone(),
         sub_boards: facts.sub_boards.clone(),
@@ -10108,6 +10120,7 @@ mod tests {
             capacitor_median_mm: Some(6.94),
             capacitors_within_3mm: Some(share),
             worst_capacitors: vec![vec![], vec!["C4".into(), "C9".into()], vec!["C5".into()]],
+            rail_names_only: false,
         };
         facts.decoupling = Some(decoupling(0.071));
         let verdict = judge(&facts);

@@ -332,6 +332,47 @@ pub struct KiCadPerimeterContactRecovery {
     pub work_seconds: f64,
 }
 
+/// An outline the tool sized from the parts (`"outline": {}` without a
+/// factor): one size for the project, the same in a place check and in a
+/// layout and at every seed.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct KiCadSizedOutline {
+    pub size_mm: [f64; 2],
+    /// The size the parts' area gives: `default_area_factor` times
+    /// `parts_mm2`, at the aspect, in half millimetres.
+    pub area_size_mm: [f64; 2],
+    /// The footprints' bodies with spacing.
+    pub parts_mm2: f64,
+    /// The board's area over `parts_mm2`.
+    pub area_factor: f64,
+    /// `room.utilization` at this size, front and back.
+    pub utilization: [f64; 2],
+    /// What raised the size above the area's: rows, an edge's parts, a
+    /// part longer than a side, held parts' area (empty: the area set it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raised_for: Vec<String>,
+    /// The room's estimate of the smallest outline that holds the parts
+    /// (`room.smallest_outline_mm`).
+    pub smallest_outline_mm: [f64; 2],
+    /// The `outline` entry for constraints.json that pins this size.
+    pub pin: serde_json::Value,
+    /// All of it in one line (also on stderr and in the verdict).
+    pub summary: String,
+}
+
+impl KiCadSizedOutline {
+    /// The settled size for the constraints' outline: every later
+    /// application of the outline then gives it.
+    pub fn settled(&self) -> crate::placement_constraints::KiCadSettledOutline {
+        crate::placement_constraints::KiCadSettledOutline {
+            size_mm: self.size_mm,
+            area_size_mm: self.area_size_mm,
+            part_area_mm2: self.parts_mm2,
+            why: self.raised_for.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct KiCadBoardPlacerResult {
     /// Initial pose offered to one seed. The reported final pose may differ.
@@ -386,6 +427,10 @@ pub struct KiCadBoardPlacerResult {
     /// The board size a constraints outline set (automatic or given).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline_mm: Option<[f64; 2]>,
+    /// Where the tool sized the outline (`"outline": {}`): the size, what
+    /// set it, how full it is and the entry that pins it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sized_outline: Option<KiCadSizedOutline>,
     /// How full each side is, front and back: `room.utilization` (the
     /// movable parts' bodies with spacing over the usable area); the hints
     /// call a side full above `room.target_utilization`.

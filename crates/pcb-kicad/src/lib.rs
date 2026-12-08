@@ -135,6 +135,7 @@ pub use project_rules::{
 pub use quality::{KiCadDecoupling, KiCadQualityReport, score_kicad_board};
 
 // A board placed (pcb-kicad-place).
+pub use board_placer::KiCadSizedOutline;
 pub use board_placer::{
     BodyNearReseat, KiCadAutoRearRetry, KiCadAutoRearRetryStatus, KiCadBoardPlacerConfig,
     KiCadBoardPlacerResult, KiCadClosedPad, KiCadExitMove, KiCadPadExits, KiCadPadExitsCensus,

@@ -307,7 +307,7 @@ hole, a via in a pad; `board_router/result.rs`, `router_planned`). No
 stub is kept, nothing is searched again, and its counts are not the
 run's work: routes and work units are the same with and without it.
 
-**A pad walled by its own footprint's copper.** To KiCad 10.0.7 a copper
+**A pad walled by its own footprint's copper.** To KiCad 10 a copper
 graphic of a footprint that is not a net tie is copper of no net, also
 where it touches or covers a pad of that footprint: it never conducts
 (two pads joined only by it stay unconnected), the pad it touches has a
@@ -366,7 +366,7 @@ contact with the graphic stays the run's. They are listed in
 `walled pad: ...` lines, and in a next action that offers to accept them
 or to rework the footprint: a net tie of the pads the graphic touches
 (`net_tie_pad_groups`), or the graphic as a custom pad's primitive where
-it touches one pad (kicad-cli 10.0.7 accepts both cleanly; a net tie
+it touches one pad (KiCad 10 accepts both cleanly; a net tie
 group of one pad does not). run.py's strict rule (rule 5) takes such a
 finding as the designer's when the designer's board pairs the graphic
 with a pad of the track's net, or with another pad of that footprint while
@@ -1326,7 +1326,14 @@ deeper ball whose class via does not fit a diagonal gap gets a dog-bone: a
 stub and a via in the gap toward the nearer way out, at the largest size
 that keeps every clearance, fixed copper written only where the route uses
 it (`fanout_used`). A board with no plan routes exactly as with the switch
-off; an array whose class via fits is left to the search. Glasgow's inner
+off; an array whose class via fits is left to the search, with one
+exception: where two class vias one pitch apart leave no track of the
+class between them (copper or hole clearance; the via field would close
+every layer under the array) and a smaller size of the project's keeps
+that channel, the inner balls take the plan at the sizes that keep it
+(`vias_leave_channel`; cynthion's caBGA-256 at 0.8 mm: the class's
+0.457/0.203 mm via leaves 0.343 mm where a track asks 0.381 mm, the
+project's 0.41/0.15 mm leaves 0.39 mm; [experiments/dense-route.md](experiments/dense-route.md)). Glasgow's inner
 balls had taken 47 % of its search work; the fan-outs took it from 55 to 15
 open on the designer placement, and no other tier board moved. The placer
 keeps the far side free under the vias (the placer's `tuning.via_in_pad_far_side`).

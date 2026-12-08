@@ -30,6 +30,15 @@
 //! it; the stub at the class's width, else the neck. A ball with a via in
 //! its pad (`via_in_pad`) or a board's own via keeps that.
 //!
+//! An array whose class via fits the gap is the search's, with one
+//! exception (`vias_leave_channel`): where two class vias a pitch apart
+//! leave no track of the class between them, on any layer, and a smaller
+//! size of the project's keeps that channel, the inner balls take the
+//! plan at the sizes that keep it. Cynthion's caBGA-256 (0.8 mm, 0.41 mm
+//! balls, class 0.127/0.127 mm, hole clearance 0.24 mm): the class's
+//! 0.457/0.203 mm via leaves 0.343 mm of copper gap where a track asks
+//! 0.381 mm, the designer's 0.41/0.15 mm leaves 0.39 mm.
+//!
 //! The lowering makes each planned stub and via fixed copper of the
 //! ball's net (`<ball> fan-out stub`, `... fan-out via ring` on the ball's
 //! layer, `... fan-out via` on the others, `... fan-out hole`); on the
@@ -429,6 +438,22 @@ fn search_via_fits(
         && drill / 2.0 + config.hole_clearance_mm + SAFETY <= room
 }
 
+/// Whether a track of `width` passes between two vias of `diameter` and
+/// `drill` one `pitch` apart, keeping `clearance` from their copper and the
+/// hole clearance from their holes: the channel a field of dog-bones leaves
+/// on every layer its vias cross.
+fn vias_leave_channel(
+    pitch: f64,
+    diameter: f64,
+    drill: f64,
+    width: f64,
+    clearance: f64,
+    config: &KiCadBoardRouterConfig,
+) -> bool {
+    width + 2.0 * clearance + SAFETY <= pitch - diameter
+        && width + 2.0 * config.hole_clearance_mm + SAFETY <= pitch - drill
+}
+
 /// The via sizes to try, largest first: the class's and the project's
 /// predefined sizes within the board's via minimums.
 fn via_sizes(config: &KiCadBoardRouterConfig, class: &core::RuleClass) -> Vec<[f64; 2]> {
@@ -743,18 +768,38 @@ pub(crate) fn plan(
             // Where the net's own via fits a diagonal gap, the search puts
             // its dog-bone there itself (ZSWatch's NORA-B106 at 1.1 mm,
             // vd-rd's BGA-96): the plan prepares only what it cannot.
+            // Not where two such vias a pitch apart leave no track of the
+            // class between them and a smaller size of the project's does
+            // (cynthion's caBGA-256 at 0.8 mm: 0.457/0.203 fits the gap
+            // and closes the channels under the array on every layer, the
+            // designer's 0.41/0.15 keeps one track between two vias): the
+            // plan then takes the sizes that keep the channel.
             let own = classes[nets[net as usize].class];
-            if search_via_fits(
-                grid.pitch,
-                half,
-                own.via_diameter,
-                own.via_drill,
-                own.clearance,
-                config,
-            ) {
+            let through_sizes = via_sizes(config, &own);
+            let channel = |diameter: f64, drill: f64| {
+                vias_leave_channel(
+                    grid.pitch,
+                    diameter,
+                    drill,
+                    own.trace_width,
+                    own.clearance,
+                    config,
+                )
+            };
+            let fits = |diameter: f64, drill: f64| {
+                search_via_fits(grid.pitch, half, diameter, drill, own.clearance, config)
+            };
+            let own_fits = fits(own.via_diameter, own.via_drill);
+            let keeping: Vec<[f64; 2]> = through_sizes
+                .iter()
+                .copied()
+                .filter(|&[diameter, drill]| channel(diameter, drill) && fits(diameter, drill))
+                .collect();
+            if own_fits && (channel(own.via_diameter, own.via_drill) || keeping.is_empty()) {
                 summary.searched += 1;
                 continue;
             }
+            let through_sizes = if own_fits { keeping } else { through_sizes };
             let layer = obstacle.layers.trailing_zeros() as usize;
             let local = grid.local[position];
             // Where the net's other pads lie, in the frame (a ball on a
@@ -800,7 +845,6 @@ pub(crate) fn plan(
             // The via: the shortest span the board allows to a routable
             // layer (a micro via at its own size), else a through via.
             let span = fanout_span(spans, layer, net, &class, planes);
-            let through_sizes = via_sizes(config, &class);
             let choices: Vec<(Option<core::ViaSpan>, Vec<[f64; 2]>)> = match span {
                 Some(span) => vec![
                     (
@@ -1583,6 +1627,71 @@ mod tests {
             (11, 1, 0.4, 0.2)
         );
         assert_eq!(planned.parts[0].second_ring_planned, 1);
+    }
+
+    /// Cynthion's caBGA-256 rules: the class via fits the diagonal gap, but
+    /// two of them a pitch apart leave no track of the class between them
+    /// (0.343 mm of copper gap against 0.381; 0.235 mm from the holes
+    /// against 0.24), and the project's 0.41/0.15 does.
+    #[test]
+    fn a_class_via_that_closes_the_channels_gives_way_to_a_size_that_keeps_them() {
+        let (parts, obstacles, nets, no_via) = array(10, 0.8, 0.41);
+        let default = core::RuleClass {
+            trace_width: 0.127,
+            clearance: 0.127,
+            via_diameter: 0.4572,
+            via_drill: 0.2032,
+            layers: 0,
+        };
+        let mut config = KiCadBoardRouterConfig {
+            hole_clearance_mm: 0.24,
+            hole_to_hole_clearance_mm: 0.254,
+            project_rules: Some(KiCadProjectRulesReport {
+                via_sizes: vec![[0.41, 0.15], [0.4572, 0.2032], [0.762, 0.381]],
+                via_minimums: [0.41, 0.15, 0.125],
+                ..KiCadProjectRulesReport::default()
+            }),
+            ..KiCadBoardRouterConfig::default()
+        };
+        let run = |config: &KiCadBoardRouterConfig, class: core::RuleClass| {
+            super::plan(
+                &parts,
+                &obstacles,
+                &nets,
+                &[class],
+                &no_via,
+                &BTreeSet::new(),
+                (&[], &[]),
+                config,
+            )
+        };
+        let planned = run(&config, default);
+        assert_eq!(planned.parts[0].inner, 36);
+        assert_eq!(planned.parts[0].searched, 0);
+        assert_eq!(planned.fanouts.len(), 36);
+        assert!(
+            planned
+                .fanouts
+                .iter()
+                .all(|fanout| (fanout.diameter, fanout.drill) == (0.41, 0.15))
+        );
+        // A class whose track passes between two of its own vias keeps
+        // them, and the search places them.
+        let thin = core::RuleClass {
+            trace_width: 0.1,
+            clearance: 0.1,
+            ..default
+        };
+        let searched = run(&config, thin);
+        assert_eq!(
+            (searched.fanouts.len(), searched.parts[0].searched),
+            (0, 36)
+        );
+        // Without a size that keeps the channel the class via stays the
+        // search's, as before.
+        config.project_rules.as_mut().unwrap().via_sizes = vec![[0.4572, 0.2032]];
+        let none = run(&config, default);
+        assert_eq!((none.fanouts.len(), none.parts[0].searched), (0, 36));
     }
 
     #[test]
