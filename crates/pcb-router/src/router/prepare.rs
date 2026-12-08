@@ -152,17 +152,20 @@ impl Router {
                     if let Some(range) = self.grid.node_range(reach) {
                         neck_zones.push(range);
                     }
-                    // A prepared via field the pad lies in
-                    // (`Board::neck_fields`): the channels between its
-                    // vias go on beyond the reach.
-                    for field in &self.board.neck_fields {
-                        if contains(field, terminal.anchor)
-                            && let Some(range) = self.grid.node_range(*field)
-                            && !neck_zones.contains(&range)
-                        {
-                            neck_zones.push(range);
-                        }
-                    }
+                }
+            }
+            // The prepared via fields a pad of the net lies in
+            // (`Board::neck_fields`), whatever the pad's width: a ball is
+            // no narrow pad, and the channels between the field's vias
+            // are.
+            for field in &self.board.neck_fields {
+                if description
+                    .terminals
+                    .iter()
+                    .any(|terminal| contains(field, terminal.anchor))
+                    && let Some(range) = self.grid.node_range(*field)
+                {
+                    neck_zones.push(range);
                 }
             }
         }

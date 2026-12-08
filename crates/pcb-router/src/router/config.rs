@@ -41,7 +41,7 @@ pub struct Config {
     /// Within this distance of a net's own narrow pads (narrower than its
     /// track plus clearance) the net routes at the board's neck width: the
     /// fan-out of a fine-pitch part; also throughout a prepared via field
-    /// such a pad lies in (`Board::neck_fields`). 0 turns it off.
+    /// a pad of the net lies in (`Board::neck_fields`). 0 turns it off.
     pub neck_reach: f64,
     /// Iterations without fewer conflicted nets that negotiation waits
     /// once the price of sharing is at its cap.

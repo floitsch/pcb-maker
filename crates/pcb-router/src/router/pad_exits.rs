@@ -376,17 +376,21 @@ impl ExitProbe {
                     .collect(),
                 _ => Vec::new(),
             };
-            // The prepared via fields those pads lie in
+            // The prepared via fields a pad of the net lies in
             // (`Board::neck_fields`).
-            let fields: Vec<&crate::geometry::Aabb> = board
-                .neck_fields
-                .iter()
-                .filter(|field| {
-                    zones
-                        .iter()
-                        .any(|anchor| super::prepare::contains(field, *anchor))
-                })
-                .collect();
+            let fields: Vec<&crate::geometry::Aabb> = match self.neck_of[class] {
+                Some(_) if self.neck_reach > 0.0 => board
+                    .neck_fields
+                    .iter()
+                    .filter(|field| {
+                        description
+                            .terminals
+                            .iter()
+                            .any(|other| super::prepare::contains(field, other.anchor))
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
             let reach = self.neck_reach;
             let class_of = |cell: usize| -> usize {
                 let point = grid.center_of(cell);

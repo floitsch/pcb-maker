@@ -5335,15 +5335,22 @@ fn the_pin_row_cost_keeps_other_nets_out_from_between_a_parts_pads() {
     assert!(!crosses(5.0));
 }
 
-/// A net with narrow pads at both ends and a gap only its neck passes
-/// half way, beyond the neck's reach of either pad: it goes round. With
-/// the pads in a neck field (`Board::neck_fields`, a prepared via field)
-/// it is at the neck width throughout the field and takes the gap.
+/// A net with wide pads and a gap only its neck passes between them: it
+/// goes round at its class's width. With a pad in a neck field
+/// (`Board::neck_fields`, a prepared via field) it is at the neck width
+/// throughout the field and takes the gap.
 #[test]
-fn a_net_with_a_narrow_pad_in_a_neck_field_necks_throughout_the_field() {
+fn a_net_with_a_pad_in_a_neck_field_necks_throughout_the_field() {
     let mut board = pin_row_board(4.0, 2.0);
     board.pin_row_gaps.clear();
     board.classes[0].trace_width = 0.4;
+    // Net S's pads are no narrow pads: no neck zone of their own.
+    for (pad, y) in [(3, 2.0), (4, 8.0)] {
+        board.obstacles[pad].shape = Shape::Circle {
+            center: [4.5, y],
+            radius: 0.4,
+        };
+    }
     let run = |board: &Board| {
         let config = Config {
             pitches: vec![0.05],
@@ -5360,7 +5367,7 @@ fn a_net_with_a_narrow_pad_in_a_neck_field_necks_throughout_the_field() {
     };
     let (crosses, widths) = run(&board);
     assert!(!crosses);
-    assert!(widths.contains(&0.4) && widths.contains(&0.15));
+    assert!(widths.iter().all(|width| *width == 0.4));
     board.neck_fields = vec![crate::geometry::Aabb {
         minimum: [3.0, 1.0],
         maximum: [7.0, 9.0],
@@ -5368,12 +5375,14 @@ fn a_net_with_a_narrow_pad_in_a_neck_field_necks_throughout_the_field() {
     let (crosses, widths) = run(&board);
     assert!(crosses);
     assert!(widths.iter().all(|width| *width == 0.15));
-    // A field the net has no narrow pad in changes nothing.
+    // A field the net has no pad in changes nothing.
     board.neck_fields = vec![crate::geometry::Aabb {
         minimum: [3.0, 3.0],
         maximum: [7.0, 7.0],
     }];
-    assert!(!run(&board).0);
+    let (crosses, widths) = run(&board);
+    assert!(!crosses);
+    assert!(widths.iter().all(|width| *width == 0.4));
 }
 
 /// The same row with its gaps the clean-up's only (`cleanup_only`: a row
