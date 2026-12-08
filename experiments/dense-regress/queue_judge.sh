@@ -1,7 +1,8 @@
 #!/bin/bash
 # Copyright (C) 2026 Florian Loitsch.
-# The judge of the dense-regress change (a prepared via field is crossed at
-# the neck width): main against the change, at most 8 threads in all.
+# The judge of the dense-regress change (a plan at the via size that keeps
+# a channel stands only where the router's lattice has a line in it): main
+# against the change, at most 8 threads in all.
 #   0. the short check, route mode, 4 threads a run, the two at once:
 #      cynthion from our own placement (trial-1203 t1b/out/placed, ladder
 #      budget 1200 s) and on the designer's placement with the copper
@@ -13,9 +14,11 @@
 #   2. the designer tier (4 x 1 a side, --quality, --order peak-desc, the
 #      night's budget scale, the sides at once).
 # <out>/table.md is rewritten after every stage; <out>/.done at the end.
-# Nothing starts from 01:30 (the designer tier: from 22:15, midnight to
-# 01:30 included) until the night's summary exists, nor while the nightly
-# runs or less than 16 GB are free.
+# Nothing starts from 01:30 (the designer tier: from 21:00, midnight to
+# 01:30 included: at 4 x 1 a side it takes twice the night's three hours
+# of 8 x 1 halved, and 22:15 would reach into the nightly) until the
+# night's summary exists, nor while the nightly runs or less than 16 GB
+# are free.
 #
 #   queue_judge.sh <out> <budget scale> main=<binary> mine=<binary>
 set -u
@@ -41,7 +44,7 @@ wait_quiet() { # 16 GB free; not from 01:30 (long: a stage of hours, not from 22
   local long=${1:-}
   while :; do
     now=$((10#$(date +%H%M)))
-    if [ -n "$long" ] && [ "$now" -ge 2215 ]; then sleep 60; continue; fi
+    if [ -n "$long" ] && [ "$now" -ge 2100 ]; then sleep 60; continue; fi
     mem=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
     if { [ "$now" -ge 130 ] || [ -n "$long" ]; } && [ "$now" -lt 900 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then sleep 60; continue; fi
     if pgrep -f 'scripts/nightly\.sh' > /dev/null; then sleep 60; continue; fi
