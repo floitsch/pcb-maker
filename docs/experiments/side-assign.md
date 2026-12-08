@@ -294,6 +294,7 @@ has `"outline": {"area_factor": 1.0}` today.
 | --- | --- | --- |
 | cynthion from the schematic, defaults | 92.5 x 61.5 mm, front 68 %, 0 parts on the back, 19 parts without a place | 92.5 x 61.5 mm, 274 of 328 surface-mount parts on the back (the designer: 251), front 41 % / back 27 % and 7 % pins, 234 nets on both sides, every part placed |
 | video, free sides | 12 held parts on the back, 16 parts without a place | 126 moved (131 before), the five QFPs on the front, 8 without a place |
+| video, free sides, the default placement budget | every part placed, wirelength 26.3 m | every part placed, the skeleton kept (the first judge's runs fell back at all seeds), wirelength 20.9 m (the first judge's seed 1: 38.8 m) |
 | MIDAS-MK1.1, OpenFC, reCamera with the designer's sides | | placed boards identical byte for byte |
 
 ### The second judge

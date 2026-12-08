@@ -18,8 +18,8 @@
 #
 # Writes table.md after every unit (table.py) and touches .done at the end.
 # Nothing starts from 00:45 until the night's summary.md exists, nor while
-# the nightly runs; whatever still runs at 01:30 is stopped and its unit
-# runs again afterwards (the watch below). At most 12 threads.
+# the nightly runs; whatever still runs at 01:30 is killed and its unit
+# runs again afterwards (the watch at the end). At most 12 threads.
 #
 #   judge.sh                     the whole queue
 #   judge.sh one <kind> <args>   one unit (the queue calls itself)
@@ -60,7 +60,7 @@ one() {
       dir=$OUT/identity/$1
       [ -e "$dir/done" ] && return
       quiet
-      mkdir -p "$OUT/identity"
+      rm -rf "$dir"; mkdir -p "$OUT/identity"
       board=$(python3 "$HERE/prepare_task.py" "$TASKS" "$1" "$dir/project" --binary "$MAIN" \
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["board_id"])') || return
       for name in main mine; do
@@ -78,19 +78,16 @@ one() {
       cp -r "$ROOT/build/scratch/trial-1203/t1/work" "$dir-project"
       RAYON_NUM_THREADS=6 "$(binary "$1")" layout-kicad-board "$dir-project" cynthion "$dir" auto "$dir-project/layout.json" \
         > "$dir.log" 2> "$dir.err"
-      status=$?
-      [ -e "$OUT/stopped" ] && return
-      echo "exit $status" > "$dir.done"
+      echo "exit $?" > "$dir.done"
       ;;
     free) # <main|mine> <seed> <task>
       dir=$OUT/free/$1-s$2/$3
       [ -e "$dir/results.json" ] && return
       quiet
-      mkdir -p "$OUT/free/$1-s$2"
+      rm -rf "$dir"; mkdir -p "$OUT/free/$1-s$2"
       python3 "$REPO/benchmarks/agent-tasks/run.py" "$dir" --tasks "$HERE/free-sides.json" --only "$3" \
         --binary "$(binary "$1")" --free-sides "$MINE" --placer "{\"tuning\": {\"seed\": $2}}" \
         --jobs 1 --threads 2 > "$dir.log" 2>&1
-      [ -e "$OUT/stopped" ] && rm -rf "$dir"
       ;;
     sized-place) # <main|mine> <directory> <board id, may hold a space>
       dir=$OUT/sized/place-$1/$2
@@ -99,9 +96,7 @@ one() {
       rm -rf "$dir"; mkdir -p "$OUT/sized/place-$1"
       RAYON_NUM_THREADS=2 PCB_PLACER_WORK_SECONDS=20 "$(binary "$1")" place-kicad-board "$SIZED/proj/$2" "${*:3}" "$dir" \
         "$SIZED/proj/$2/layout.json" > "$dir.log" 2> "$dir.err"
-      status=$?
-      [ -e "$OUT/stopped" ] && return
-      echo "exit $status" > "$dir.done"
+      echo "exit $?" > "$dir.done"
       ;;
     sized) # <main|mine> <seed> <directory> <board id>
       dir=$OUT/sized/$1-s$2/$3
@@ -110,18 +105,15 @@ one() {
       rm -rf "$dir"; mkdir -p "$OUT/sized/$1-s$2"
       RAYON_NUM_THREADS=2 "$(binary "$1")" layout-kicad-board "$SIZED/proj/$3" "${*:4}" "$dir" auto \
         "$SIZED/proj/$3/layout.json" --placement-seed "$2" > "$dir.log" 2> "$dir.err"
-      status=$?
-      [ -e "$OUT/stopped" ] && return
-      echo "exit $status" > "$dir.done"
+      echo "exit $?" > "$dir.done"
       ;;
     fixed) # <task>: main on a task of free-sides.json with its sides as they are (pico-ice's reference)
       dir=$OUT/fixed/$1
       [ -e "$dir/results.json" ] && return
       quiet
-      mkdir -p "$OUT/fixed"
+      rm -rf "$dir"; mkdir -p "$OUT/fixed"
       python3 "$REPO/benchmarks/agent-tasks/run.py" "$dir" --tasks "$HERE/free-sides.json" --only "$1" \
         --binary "$MAIN" --jobs 1 --threads 2 > "$dir.log" 2>&1
-      [ -e "$OUT/stopped" ] && rm -rf "$dir"
       ;;
   esac
   python3 "$HERE/table.py" "$OUT" > "$OUT/table.md.$$" 2> "$OUT/table.err" && mv "$OUT/table.md.$$" "$OUT/table.md"
@@ -166,22 +158,29 @@ print('\n'.join(json.load(open('$REPO/benchmarks/agent-tasks/short.json'))['boar
     done
   } | xargs -P 6 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
 }
-# The watch: at 01:30 whatever runs is stopped (its unit leaves no result
-# and runs again); the queue starts over until a pass ends undisturbed.
+if [ "${1:-}" = queue ]; then queue; exit; fi
+# The watch: the queue runs as a process group of its own; at 01:30 the
+# group is killed (a unit without its marker runs again) and the queue
+# starts over once the night's summary.md exists.
 while :; do
-  rm -f "$OUT/stopped"
-  queue &
+  setsid "$0" queue &
   pass=$!
+  stopped=
   while kill -0 $pass 2> /dev/null; do
     now=$((10#$(date +%H%M)))
     if [ "$now" -ge 130 ] && [ "$now" -lt 1000 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then
-      touch "$OUT/stopped"
-      pkill -f "^$MAIN " ; pkill -f "^$MINE "
+      stopped=1
+      kill -TERM -- -$pass 2> /dev/null
+      sleep 5
+      kill -KILL -- -$pass 2> /dev/null
+      break
     fi
     sleep 30
   done
-  [ -e "$OUT/stopped" ] || break
+  wait $pass 2> /dev/null
+  [ -z "$stopped" ] && break
   while [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ] && [ $((10#$(date +%H%M))) -lt 1000 ]; do sleep 120; done
+  while pgrep -f 'scripts/nightly\.sh' > /dev/null; do sleep 120; done
 done
 python3 "$HERE/table.py" "$OUT" > "$OUT/table.md"
 touch "$OUT/.done"
