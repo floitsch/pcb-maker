@@ -38,6 +38,10 @@
 //! balls, class 0.127/0.127 mm, hole clearance 0.24 mm): the class's
 //! 0.457/0.203 mm via leaves 0.343 mm of copper gap where a track asks
 //! 0.381 mm, the designer's 0.41/0.15 mm leaves 0.39 mm.
+//! Such a plan names the channels between its vias (`PartChannels`); the
+//! lowering keeps it only where the router's lattice has a line in them
+//! (`lower::lattice_misses`), else it lowers again with the part's class
+//! vias the search's (`FanoutPart::class_vias`).
 //!
 //! The lowering makes each planned stub and via fixed copper of the
 //! ball's net (`<ball> fan-out stub`, `... fan-out via ring` on the ball's
@@ -76,6 +80,63 @@ const SAFETY: f64 = 1.0e-5;
 pub(crate) struct FanoutPart {
     pub reference: String,
     pub pads: Vec<(usize, bool)>,
+    /// The router's lattice has no line in the channels between the vias
+    /// the plan would prepare in place of the class's (`PartChannels`,
+    /// `lower::lattice_misses`): the class's vias stay the search's.
+    pub class_vias: bool,
+}
+
+/// The channels between a part's prepared vias one pitch apart, where the
+/// plan took the vias' size for the track those channels keep
+/// (`vias_leave_channel`): what the router's lattice must offer for the
+/// plan's premise to hold.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PartChannels {
+    pub reference: String,
+    /// Per channel: the axis its two vias are apart on, its centre on that
+    /// axis, and how far from the centre a class track still keeps its
+    /// clearances (negative: no lattice line runs along the channel, the
+    /// array is turned against the board's axes).
+    pub channels: Vec<(usize, f64, f64)>,
+}
+
+/// The channels between `fanouts`' vias one `pitch` apart for a track of
+/// `width` and `clearance` (`PartChannels::channels`).
+fn channels_between(
+    fanouts: &[PlannedFanout],
+    pitch: f64,
+    width: f64,
+    clearance: f64,
+    hole_clearance: f64,
+) -> Vec<(usize, f64, f64)> {
+    // By axis and centre in nanometres: the tightest of the pairs there.
+    let mut channels = BTreeMap::<(usize, i64), (f64, f64)>::new();
+    for (index, a) in fanouts.iter().enumerate() {
+        for b in &fanouts[index + 1..] {
+            let delta = [b.via[0] - a.via[0], b.via[1] - a.via[1]];
+            if (delta[0].hypot(delta[1]) - pitch).abs() > 1.0e-6 {
+                continue;
+            }
+            let copper = pitch - (a.diameter + b.diameter) / 2.0 - width - 2.0 * clearance;
+            let holes = pitch - (a.drill + b.drill) / 2.0 - width - 2.0 * hole_clearance;
+            let (axis, slack) = if delta[1].abs() <= 1.0e-6 {
+                (0, copper.min(holes) / 2.0)
+            } else if delta[0].abs() <= 1.0e-6 {
+                (1, copper.min(holes) / 2.0)
+            } else {
+                (0, -1.0)
+            };
+            let centre = (a.via[axis] + b.via[axis]) / 2.0;
+            let entry = channels
+                .entry((axis, (centre * 1.0e6).round() as i64))
+                .or_insert((centre, slack));
+            entry.1 = entry.1.min(slack);
+        }
+    }
+    channels
+        .into_iter()
+        .map(|((axis, _), (centre, slack))| (axis, centre, slack))
+        .collect()
 }
 
 /// One planned dog-bone.
@@ -147,6 +208,10 @@ pub(crate) struct PartPlan {
     pub kept: usize,
     /// Balls whose net's own via fits a diagonal gap: the search's.
     pub searched: usize,
+    /// The class's via closes the channels and a smaller size keeps them,
+    /// but the router's lattice has no line in them
+    /// (`FanoutPart::class_vias`): the balls are the search's.
+    pub lattice_missed: bool,
     /// Balls no gap and size fits, by label.
     pub refused: Vec<String>,
     /// Planned vias by size.
@@ -203,6 +268,9 @@ fn second_ring_protected<'a>(
 pub(crate) struct FanoutPlan {
     pub fanouts: Vec<PlannedFanout>,
     pub parts: Vec<PartPlan>,
+    /// Per part whose plan stands on a channel between its vias
+    /// (`PartChannels`).
+    pub channels: Vec<PartChannels>,
     pub work: u64,
 }
 
@@ -753,6 +821,8 @@ pub(crate) fn plan(
             }));
         }
         let first = plan.fanouts.len();
+        // Whether a ball's plan stands on the channel its via size keeps.
+        let mut by_channel = false;
         for position in order {
             let index = pads[position];
             let obstacle = &obstacles[index];
@@ -799,6 +869,19 @@ pub(crate) fn plan(
                 summary.searched += 1;
                 continue;
             }
+            // The sizes that keep the channel are worth their plan only
+            // where the router's lattice has a line in that channel: with
+            // little to spare (cynthion: 4.5 um a side) an array a few
+            // micrometres off the lattice's phase is a field of vias no
+            // class track passes on any layer (`lower::lattice_misses`
+            // finds it on the lowered board and has the board lowered
+            // again with `class_vias`).
+            if own_fits && part.class_vias {
+                summary.searched += 1;
+                summary.lattice_missed = true;
+                continue;
+            }
+            by_channel |= own_fits;
             let through_sizes = if own_fits { keeping } else { through_sizes };
             let layer = obstacle.layers.trailing_zeros() as usize;
             let local = grid.local[position];
@@ -919,6 +1002,18 @@ pub(crate) fn plan(
         }
         if summary.planned > 0 {
             plan.work += work;
+            if by_channel {
+                plan.channels.push(PartChannels {
+                    reference: part.reference.clone(),
+                    channels: channels_between(
+                        &plan.fanouts[first..],
+                        grid.pitch,
+                        narrow.trace_width,
+                        narrow.clearance,
+                        config.hole_clearance_mm,
+                    ),
+                });
+            }
         }
         plan.parts.push(summary);
     }
@@ -1331,6 +1426,11 @@ pub(crate) fn report(plan: &FanoutPlan) {
                 part.second_ring_planned
             ));
         }
+        if part.lattice_missed {
+            line.push_str(
+                ", the lattice has no line in the channels between prepared vias (the search's)",
+            );
+        }
         if SEEN.lock().is_ok_and(|mut seen| seen.insert(line.clone())) {
             eprintln!("{line}");
         }
@@ -1558,6 +1658,7 @@ mod tests {
             vec![FanoutPart {
                 reference: "U1".into(),
                 pads,
+                class_vias: false,
             }],
             obstacles,
             nets,
@@ -1692,6 +1793,72 @@ mod tests {
         config.project_rules.as_mut().unwrap().via_sizes = vec![[0.4572, 0.2032]];
         let none = run(&config, default);
         assert_eq!((none.fanouts.len(), none.parts[0].searched), (0, 36));
+        assert!(none.channels.is_empty());
+    }
+
+    /// The plan at the size that keeps the channel names the channels
+    /// between its vias and what a class track has to spare in them
+    /// (cynthion's rules: 4.5 um a side); told that the router's lattice
+    /// has no line in them (`FanoutPart::class_vias`), it leaves the
+    /// class's vias to the search as before.
+    #[test]
+    fn a_plan_that_stands_on_a_channel_names_it_and_gives_way_where_the_lattice_misses_it() {
+        let (mut parts, obstacles, nets, no_via) = array(10, 0.8, 0.41);
+        let default = core::RuleClass {
+            trace_width: 0.127,
+            clearance: 0.127,
+            via_diameter: 0.4572,
+            via_drill: 0.2032,
+            layers: 0,
+        };
+        let config = KiCadBoardRouterConfig {
+            hole_clearance_mm: 0.24,
+            hole_to_hole_clearance_mm: 0.254,
+            project_rules: Some(KiCadProjectRulesReport {
+                via_sizes: vec![[0.41, 0.15], [0.4572, 0.2032], [0.762, 0.381]],
+                via_minimums: [0.41, 0.15, 0.125],
+                ..KiCadProjectRulesReport::default()
+            }),
+            ..KiCadBoardRouterConfig::default()
+        };
+        let run = |parts: &[FanoutPart]| {
+            super::plan(
+                parts,
+                &obstacles,
+                &nets,
+                &[default],
+                &no_via,
+                &BTreeSet::new(),
+                (&[], &[]),
+                &config,
+            )
+        };
+        let planned = run(&parts);
+        assert_eq!(planned.fanouts.len(), 36);
+        let [part] = &planned.channels[..] else {
+            panic!("one part's channels: {:?}", planned.channels);
+        };
+        assert_eq!(part.reference, "U1");
+        // Vias in a square of gaps: channels on both axes, each half way
+        // between two via rows, on a ball row.
+        assert!(part.channels.iter().any(|channel| channel.0 == 0));
+        assert!(part.channels.iter().any(|channel| channel.0 == 1));
+        for &(axis, centre, slack) in &part.channels {
+            assert!((slack - 0.0045).abs() < 1.0e-9, "{slack}");
+            assert!(
+                planned
+                    .fanouts
+                    .iter()
+                    .any(|fanout| { ((fanout.via[axis] - centre).abs() - 0.4).abs() < 1.0e-9 })
+            );
+        }
+        parts[0].class_vias = true;
+        let searched = run(&parts);
+        assert_eq!(
+            (searched.fanouts.len(), searched.parts[0].searched),
+            (0, 36)
+        );
+        assert!(searched.parts[0].lattice_missed && searched.channels.is_empty());
     }
 
     #[test]

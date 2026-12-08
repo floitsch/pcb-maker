@@ -263,6 +263,12 @@ pub(super) struct Builder {
     /// With prepared fan-outs (`bga_fanout`): every footprint's SMD pads,
     /// for the plan once the board's copper is lowered.
     pub fanout_parts: Vec<bga_fanout::FanoutPart>,
+    /// The parts whose prepared via channels the router's lattice misses
+    /// (`lattice_misses`, from the lowering before this one).
+    pub lattice_missed: BTreeSet<String>,
+    /// The channels this lowering's plan stands on
+    /// (`bga_fanout::FanoutPlan::channels`).
+    pub fanout_channels: Vec<bga_fanout::PartChannels>,
     /// The pads holding a via already (`Context::pad_vias`).
     pub holding_vias: BTreeSet<usize>,
     /// The gaps between adjacent SMD pads of a footprint's pin rows

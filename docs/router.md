@@ -1321,7 +1321,20 @@ every layer under the array) and a smaller size of the project's keeps
 that channel, the inner balls take the plan at the sizes that keep it
 (`vias_leave_channel`; cynthion's caBGA-256 at 0.8 mm: the class's
 0.457/0.203 mm via leaves 0.343 mm where a track asks 0.381 mm, the
-project's 0.41/0.15 mm leaves 0.39 mm; [experiments/dense-route.md](experiments/dense-route.md)). Glasgow's inner
+project's 0.41/0.15 mm leaves 0.39 mm; [experiments/dense-route.md](experiments/dense-route.md)).
+That plan stands only where the router's lattice has a line in those
+channels (`lower::lattice_misses`, on the lowered board with the lattice
+the router will take, `pin_lines::lattice`): within the channel's slack of
+its centre, 0.0045 mm a side on cynthion. `Grid::choose` holds the array's
+channels for the neck width only (0.018 mm a side), so an array may lie a
+few micrometres off the lattice's phase; the prepared vias are then a
+field no class track passes on any layer, and the board is lowered again
+with that array's class vias left to the search, as an array whose class
+via keeps the channel is (cynthion on the designer's placement: on the
+lattice, the plan stands; on our own placement of it 0.005 and 0.01 mm
+off, where the plan's regular rungs ended at 33 unconnected items against
+2 with the search's vias). An array turned against the board's axes has
+no lattice line along its channels and keeps the search's vias. Glasgow's inner
 balls had taken 47 % of its search work; the fan-outs took it from 55 to 15
 open on the designer placement, and no other tier board moved. The placer
 keeps the far side free under the vias (the placer's `tuning.via_in_pad_far_side`).
