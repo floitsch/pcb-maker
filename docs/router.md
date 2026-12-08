@@ -1022,9 +1022,9 @@ left of the way out of one part has to be on the right of the way out of
 the other, wherever the parts stand and however they are turned (a
 pair's series parts side by side pass the order on). With the pairs on,
 the verdict names the pairs between two parts whose pads ask for a
-crossing, with the pins to exchange (`verdict/pair_order.rs`, a next
-action starting `differential pairs reach their two parts in opposite
-orders`): surface pads at an edge of their part's pads, side by side
+crossing, with the pins to exchange (`verdict/pair_order.rs`; the next
+action starts with "differential pairs reach their two parts in opposite
+orders"): surface pads at an edge of their part's pads, side by side
 across their way out; plated holes, a part of the two pads alone, pads
 inside a grid and pads one behind the other tell no order. The tester's
 FPGA board has it on all four TMDS pairs
