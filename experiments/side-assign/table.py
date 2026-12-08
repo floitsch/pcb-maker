@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import measure  # noqa: E402
 
 ROOT = Path("/home/flo/programming/pcb-maker")
-NIGHT = ROOT / "build/nightly/2026-12-03/sweep"
+NIGHT = ROOT / "build/nightly/2026-12-08/sweep"
 SEEDS = (1, 101, 201)
 
 
@@ -97,8 +97,8 @@ def schematic(out):
                      f'{sides.get("smd_back", "?")} of {sides.get("smd", "?")} | {sides.get("nets_both_sides", "?")} | '
                      f'{unconnected.group(1) if unconnected else ("0" if said and said.group(1).startswith("complete") else "?")} | '
                      f'{verdict.get("work_seconds", "?")} |')
-    lines += ["", "Main's stored trial on this project: no placement at two sizes on defaults; 103.5 x 69 mm from the "
-              "verdict's suggestion, 8 unconnected (trial-1203, T1b).", ""]
+    lines += ["", "The designer's board is 56 x 56 mm. The first judge (main a66acf9a and the branch before the merge "
+              "with sized-outline): 92.5 x 61.5 mm, 0 parts on the back, 276 unconnected for both.", ""]
     return lines
 
 
@@ -106,7 +106,7 @@ def free(out):
     tasks = [task["name"] for task in load(Path(__file__).resolve().parent / "free-sides.json")["tasks"]]
     night = {row["name"]: row for row in load(NIGHT / "results.json") or []}
     lines = ["## Free sides: KiCad's unconnected items (and strict passes) per task and placer seed", "",
-             "| Task | Fixed sides (nightly 2026-12-03) | " + " | ".join(f"main s{seed}" for seed in SEEDS) + " | "
+             "| Task | Fixed sides (nightly 2026-12-08) | " + " | ".join(f"main s{seed}" for seed in SEEDS) + " | "
              + " | ".join(f"branch s{seed}" for seed in SEEDS) + " |",
              "| --- | --- | " + " | ".join("---" for _ in range(2 * len(SEEDS))) + " |"]
     rows = {}
@@ -157,12 +157,77 @@ def free(out):
     return lines
 
 
+def sized(out):
+    """The from-schematic projects (experiments/sized-outline/boards.txt): outlines the tool sizes."""
+    boards = [line.split(" ", 1)[0] for line in (ROOT / "build/scratch/sized-outline/boards.txt").read_text().splitlines() if line]
+    lines = ["## From-schematic projects, outline sized by the tool: outline, SMD on the back, unconnected per seed", "",
+             "| Project | main outline | branch outline | Sizes per arm (place check and layouts) | SMD on the back main / branch | "
+             + " | ".join(f"main s{seed}" for seed in SEEDS) + " | " + " | ".join(f"branch s{seed}" for seed in SEEDS) + " |",
+             "| --- | --- | --- | --- | --- | " + " | ".join("---" for _ in range(2 * len(SEEDS))) + " |"]
+    pooled = {name: {"complete": 0, "unconnected": 0, "none": 0, "finished": 0} for name in ("main", "mine")}
+    both = {"cells": 0, "main": 0, "mine": 0, "complete_main": 0, "complete_mine": 0}
+    for board in boards:
+        cells, sizes, backs = {}, {"main": set(), "mine": set()}, {}
+        for name in ("main", "mine"):
+            placed = load(f"{out}/sized/place-{name}/{board}/board-placer.json") or {}
+            if placed.get("outline_mm"):
+                sizes[name].add(tuple(placed["outline_mm"]))
+            for seed in SEEDS:
+                directory = f"{out}/sized/{name}-s{seed}/{board}"
+                if not os.path.exists(f"{directory}.done"):
+                    cells[(name, seed)] = None
+                    continue
+                verdict = load(f"{directory}/verdict.json") or {}
+                placer = load(f"{directory}/result/board-placer.json") or load(f"{directory}/placed/board-placer.json") or {}
+                if placer.get("outline_mm"):
+                    sizes[name].add(tuple(placer["outline_mm"]))
+                files = glob.glob(f"{directory}/result/*.kicad_pcb") or glob.glob(f"{directory}/placed/*.kicad_pcb")
+                if files:
+                    sides = measure.measure(files[0])
+                    backs[name] = f'{sides["smd_back"]} of {sides["smd"]}'
+                cells[(name, seed)] = {"status": verdict.get("status"), "unconnected": verdict.get("kicad_unconnected_items")}
+                pooled[name]["finished"] += 1
+                pooled[name]["complete"] += verdict.get("status") == "complete"
+                if verdict.get("kicad_unconnected_items") is None:
+                    pooled[name]["none"] += 1
+                else:
+                    pooled[name]["unconnected"] += verdict["kicad_unconnected_items"]
+        for seed in SEEDS:
+            main, mine = cells[("main", seed)], cells[("mine", seed)]
+            if main and mine and main["unconnected"] is not None and mine["unconnected"] is not None:
+                both["cells"] += 1
+                both["main"] += main["unconnected"]
+                both["mine"] += mine["unconnected"]
+                both["complete_main"] += main["status"] == "complete"
+                both["complete_mine"] += mine["status"] == "complete"
+
+        def shown(numbers):
+            if numbers is None:
+                return "-"
+            if numbers["unconnected"] is None:
+                return f'no result ({numbers["status"]})'
+            return f'{numbers["unconnected"]}{" complete" if numbers["status"] == "complete" else ""}'
+
+        def size(name):
+            return ", ".join(f"{width:g} x {height:g}" for width, height in sorted(sizes[name])) or "-"
+        one = "one each" if all(len(sizes[name]) <= 1 for name in sizes) else "DIFFERENT SIZES"
+        lines.append(f'| {board} | {size("main")} | {size("mine")} | {one} | {backs.get("main", "-")} / {backs.get("mine", "-")} | '
+                     + " | ".join(shown(cells[(name, seed)]) for name in ("main", "mine") for seed in SEEDS) + " |")
+    lines += ["", "Per arm, over its finished layouts: " + "; ".join(
+        f'{label} {pooled[name]["complete"]} complete of {pooled[name]["finished"]}, {pooled[name]["unconnected"]} unconnected, '
+        f'{pooled[name]["none"]} without a result' for label, name in (("main", "main"), ("branch", "mine"))) + ".",
+        f'Over the {both["cells"]} project-seed cells both finished with a result (of {len(boards) * len(SEEDS)}): '
+        f'unconnected main {both["main"]}, branch {both["mine"]}; complete main {both["complete_main"]}, branch {both["complete_mine"]}.', ""]
+    return lines
+
+
 def main():
     out = sys.argv[1]
     lines = [f"# side-assign judge ({'finished' if os.path.exists(f'{out}/.done') else 'running'})", "",
-             "main: build/bin/pcb-maker-main-a66acf9a; branch: build/scratch/side-assign/bin/pcb-maker-side-assign; "
-             "PCB_WORK_RATE=3.15e6,150e6.", ""]
-    lines += identity(out) + schematic(out) + free(out)
+             f"main: {os.environ.get('SIDE_ASSIGN_MAIN', 'build/bin/pcb-maker-main-bb916640')}; "
+             f"branch: {os.environ.get('SIDE_ASSIGN_BINARY', 'build/scratch/side-assign-2/bin/pcb-maker-side-assign')}; "
+             "the binaries' own work rates.", ""]
+    lines += identity(out) + schematic(out) + free(out) + sized(out)
     print("\n".join(lines))
 
 

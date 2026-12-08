@@ -196,3 +196,117 @@ open; identity as expected above.
   after the sides are chosen (use `lower_with_sides` for both of its
   lowerings in `prepare.rs`), else it raises the outline to the one-sided
   size first and no part moves.
+
+## Second round (2026-12-08): the judge's findings, and the merge with `sized-outline`
+
+The first judge (`build/scratch/side-assign/judge/table.md`, main
+a66acf9a): large wins on vaio_re, OpenFC, eurorack-pmod and cynthion
+with the designer's outline, one loss (ecad-viewer video, 7 / 0 / 75
+unconnected to 269 / no placement / 196) and no effect on cynthion from
+the schematic. Both have a cause, and main has since merged
+`sized-outline` (one computed size, `settle_outline`).
+
+### Video: the back was not empty, and the QFPs went there
+
+The board is a card of sockets: 45 through-hole parts (two PLCC sockets,
+eight SIMM sockets, DIPs, connectors) and 143 surface-mount ones. From
+the stored runs (`judge/free/*/Huaqiu-Electronics__ecad-viewer__video`):
+
+- `sides.given` was `[0.703, 0.0]`: the room counts a through-hole part
+  on its own side only, so the back of a board pierced by some 800 pins
+  read as empty. The equal level then asked for 8900 mm2 on the back
+  where all candidates together have 7100: **every** free surface-mount
+  part went to the back (131), the three QFP-160, the QFP-100 and the
+  TQFP-100 among them. The designer has 103 parts on the back, the
+  passives and three SOICs, and all five QFPs on the front.
+- The open connections gather at the QFPs on the back:
+  `open_pad_concentration` names U11, U24 and U22 with 98 concentrated
+  nets (main at its worst seed: 41). The placement suffers before the
+  route: the skeleton fell back to a plain placement at all three seeds,
+  seed 101 left three SIMM sockets without a place (their pin rows
+  against the parts already on the back), and the wirelength at seed 1
+  is 38.8 m against main's 26.0.
+- Not the cause: the number of copper layers (four, pours on the inner
+  two, both outer layers routed) and the nets across the sides (vias
+  went down, 1595 to 1502).
+
+Two rules follow, neither names the board:
+
+1. **The pins of the front's through-hole parts are the back's**
+   (`pin_fields`): the box around a movable part's holes and plated pads
+   on its far side, at most its body, counts in the side's share when
+   the tool balances. Video's back is 17 % pins.
+2. **A large IC stays on the front** (`LARGE_IC_PADS`, 32 pads and
+   more), as connectors and switches do. The diagnosis's census
+   (`large_ics` in `build/scratch/two-sided/census-sweep.json`): on the
+   designers' boards that use both sides, 46 of 54 such ICs are on the
+   front. `placer.allow_back` still moves a part it names.
+
+Video's place check now puts 126 parts on the back (all passives, seven
+SOICs), keeps the five QFPs, front 58 %, back 11 % and 17 % pins.
+
+### Cynthion from the schematic: 68 % is under 70 %
+
+The outline was not raised to a one-sided size first, as the first
+round's note guessed: 92.5 x 61.5 mm is the plain area size (1.5 times
+the parts' 3765 mm2), and on it the front is 68 % full, under the
+trigger. An outline the tool sizes on more than two copper layers gives
+one side 1 / 1.5 = 67 % by construction, before the margin: at a trigger
+of 70 % such a board falls on either side of the line by its margin. The
+census (`room` of the 103 boards with ten surface-mount parts and more):
+
+| One-sided `room.utilization` at least | Boards using both sides | Below |
+| --- | --- | --- |
+| 0.6 | 26 of 30 | 16 of 73 |
+| 0.65 | 23 of 26 | 19 of 77 |
+| 0.7 | 22 of 24 | 20 of 79 |
+
+The trigger is now 0.65 (`TWO_SIDES_ABOVE`), for given and sized outlines
+alike. In effect: an outline the tool sizes on more than two layers is
+laid out on both sides; a two-layer board (twice the parts' area, one
+side at 50 %) on one, with the back for tracks.
+
+**The size.** `prepare` chooses the sides at the area's size and then
+asks the room (`settle_outline` after `lower_with_sides`), so the size is
+the two-sided one: the area's size stands unless a row, an edge or a
+large part needs more, and then the sides are chosen again at the size
+the board gets. The front retry's exclusion of one part stays out of the
+size. `sized_outline`, its `pin` and the fixture test
+(`the_sized_outline_is_the_same_at_every_seed_and_its_pin_repeats_it`)
+are as on main: a pinned width and height give the same choice of sides,
+which depends on the outline in hand and the netlist only.
+
+**Not done: a smaller size for a board on two sides.** Cynthion keeps
+92.5 x 61.5 mm (the designer: 56 x 56, 0.83 times the parts' area, both
+sides near 60 %). The factor 1.5 is the median over designers' boards of
+both kinds; by the census the two-sided ones sit near 1.0 to 1.1 and the
+one-sided near 1.5 (the sum of both sides' `utilization`, medians 0.94
+and 0.67). A second factor for two-sided boards would shrink every
+multi-layer schematic project by a third at once; it wants its own judge
+after this one shows what two sides at the present size give. An agent
+has `"outline": {"area_factor": 1.0}` today.
+
+### Short checks (place checks, 20 s of placement work, 2026-12-08)
+
+`build/scratch/side-assign-2/checks/` (`short.sh`, `again.sh`).
+
+| Check | main 71cba8fa | branch |
+| --- | --- | --- |
+| cynthion from the schematic, defaults | 92.5 x 61.5 mm, front 68 %, 0 parts on the back, 19 parts without a place | 92.5 x 61.5 mm, 274 of 328 surface-mount parts on the back (the designer: 251), front 41 % / back 27 % and 7 % pins, 234 nets on both sides, every part placed |
+| video, free sides | 12 held parts on the back, 16 parts without a place | 126 moved (131 before), the five QFPs on the front, 8 without a place |
+| MIDAS-MK1.1, OpenFC, reCamera with the designer's sides | | placed boards identical byte for byte |
+
+### The second judge
+
+`experiments/side-assign/judge.sh` (now at the binaries' own work rates,
+main built from 71cba8fa), table
+`build/scratch/side-assign-2/judge/table.md`, marker `.done` beside it:
+identity place checks (the short tier, the two-sided boards, byrantech
+power), cynthion from the schematic, the 14 free-sides tasks at three
+seeds, and the 15 from-schematic projects of `sized-outline`
+(`build/scratch/sized-outline/proj`, a place check and three seeds per
+binary: outline per arm, parts on the back, unconnected, complete).
+
+Expected differences in the identity section: byrantech power (front
+96 %, as before) and any task whose free parts are all on the front with
+the front between 65 and 70 % (the census has one such one-sided board).

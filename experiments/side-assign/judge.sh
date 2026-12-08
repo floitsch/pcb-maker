@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Florian Loitsch.
 #
 # The judge of the side-assign package (docs/experiments/side-assign.md):
-# main's binary against the branch's, at pinned work rates.
+# main's binary against the branch's, at the binaries' own work rates
+# (results do not depend on the load since 2026-12-04).
 #
 #   1. identity: place checks of tasks with the designer's sides (the short
 #      tier, the 12 two-sided boards, byrantech power): the placed boards
@@ -10,24 +11,30 @@
 #   2. schematic: cynthion from the schematic on defaults (the outline sized
 #      by the tool);
 #   3. free: the 14 free-sides tasks (free-sides.json, run.py --free-sides)
-#      at the placer seeds 1, 101 and 201.
+#      at the placer seeds 1, 101 and 201;
+#   4. sized: the from-schematic projects whose outline the tool sizes
+#      (build/scratch/sized-outline/boards.txt and proj/): a place check
+#      and layouts at the placer seeds 1, 101 and 201 per binary.
 #
 # Writes table.md after every unit (table.py) and touches .done at the end.
 # Nothing starts from 00:45 until the night's summary.md exists, nor while
-# the nightly runs. At most 6 threads.
+# the nightly runs; whatever still runs at 01:30 is stopped and its unit
+# runs again afterwards (the watch below). At most 12 threads.
 #
 #   judge.sh                     the whole queue
 #   judge.sh one <kind> <args>   one unit (the queue calls itself)
 set -u
 ROOT=/home/flo/programming/pcb-maker
-S=$ROOT/build/scratch/side-assign
+S=$ROOT/build/scratch/side-assign-2
 OUT=${SIDE_ASSIGN_OUT:-$S/judge}
-MAIN=$ROOT/build/bin/pcb-maker-main-a66acf9a
+MAIN=${SIDE_ASSIGN_MAIN:-$ROOT/build/bin/pcb-maker-main-bb916640}
 MINE=${SIDE_ASSIGN_BINARY:-$S/bin/pcb-maker-side-assign}
+SIZED=$ROOT/build/scratch/sized-outline
+export SIDE_ASSIGN_MAIN=$MAIN SIDE_ASSIGN_BINARY=$MINE
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 TASKS=$REPO/benchmarks/agent-tasks/tasks/v7/tasks.json
-export PCB_WORK_RATE=3.15e6,150e6
+unset PCB_WORK_RATE
 
 quiet() {
   while :; do
@@ -36,8 +43,10 @@ quiet() {
     if [ "$now" -ge 45 ] && [ "$now" -lt 1000 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then
       sleep 120; continue
     fi
-    # The package rules' memory floor.
+    # The package rules' memory floor and load ceiling (this judge's own
+    # 12 threads are below it).
     if [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -lt 16 ]; then sleep 60; continue; fi
+    if [ "$(awk '{print int($1)}' /proc/loadavg)" -gt "${SIDE_ASSIGN_MAX_LOAD:-24}" ]; then sleep 60; continue; fi
     break
   done
 }
@@ -69,7 +78,9 @@ one() {
       cp -r "$ROOT/build/scratch/trial-1203/t1/work" "$dir-project"
       RAYON_NUM_THREADS=6 "$(binary "$1")" layout-kicad-board "$dir-project" cynthion "$dir" auto "$dir-project/layout.json" \
         > "$dir.log" 2> "$dir.err"
-      echo "exit $?" > "$dir.done"
+      status=$?
+      [ -e "$OUT/stopped" ] && return
+      echo "exit $status" > "$dir.done"
       ;;
     free) # <main|mine> <seed> <task>
       dir=$OUT/free/$1-s$2/$3
@@ -78,7 +89,30 @@ one() {
       mkdir -p "$OUT/free/$1-s$2"
       python3 "$REPO/benchmarks/agent-tasks/run.py" "$dir" --tasks "$HERE/free-sides.json" --only "$3" \
         --binary "$(binary "$1")" --free-sides "$MINE" --placer "{\"tuning\": {\"seed\": $2}}" \
-        --work-rate 3.15e6,150e6 --jobs 1 --threads 2 > "$dir.log" 2>&1
+        --jobs 1 --threads 2 > "$dir.log" 2>&1
+      [ -e "$OUT/stopped" ] && rm -rf "$dir"
+      ;;
+    sized-place) # <main|mine> <directory> <board id, may hold a space>
+      dir=$OUT/sized/place-$1/$2
+      [ -e "$dir.done" ] && return
+      quiet
+      rm -rf "$dir"; mkdir -p "$OUT/sized/place-$1"
+      RAYON_NUM_THREADS=2 PCB_PLACER_WORK_SECONDS=20 "$(binary "$1")" place-kicad-board "$SIZED/proj/$2" "${*:3}" "$dir" \
+        "$SIZED/proj/$2/layout.json" > "$dir.log" 2> "$dir.err"
+      status=$?
+      [ -e "$OUT/stopped" ] && return
+      echo "exit $status" > "$dir.done"
+      ;;
+    sized) # <main|mine> <seed> <directory> <board id>
+      dir=$OUT/sized/$1-s$2/$3
+      [ -e "$dir.done" ] && return
+      quiet
+      rm -rf "$dir"; mkdir -p "$OUT/sized/$1-s$2"
+      RAYON_NUM_THREADS=2 "$(binary "$1")" layout-kicad-board "$SIZED/proj/$3" "${*:4}" "$dir" auto \
+        "$SIZED/proj/$3/layout.json" --placement-seed "$2" > "$dir.log" 2> "$dir.err"
+      status=$?
+      [ -e "$OUT/stopped" ] && return
+      echo "exit $status" > "$dir.done"
       ;;
     fixed) # <task>: main on a task of free-sides.json with its sides as they are (pico-ice's reference)
       dir=$OUT/fixed/$1
@@ -86,7 +120,8 @@ one() {
       quiet
       mkdir -p "$OUT/fixed"
       python3 "$REPO/benchmarks/agent-tasks/run.py" "$dir" --tasks "$HERE/free-sides.json" --only "$1" \
-        --binary "$MAIN" --work-rate 3.15e6,150e6 --jobs 1 --threads 2 > "$dir.log" 2>&1
+        --binary "$MAIN" --jobs 1 --threads 2 > "$dir.log" 2>&1
+      [ -e "$OUT/stopped" ] && rm -rf "$dir"
       ;;
   esac
   python3 "$HERE/table.py" "$OUT" > "$OUT/table.md.$$" 2> "$OUT/table.err" && mv "$OUT/table.md.$$" "$OUT/table.md"
@@ -98,23 +133,55 @@ mkdir -p "$OUT"
 names() { python3 -c "
 import json, sys
 print('\n'.join(task['name'] for task in json.load(open(sys.argv[1]))['tasks']))" "$1"; }
-{
-  python3 -c "
+queue() {
+  {
+    python3 -c "
 import json
 print('\n'.join(json.load(open('$REPO/benchmarks/agent-tasks/short.json'))['boards']))"
-  names "$HERE/free-sides.json" | grep -v -e '^cynthion$' -e '^pico-ice$'
-  echo byrantech__laptop__power
-} | sort -u | sed 's/^/identity /' | xargs -P 6 -L 1 "$0" one
-"$0" one schematic mine
-"$0" one schematic main
-{
-  echo "fixed pico-ice"
-  for seed in 1 101 201; do
-    for task in $(names "$HERE/free-sides.json"); do
-      echo "free mine $seed $task"
-      echo "free main $seed $task"
+    names "$HERE/free-sides.json" | grep -v -e '^cynthion$' -e '^pico-ice$'
+    echo byrantech__laptop__power
+  } | sort -u | sed 's/^/identity /' | xargs -P 6 -L 1 "$0" one
+  {
+    while read -r directory board; do
+      echo "sized-place mine $directory $board"
+      echo "sized-place main $directory $board"
+    done < "$SIZED/boards.txt"
+  } | xargs -P 6 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
+  "$0" one schematic mine &
+  "$0" one schematic main &
+  wait
+  {
+    echo "fixed pico-ice"
+    for seed in 1 101 201; do
+      for task in $(names "$HERE/free-sides.json"); do
+        echo "free mine $seed $task"
+        echo "free main $seed $task"
+      done
     done
+    for seed in 1 101 201; do
+      while read -r directory board; do
+        echo "sized mine $seed $directory $board"
+        echo "sized main $seed $directory $board"
+      done < "$SIZED/boards.txt"
+    done
+  } | xargs -P 6 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
+}
+# The watch: at 01:30 whatever runs is stopped (its unit leaves no result
+# and runs again); the queue starts over until a pass ends undisturbed.
+while :; do
+  rm -f "$OUT/stopped"
+  queue &
+  pass=$!
+  while kill -0 $pass 2> /dev/null; do
+    now=$((10#$(date +%H%M)))
+    if [ "$now" -ge 130 ] && [ "$now" -lt 1000 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then
+      touch "$OUT/stopped"
+      pkill -f "^$MAIN " ; pkill -f "^$MINE "
+    fi
+    sleep 30
   done
-} | xargs -P 3 -L 1 "$0" one
+  [ -e "$OUT/stopped" ] || break
+  while [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ] && [ $((10#$(date +%H%M))) -lt 1000 ]; do sleep 120; done
+done
 python3 "$HERE/table.py" "$OUT" > "$OUT/table.md"
 touch "$OUT/.done"

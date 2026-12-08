@@ -18,6 +18,24 @@ use crate::kicad_nets::glob_matches;
 /// sides whatever the choice.
 const SMALL_NET_PARTS: usize = 8;
 
+/// The front's `room.utilization` above which the tool uses both sides.
+/// Of the designers' boards whose parts would fill one side of their
+/// outline beyond it, 23 of 26 use both sides; of those below, 19 of 77
+/// (22 of 24 and 20 of 79 at the room's target of 0.7). It is below the
+/// level an outline the tool sizes on more than two copper layers gives by
+/// construction (1 / 1.5 of the board for the parts, before the margin):
+/// at 0.7 such a board fell on either side of the line by its margin
+/// (cynthion: 68 %, one-sided, 276 connections open).
+pub(crate) const TWO_SIDES_ABOVE: f64 = 0.65;
+
+/// A part with this many pads is a large IC and stays on the front, the
+/// side of the main parts, as connectors do: on the designers' boards that
+/// use both sides, 46 of 54 such parts are on the front; what they put on
+/// the back are the passives and the small ICs. (ecad-viewer video: with
+/// its five QFPs of 100 and 160 pins on the back, between the sockets'
+/// pins, their pads were where the open connections gathered.)
+const LARGE_IC_PADS: usize = 32;
+
 /// The passes of the refinement after the first choice.
 const REFINE_PASSES: usize = 4;
 
@@ -34,6 +52,10 @@ pub struct KiCadSides {
     pub utilization: [f64; 2],
     /// Both sides' parts over both sides' usable area.
     pub pooled: f64,
+    /// The share of each side (front, back) that the pin fields of the
+    /// other side's through-hole parts take, after the choice. Not in
+    /// `utilization`; the tool counts it when it balances the sides.
+    pub pin_fields: [f64; 2],
     pub target: f64,
     /// Parts the tool put on the back (`back_side_assignments`).
     pub moved_to_back: usize,
@@ -55,12 +77,20 @@ impl KiCadSides {
         let percent = |share: f64| (share * 100.0).round();
         if self.moved_to_back > 0 {
             format!(
-                "the tool put {} surface-mount parts on the back: the front alone was {:.0} % full (target {:.0} %), now front {:.0} % and back {:.0} %, {} nets have pads on both sides (board-placer.json: sides, back_side_assignments). For one-sided assembly add sides.front_only of board-placer.json to the constraints' front list ({}); to restrict the choice name the parts that may move in placer.allow_back",
+                "the tool put {} surface-mount parts on the back: the front alone was {:.0} % full (the tool uses both sides above {:.0} %), now front {:.0} % and back {:.0} %{}, {} nets have pads on both sides (board-placer.json: sides, back_side_assignments). For one-sided assembly add sides.front_only of board-placer.json to the constraints' front list ({}); to restrict the choice name the parts that may move in placer.allow_back",
                 self.moved_to_back,
                 percent(self.given[0]),
                 percent(self.target),
                 percent(self.utilization[0]),
                 percent(self.utilization[1]),
+                if self.pin_fields[1] >= 0.005 {
+                    format!(
+                        " beside the pins of the front's through-hole parts ({:.0} % of the back)",
+                        percent(self.pin_fields[1])
+                    )
+                } else {
+                    String::new()
+                },
                 self.nets_on_both_sides,
                 serde_json::json!({ "front": self.front_only }),
             )
@@ -118,7 +148,7 @@ fn reached_by_hand(footprint: &Expr) -> bool {
 ///
 /// Who may move: a part nothing holds (`rear_candidates`) that is not
 /// `exclude`. With `allowed` empty the tool decides by itself: connectors
-/// and switches stay, and it acts only on a board whose free parts are all
+/// switches and large ICs stay, and it acts only on a board whose free parts are all
 /// on the front (a free part on the back says the sides were chosen).
 /// With `allowed` given, exactly the parts it names may move, as before.
 pub(super) fn assign_sides(
@@ -130,7 +160,7 @@ pub(super) fn assign_sides(
     let problem = &lowered.problem;
     let room = crate::placement_room::room(problem, &lowered.references, false);
     let pair = core::legal::region_pair_conflict(problem);
-    if room.utilization[0] <= room.target_utilization && pair.is_none() {
+    if room.utilization[0] <= TWO_SIDES_ABOVE && pair.is_none() {
         return Ok(SideChoice {
             moved: Vec::new(),
             left_because: None,
@@ -151,10 +181,11 @@ pub(super) fn assign_sides(
         .iter()
         .filter(|form| form.head() == Some("footprint"))
         .collect();
-    // Left to the tool: not a part someone reaches, and no slot or mark
-    // of the board that would stay behind on the other side.
+    // Left to the tool: not a part someone reaches, not a large IC, and no
+    // slot or mark of the board that would stay behind on the other side.
     let left_to_tool = |index: usize| {
         !reached_by_hand(footprints[index])
+            && problem.components[index].pads.len() < LARGE_IC_PADS
             && problem.components[index].slots.is_empty()
             && !lowered
                 .attached_marks
@@ -196,15 +227,19 @@ pub(super) fn assign_sides(
         .collect();
     if candidates.is_empty() {
         return left(if allowed.is_empty() {
-            "no surface-mount part is free to change sides (each is held, constrained, a connector or a switch, named in front, or shares its reference with another footprint)"
+            "no surface-mount part is free to change sides (each is held, constrained, a connector, a switch or a large IC, named in front, or shares its reference with another footprint)"
         } else {
             "placer.allow_back names no front-side surface-mount part that is free to change sides"
         });
     }
     // Both sides equally full: (front - t) / usable_front = (back + t) / usable_back.
+    // The back's share includes the pin fields of the front's through-hole
+    // parts (`pin_fields`): no part and no escape fits among them.
     let [usable_front, usable_back] = room.usable_mm2;
+    let [pins_front, pins_back] = pin_fields(problem);
     let wanted = if usable_front + usable_back > 0.0 {
-        ((room.parts_mm2[0] * usable_back - room.parts_mm2[1] * usable_front)
+        (((room.parts_mm2[0] + pins_front) * usable_back
+            - (room.parts_mm2[1] + pins_back) * usable_front)
             / (usable_front + usable_back))
             .max(0.0)
     } else {
@@ -227,7 +262,7 @@ pub(super) fn assign_sides(
         partition.locked[slot] = true;
         transferred += candidates[slot].2;
     }
-    if room.utilization[0] > room.target_utilization && wanted > transferred {
+    if room.utilization[0] > TWO_SIDES_ABOVE && wanted > transferred {
         partition.grow(&candidates, wanted, &mut transferred);
         partition.refine(&candidates, wanted, &mut transferred);
     }
@@ -253,6 +288,49 @@ pub(super) fn assign_sides(
         front_only: front_only(&lowered.references, &candidates),
         given: room,
     })
+}
+
+/// The area the movable through-hole parts take on the side they are not
+/// mounted on, per side (front, back): for each the box around its holes
+/// and plated pads there (`far_side`) with the spacing, at most its body.
+/// `room.parts_mm2` counts such a part on its own side only, but its pins
+/// cross every copper layer: a part between a socket's pin rows has no way
+/// out on any of them. A board of sockets and connectors on the front has
+/// a back that is as full as the pin fields are large.
+pub(super) fn pin_fields(problem: &core::Problem) -> [f64; 2] {
+    let mut fields = [0.0f64; 2];
+    for component in &problem.components {
+        if component.fixed || component.copper_only || component.far_side.is_empty() {
+            continue;
+        }
+        let other = match component.side {
+            core::Side::Front => 1,
+            core::Side::Back => 0,
+            core::Side::Both | core::Side::Neither => continue,
+        };
+        let bounds = component.far_side.iter().fold(
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            |bounds, pin| {
+                [
+                    bounds[0].min(pin[0]),
+                    bounds[1].min(pin[1]),
+                    bounds[2].max(pin[2]),
+                    bounds[3].max(pin[3]),
+                ]
+            },
+        );
+        let field =
+            (bounds[2] - bounds[0] + problem.spacing) * (bounds[3] - bounds[1] + problem.spacing);
+        let body =
+            (component.body_size[0] + problem.spacing) * (component.body_size[1] + problem.spacing);
+        fields[other] += field.min(body);
+    }
+    fields
 }
 
 /// The `front` entries that hold exactly the candidates on the front: per
@@ -361,11 +439,24 @@ pub(super) fn sides_report(lowered: &LoweredPlacement, choice: &SideChoice) -> O
             }
         })
     });
+    let pins = pin_fields(&lowered.problem);
+    let pin_share = [0, 1].map(|side| {
+        if room.usable_mm2[side] > 0.0 {
+            (pins[side] / room.usable_mm2[side] * 1000.0).round() / 1000.0
+        } else {
+            0.0
+        }
+    });
     Some(KiCadSides {
         given: given.utilization,
         utilization: room.utilization,
         pooled,
-        target,
+        pin_fields: pin_share,
+        target: if choice.moved.is_empty() {
+            target
+        } else {
+            TWO_SIDES_ABOVE
+        },
         moved_to_back: choice.moved.len(),
         nets_on_both_sides: nets_on_both_sides(&lowered.problem),
         left_because,
@@ -639,7 +730,7 @@ mod tests {
         let mut pcb = board();
         let lowered = lower_placement(&pcb, &config()).unwrap();
         let choice = assign_sides(&mut pcb, &lowered, &[], None).unwrap();
-        assert!(choice.given.utilization[0] > choice.given.target_utilization);
+        assert!(choice.given.utilization[0] > TWO_SIDES_ABOVE);
         // One whole cluster: only the net between the ICs spans the sides
         // (and the ground, which every choice splits). The connector stays.
         assert_eq!(choice.moved, ["R1", "R2", "R3", "U1"]);
@@ -655,6 +746,112 @@ mod tests {
                 && line.contains(r#"{"front":["R*","U*"]}"#),
             "{line}"
         );
+    }
+
+    /// A socket's pins take their field on the back: the back is that
+    /// full before any part moves there, so fewer parts move than the
+    /// room's numbers alone would send.
+    #[test]
+    fn a_through_hole_parts_pin_field_counts_on_the_back() {
+        let socket = r#"(footprint "Lib:Socket" (layer "F.Cu") (at 8 5)
+                (property "Reference" "XS1")
+                (fp_rect (start -4 -3) (end 4 3) (layer "F.CrtYd"))
+                (pad "1" thru_hole circle (at -3 -2) (size 1 1) (drill 0.6) (layers "*.Cu" "*.Mask") (net 1 "A1"))
+                (pad "2" thru_hole circle (at 3 -2) (size 1 1) (drill 0.6) (layers "*.Cu" "*.Mask") (net 1 "B1"))
+                (pad "3" thru_hole circle (at -3 2) (size 1 1) (drill 0.6) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+                (pad "4" thru_hole circle (at 3 2) (size 1 1) (drill 0.6) (layers "*.Cu" "*.Mask") (net 1 "IO")))"#;
+        let mut pcb = parse(&encode(&board()).replacen(
+            "(footprint \"Lib:Header\"",
+            &format!("{socket} (footprint \"Lib:Header\""),
+            1,
+        ))
+        .unwrap();
+        let lowered = lower_placement(&pcb, &config()).unwrap();
+        let [front, back] = pin_fields(&lowered.problem);
+        assert_eq!(front, 0.0);
+        // The box around the four pads (7 x 5 mm) with the spacing, less
+        // than the body's 8 x 6 mm with it.
+        let spacing = lowered.problem.spacing;
+        assert!(
+            (back - (7.0 + spacing) * (5.0 + spacing)).abs() < 1e-6,
+            "{back}"
+        );
+        let room = crate::placement_room::room(&lowered.problem, &lowered.references, false);
+        assert_eq!(
+            room.parts_mm2[1], 0.0,
+            "the room counts it on the front only"
+        );
+        let without_pins =
+            (room.parts_mm2[0] * room.usable_mm2[1]) / (room.usable_mm2[0] + room.usable_mm2[1]);
+        let choice = assign_sides(&mut pcb, &lowered, &[], None).unwrap();
+        assert!(!choice.moved.is_empty());
+        let moved: f64 = choice
+            .moved
+            .iter()
+            .map(|reference| {
+                let index = lowered
+                    .references
+                    .iter()
+                    .position(|other| other == reference)
+                    .unwrap();
+                let [width, height] = lowered.problem.components[index].body_size;
+                (width + spacing) * (height + spacing)
+            })
+            .sum();
+        assert!(moved < without_pins, "{moved} of {without_pins}");
+        let after = lower_placement(&pcb, &config()).unwrap();
+        let report = sides_report(&after, &choice).unwrap();
+        assert!(report.pin_fields[1] > 0.0 && report.pin_fields[0] == 0.0);
+        assert!(
+            report
+                .line()
+                .contains("beside the pins of the front's through-hole parts")
+        );
+    }
+
+    /// An IC of 32 pads stays on the front although moving it would cost
+    /// no net (all its pads are on the ground).
+    #[test]
+    fn a_large_ic_stays_on_the_front() {
+        let pads: String = (0..32)
+            .map(|pad| {
+                format!(
+                    r#"(pad "{}" smd rect (at {} {}) (size 0.2 0.2) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "GND"))"#,
+                    pad + 1,
+                    -2.0 + 0.5 * (pad % 8) as f64,
+                    -1.0 + 0.6 * (pad / 8) as f64,
+                )
+            })
+            .collect();
+        let large = format!(
+            r#"(footprint "Lib:QFP" (layer "F.Cu") (at 8 5)
+                (property "Reference" "U9")
+                (fp_rect (start -3 -2) (end 3 2) (layer "F.CrtYd")) {pads})"#
+        );
+        let mut pcb = parse(&encode(&board()).replacen(
+            "(footprint \"Lib:Header\"",
+            &format!("{large} (footprint \"Lib:Header\""),
+            1,
+        ))
+        .unwrap();
+        let lowered = lower_placement(&pcb, &config()).unwrap();
+        let choice = assign_sides(&mut pcb, &lowered, &[], None).unwrap();
+        assert!(!choice.moved.is_empty());
+        assert!(
+            !choice.moved.contains(&"U9".to_string()),
+            "{:?}",
+            choice.moved
+        );
+        assert!(!choice.front_only.iter().any(|entry| entry == "U*"));
+        // Named in allow_back it may move, as any part the user names.
+        let mut pcb = parse(&encode(&board()).replacen(
+            "(footprint \"Lib:Header\"",
+            &format!("{large} (footprint \"Lib:Header\""),
+            1,
+        ))
+        .unwrap();
+        let choice = assign_sides(&mut pcb, &lowered, &["U9".into()], None).unwrap();
+        assert_eq!(choice.moved, ["U9"]);
     }
 
     #[test]

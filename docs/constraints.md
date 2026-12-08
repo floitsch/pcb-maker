@@ -662,8 +662,8 @@ part the board does not have (an input error that says to import again).
 ## Allow additional parts on the back
 
 The tool chooses the side of the surface-mount parts no one gave a side.
-When the front is over the packing target (70 % of its usable area,
-`room.utilization`) and every free part is on the front (a board as
+When the front is more than 65 % full (parts with spacing over its
+usable area, `room.utilization`) and every free part is on the front (a board as
 `import-kicad-netlist` leaves it), the placer puts parts on the back
 before it places, without a setting:
 
@@ -671,8 +671,15 @@ before it places, without a setting:
   fixed or locked, in no `front`, `edge`, `place`, `near` or row entry,
   with no drilled pad and no copper on other layers. Connectors and
   switches stay (by reference, `J*`, `P*`, `CN*`, `CON*`, `X*`, `USB*`,
-  `SW*`, `S*`, `BTN*`, `BT*`, `KEY*`, or a footprint name that says so).
-- **How many:** enough for both sides to end equally full.
+  `SW*`, `S*`, `BTN*`, `BT*`, `KEY*`, or a footprint name that says so),
+  and so do large ICs (32 pads and more): the passives and the small ICs
+  go to the back, as on designers' boards.
+- **How many:** enough for both sides to end equally full; the pins of
+  the front's through-hole parts count as the back's.
+- **An outline the tool sizes** (`"outline": {}`) is sized after this
+  choice: a board on more than two copper layers is laid out on both
+  sides at the size the parts' area gives, a two-layer board (twice the
+  parts' area) on one.
 - **Which:** the set that leaves the fewest small nets with pads on both
   sides (each needs a via). A part moves with the parts it shares small
   nets with: a resistor on an IC's pin stays on the IC's side, and an IC
@@ -682,7 +689,7 @@ before it places, without a setting:
 
 The place check and the layout say what was done in one `next:` line
 ("the tool put 219 surface-mount parts on the back: the front alone was
-121 % full (target 70 %), now front 49 % and back 44 %, 105 nets have
+121 % full (the tool uses both sides above 65 %), now front 49 % and back 44 %, 105 nets have
 pads on both sides"); `sides` in `board-placer.json` has the numbers and
 `back_side_assignments` the references.
 
