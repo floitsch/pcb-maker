@@ -13,9 +13,9 @@
 #   2. the designer tier (4 x 1 a side, --quality, --order peak-desc, the
 #      night's budget scale, the sides at once).
 # <out>/table.md is rewritten after every stage; <out>/.done at the end.
-# Nothing starts from 01:30 (the designer tier: from 22:15) until the
-# night's summary exists, nor while the nightly runs or less than 16 GB
-# are free.
+# Nothing starts from 01:30 (the designer tier: from 22:15, midnight to
+# 01:30 included) until the night's summary exists, nor while the nightly
+# runs or less than 16 GB are free.
 #
 #   queue_judge.sh <out> <budget scale> main=<binary> mine=<binary>
 set -u
@@ -37,13 +37,13 @@ cd "$TREE" || exit 1
 mkdir -p "$OUT"/route
 rm -f "$OUT"/.done
 
-wait_quiet() { # 16 GB free; not from 01:30 (<from>: a stage of hours) until the night's summary exists
-  local from=${1:-0130}
+wait_quiet() { # 16 GB free; not from 01:30 (long: a stage of hours, not from 22:15) until the night's summary exists
+  local long=${1:-}
   while :; do
-    now=$(date +%H%M)
-    if [ "$from" != 0130 ] && [ "$now" -ge "$from" ]; then sleep 60; continue; fi
+    now=$((10#$(date +%H%M)))
+    if [ -n "$long" ] && [ "$now" -ge 2215 ]; then sleep 60; continue; fi
     mem=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
-    if [ "$now" -ge 0130 ] && [ "$now" -lt 0900 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then sleep 60; continue; fi
+    if { [ "$now" -ge 130 ] || [ -n "$long" ]; } && [ "$now" -lt 900 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then sleep 60; continue; fi
     if pgrep -f 'scripts/nightly\.sh' > /dev/null; then sleep 60; continue; fi
     if [ "$mem" -ge 16 ]; then return; fi
     sleep 60
@@ -102,7 +102,7 @@ tier() { # <name> <binary> <run.py arguments>
   local name=$1 binary=$2
   shift 2
   [ -e "$OUT/$name.log" ] && return
-  case $name in designer-*) wait_quiet 2215 ;; *) wait_quiet ;; esac
+  case $name in designer-*) wait_quiet long ;; *) wait_quiet ;; esac
   "$RUN" "$OUT/$name" --binary "$binary" "$@" > "$OUT/$name.log.partial" 2> "$OUT/$name.err"
   mv "$OUT/$name.log.partial" "$OUT/$name.log"
 }
