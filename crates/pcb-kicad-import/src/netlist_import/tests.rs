@@ -402,7 +402,14 @@ fn a_table_entry_at_another_machines_path_is_found_by_its_last_folders() {
     assert!(
         report.relocated_libraries[0].starts_with(
             "Jacks: the fp-lib-table's /nowhere/seb/dev/x/hardware/libs/custom/Jacks.pretty is not here; used "
-        ) && report.relocated_libraries[0].ends_with("hardware/libs/custom/Jacks.pretty"),
+        ) && report.relocated_libraries[0].ends_with(
+            &Path::new("hardware")
+                .join("libs")
+                .join("custom")
+                .join("Jacks.pretty")
+                .display()
+                .to_string()
+        ),
         "{:?}",
         report.relocated_libraries
     );

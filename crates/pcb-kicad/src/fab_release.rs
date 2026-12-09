@@ -1937,7 +1937,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), first);
         assert_eq!(&first[..4], &[0x50, 0x4b, 0x03, 0x04]);
         // Python's zipfile reads it back, when there is a python3.
-        if let Ok(output) = Command::new("python3")
+        if let Ok(output) = Command::new(crate::native_report::kicad_python())
             .args([
                 "-I",
                 "-c",

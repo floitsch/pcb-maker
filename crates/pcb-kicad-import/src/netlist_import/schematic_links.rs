@@ -109,8 +109,10 @@ pub(super) fn update(
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let output = fs::canonicalize(output).map_err(|error| error.to_string())?;
-    let in_place = fs::canonicalize(project).is_ok_and(|project| project == output);
+    let output =
+        pcb_kicad_file::fs_util::canonical_path(output).map_err(|error| error.to_string())?;
+    let in_place =
+        pcb_kicad_file::fs_util::canonical_path(project).is_ok_and(|project| project == output);
     if !in_place {
         let root = output.join(format!("{board_id}.kicad_sch"));
         for (file, mut sheet) in read_sheets(&output, root)? {
@@ -136,7 +138,7 @@ fn read_sheets(output: &Path, root: PathBuf) -> Result<BTreeMap<PathBuf, Sheet>,
     let mut sheets = BTreeMap::<PathBuf, Sheet>::new();
     let mut queue = vec![(root, String::new(), Vec::new())];
     while let Some((file, path, mut ancestors)) = queue.pop() {
-        let Ok(file) = fs::canonicalize(file) else {
+        let Ok(file) = pcb_kicad_file::fs_util::canonical_path(file) else {
             continue;
         };
         if !file.starts_with(output) || ancestors.contains(&file) {
@@ -188,10 +190,12 @@ pub(crate) fn schematic_positions(
     directory: &Path,
     board_id: &str,
 ) -> BTreeMap<String, Vec<(String, [f64; 2])>> {
-    let Ok(directory) = fs::canonicalize(directory) else {
+    let Ok(directory) = pcb_kicad_file::fs_util::canonical_path(directory) else {
         return BTreeMap::new();
     };
-    let Ok(root) = fs::canonicalize(directory.join(format!("{board_id}.kicad_sch"))) else {
+    let Ok(root) =
+        pcb_kicad_file::fs_util::canonical_path(directory.join(format!("{board_id}.kicad_sch")))
+    else {
         return BTreeMap::new();
     };
     let Ok(sheets) = read_sheets(&directory, root.clone()) else {

@@ -109,7 +109,7 @@ pub fn export_kicad_fab(
     )?;
     let gerbers_zip = output.join(format!("{board_id}-gerbers.zip"));
     run(
-        Command::new("python3").args([
+        Command::new(crate::native_report::kicad_python()).args([
             "-c",
             "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])",
             &gerbers_zip.with_extension("").display().to_string(),

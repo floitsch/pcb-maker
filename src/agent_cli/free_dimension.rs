@@ -159,7 +159,10 @@ fn rewrite_json_files(path: &Path, from: &str, to: &str) -> Result<(), String> {
     let Ok(text) = fs::read_to_string(path) else {
         return Ok(());
     };
-    if !text.contains(from) {
+    // The file spells the path as a JSON string does (a Windows path's
+    // backslashes doubled).
+    let spelled = serde_json::to_string(from).unwrap_or_default();
+    if !text.contains(from) && !text.contains(spelled.trim_matches('"')) {
         return Ok(());
     }
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else {

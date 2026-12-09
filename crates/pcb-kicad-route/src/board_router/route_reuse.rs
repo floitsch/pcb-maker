@@ -672,7 +672,7 @@ impl KiCadRouteReuseSource {
 }
 
 pub fn read_route_reuse(prior_path: &Path) -> Result<KiCadRouteReuseSource, String> {
-    let path = fs::canonicalize(prior_path)
+    let path = pcb_kicad_file::fs_util::canonical_path(prior_path)
         .map_err(|error| format!("reuse routes {}: {error}", prior_path.display()))?;
     let source = fs::read_to_string(&path)
         .map_err(|error| format!("reuse routes {}: {error}", path.display()))?;

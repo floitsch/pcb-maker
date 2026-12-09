@@ -195,9 +195,9 @@ impl LibraryNotes {
     }
 
     pub fn is_staged_model(&self, path: &Path) -> bool {
-        self.output
-            .as_ref()
-            .is_some_and(|output| fs::canonicalize(path).is_ok_and(|path| path.starts_with(output)))
+        self.output.as_ref().is_some_and(|output| {
+            pcb_kicad_file::fs_util::canonical_path(path).is_ok_and(|path| path.starts_with(output))
+        })
     }
 }
 
@@ -218,9 +218,8 @@ pub(super) fn relocated_library(folder: &Path, project: &Path) -> Option<PathBuf
     if !parts.last()?.to_str()?.ends_with(".pretty") {
         return None;
     }
-    let project = project
-        .canonicalize()
-        .unwrap_or_else(|_| project.to_path_buf());
+    let project =
+        pcb_kicad_file::fs_util::canonical_path(project).unwrap_or_else(|_| project.to_path_buf());
     for ancestor in project.ancestors().take(4) {
         for start in 0..parts.len() {
             let candidate = parts[start..]
@@ -252,7 +251,7 @@ pub(super) fn footprint_library_search(
     output: Option<&Path>,
 ) -> (BTreeMap<String, PathBuf>, LibraryNotes) {
     let mut notes = LibraryNotes {
-        output: output.and_then(|path| fs::canonicalize(path).ok()),
+        output: output.and_then(|path| pcb_kicad_file::fs_util::canonical_path(path).ok()),
         ..LibraryNotes::default()
     };
     let variable = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
@@ -526,7 +525,8 @@ pub(super) fn write_local_libraries(
             .or_default()
             .push((name, footprint));
     }
-    let output = fs::canonicalize(output).map_err(|error| error.to_string())?;
+    let output =
+        pcb_kicad_file::fs_util::canonical_path(output).map_err(|error| error.to_string())?;
     let table = output.join("fp-lib-table");
     if fs::symlink_metadata(&table).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err(crate::exit::input_error(format!(
@@ -647,7 +647,7 @@ pub(super) fn read_optional_table(path: &Path) -> Result<Option<String>, String>
 }
 
 pub(super) fn staged_library(path: &Path, output: &Path) -> Option<PathBuf> {
-    let path = fs::canonicalize(path).ok()?;
+    let path = pcb_kicad_file::fs_util::canonical_path(path).ok()?;
     (path != output && path.starts_with(output) && path.is_dir()).then_some(path)
 }
 
@@ -669,7 +669,7 @@ pub(super) fn new_local_library(output: &Path, nickname: &str) -> Result<PathBuf
 }
 
 fn copy_missing_models(source: &Path, folder: &Path) -> Result<(), String> {
-    if fs::canonicalize(source).is_ok_and(|path| path == folder) {
+    if pcb_kicad_file::fs_util::canonical_path(source).is_ok_and(|path| path == folder) {
         return Ok(());
     }
     for entry in fs::read_dir(source).map_err(|error| format!("{}: {error}", source.display()))? {

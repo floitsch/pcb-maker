@@ -14,7 +14,9 @@
 #   bash scripts/release.sh package <platform> <binary> <dist>
 #       writes <dist>/pcb-maker-<platform>.tar.gz (the binary, README.md,
 #       LICENSE, VERSION, docs/agents.md, docs/agents/, docs/constraints.md, skills/pcb-maker/SKILL.md) and
-#       <dist>/VERSION (the commit, its date, the build date)
+#       <dist>/VERSION (the commit, its date, the build date); for a
+#       windows-* platform <dist>/pcb-maker-<platform>.zip, the binary in
+#       it named pcb-maker.exe
 #   bash scripts/release.sh publish <dist>
 #       updates the `snapshot` release in place (it is created where there
 #       is none, never deleted first): the tag moves to HEAD, every archive
@@ -23,7 +25,7 @@
 #
 # Publishing replaces the whole release's content: a local run on Linux
 # publishes linux-x86_64 only (the next push to main brings macos-aarch64
-# back).
+# and windows-x86_64 back).
 # HEAD must be clean and on origin (the tag is made on GitHub's copy).
 
 set -euo pipefail
@@ -55,14 +57,32 @@ package() {
   version_file "$dist"
   work="$(mktemp -d)"
   mkdir -p "$work/$stage/docs" "$work/$stage/skills/pcb-maker"
-  cp "$binary" "$work/$stage/pcb-maker"
+  local archive="$stage.tar.gz" program=pcb-maker
+  case "$platform" in
+    windows-*) archive="$stage.zip"; program=pcb-maker.exe ;;
+  esac
+  cp "$binary" "$work/$stage/$program"
   cp README.md LICENSE "$dist/VERSION" "$work/$stage/"
   cp docs/agents.md docs/constraints.md "$work/$stage/docs/"
   cp -r docs/agents "$work/$stage/docs/"
   cp skills/pcb-maker/SKILL.md "$work/$stage/skills/pcb-maker/"
-  tar czf "$dist/$stage.tar.gz" -C "$work" "$stage"
+  case "$archive" in
+    *.zip)
+      # An absolute path for the archive: the tools run inside $work.
+      # GitHub's Windows runners have 7z and no zip.
+      local target
+      target="$(cd "$dist" && pwd)/$archive"
+      rm -f "$target"
+      if command -v zip > /dev/null; then
+        (cd "$work" && zip -q -r "$target" "$stage")
+      else
+        (cd "$work" && 7z a -tzip -bso0 -bsp0 "$target" "$stage")
+      fi
+      ;;
+    *) tar czf "$dist/$archive" -C "$work" "$stage" ;;
+  esac
   rm -r "$work"
-  echo "$dist/$stage.tar.gz"
+  echo "$dist/$archive"
 }
 
 # One try of the publish: creates the release where there is none, else
@@ -96,7 +116,7 @@ publish() {
   sha="$(git rev-parse HEAD)"
   short="$(git rev-parse --short HEAD)"
   shopt -s nullglob
-  local archives=("$dist"/pcb-maker-*.tar.gz)
+  local archives=("$dist"/pcb-maker-*.tar.gz "$dist"/pcb-maker-*.zip)
   shopt -u nullglob
   if [ ${#archives[@]} -eq 0 ]; then
     echo "no archives in $dist" >&2
@@ -105,10 +125,15 @@ publish() {
   [ -f "$dist/VERSION" ] || version_file "$dist"
   local sum=(sha256sum)
   command -v sha256sum > /dev/null || sum=(shasum -a 256)
-  (cd "$dist" && "${sum[@]}" pcb-maker-*.tar.gz VERSION > SHA256SUMS)
+  local names=()
+  local archive
+  for archive in "${archives[@]}"; do
+    names+=("$(basename "$archive")")
+  done
+  (cd "$dist" && "${sum[@]}" "${names[@]}" VERSION > SHA256SUMS)
   notes="Automatic build of \`$sha\` ($(git log -1 --format=%cs HEAD)), the latest commit on \`main\` that passed \`scripts/check.sh --fast\`.
 
-Archives: $(cd "$dist" && ls pcb-maker-*.tar.gz | sed 's/^/`/; s/$/`/' | paste -sd, - | sed 's/,/, /g'). Each holds the \`pcb-maker\` binary, README.md, LICENSE, VERSION, docs/agents.md with docs/agents/, docs/constraints.md and skills/pcb-maker/SKILL.md. KiCad 10 (\`kicad-cli\`) must be on the PATH.
+Archives: $(printf '%s\n' "${names[@]}" | sed 's/^/`/; s/$/`/' | paste -sd, - | sed 's/,/, /g'). Each holds the \`pcb-maker\` binary (\`pcb-maker.exe\` in the Windows archive), README.md, LICENSE, VERSION, docs/agents.md with docs/agents/, docs/constraints.md and skills/pcb-maker/SKILL.md. KiCad 10 (\`kicad-cli\`) must be on the PATH, or \`PCB_KICAD_CLI\` must name it; on Windows KiCad's install directory is found without either. The Windows build is tested without KiCad only (README.md, \"Windows\").
 
 This is a moving pre-release: every push to \`main\` replaces it. To pin a version, keep the archive and record the commit in \`VERSION\` (\`pcb-maker --version\` prints it), or build that commit from source (\`git checkout <commit> && cargo build --release\`)."
   # The release is updated in place and never deleted first: a failing

@@ -10,6 +10,37 @@ pub fn file_sha256(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(contents)))
 }
 
+/// `fs::canonicalize`, on Windows without the verbatim prefix (`\\?\`) it
+/// puts before a drive's path: such a path takes no `/` as a separator
+/// (a table's `${KIPRJMOD}/lib.pretty` joined to it names nothing),
+/// kicad-cli and Python do not take it everywhere, and messages show it.
+/// A path that needs the prefix keeps it.
+pub fn canonical_path(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let path = fs::canonicalize(path)?;
+    if cfg!(windows)
+        && let Some(plain) = path.to_str().and_then(without_verbatim_prefix)
+    {
+        return Ok(PathBuf::from(plain));
+    }
+    Ok(path)
+}
+
+/// `\\?\C:\a\b` as `C:\a\b`; None for any other path and for one that
+/// is only valid with the prefix (longer than Windows's 260, or with a
+/// part that ends in a dot or a space, which Windows otherwise trims).
+fn without_verbatim_prefix(path: &str) -> Option<&str> {
+    let plain = path.strip_prefix(r"\\?\")?;
+    let bytes = plain.as_bytes();
+    let drive =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    (drive
+        && plain.len() < 248
+        && !plain
+            .split('\\')
+            .any(|part| part.ends_with('.') || part.ends_with(' ')))
+    .then_some(plain)
+}
+
 /// Snapshot authored rules, schematic and libraries for independent native checks.
 pub fn project_companion_hashes(project: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
     let mut inputs = BTreeMap::new();
@@ -113,9 +144,9 @@ pub fn copy_library_tree(
     output: &Path,
 ) -> Result<(), String> {
     let (Ok(source), Ok(project), Ok(output)) = (
-        fs::canonicalize(from),
-        fs::canonicalize(project),
-        fs::canonicalize(output),
+        crate::fs_util::canonical_path(from),
+        crate::fs_util::canonical_path(project),
+        crate::fs_util::canonical_path(output),
     ) else {
         // Not there (a table's entry for a library never made): nothing
         // to copy, as before.
@@ -167,7 +198,7 @@ fn copy_library_entries(from: &Path, to: &Path, output: &Path, depth: usize) -> 
         );
         return Ok(());
     }
-    if fs::canonicalize(from).is_ok_and(|path| output.starts_with(path)) {
+    if crate::fs_util::canonical_path(from).is_ok_and(|path| output.starts_with(path)) {
         return Ok(());
     }
     fs::create_dir_all(to)
@@ -200,7 +231,8 @@ pub fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), Stri
         )
     })?;
     // An output directory inside the project is not copied into itself.
-    let root = fs::canonicalize(destination).unwrap_or_else(|_| destination.to_path_buf());
+    let root =
+        crate::fs_util::canonical_path(destination).unwrap_or_else(|_| destination.to_path_buf());
     copy_directory_entries(source, destination, &root)
 }
 
@@ -217,7 +249,8 @@ fn copy_directory_entries(source: &Path, destination: &Path, root: &Path) -> Res
         })?;
         let target = destination.join(entry.file_name());
         if file_type.is_dir() {
-            if fs::canonicalize(entry.path()).is_ok_and(|path| root.starts_with(path)) {
+            if crate::fs_util::canonical_path(entry.path()).is_ok_and(|path| root.starts_with(path))
+            {
                 continue;
             }
             fs::create_dir(&target).map_err(|error| {
@@ -290,6 +323,33 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drives_path_loses_the_verbatim_prefix() {
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\C:\Users\a\board"),
+            Some(r"C:\Users\a\board")
+        );
+        assert_eq!(without_verbatim_prefix(r"\\?\d:\"), Some(r"d:\"));
+        // Not a drive's path, or no prefix at all.
+        assert_eq!(without_verbatim_prefix(r"\\?\UNC\server\share\a"), None);
+        assert_eq!(without_verbatim_prefix(r"C:\Users\a"), None);
+        assert_eq!(without_verbatim_prefix("/home/a/board"), None);
+        // Only valid with the prefix.
+        assert_eq!(without_verbatim_prefix(r"\\?\C:\a\name. \b"), None);
+        assert_eq!(without_verbatim_prefix(r"\\?\C:\a\name.\b"), None);
+        let long = format!(r"\\?\C:\{}", "a".repeat(260));
+        assert_eq!(without_verbatim_prefix(&long), None);
+        // Elsewhere the path is fs::canonicalize's.
+        let here = std::env::temp_dir();
+        if !cfg!(windows) {
+            assert_eq!(
+                canonical_path(&here).unwrap(),
+                fs::canonicalize(&here).unwrap()
+            );
+        }
+        assert!(!canonical_path(&here).unwrap().starts_with(r"\\?\"));
+    }
 
     #[test]
     fn a_name_joined_to_a_directory_stays_in_it() {

@@ -856,10 +856,10 @@ pub fn in_repair_copy<T>(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let source_directory =
-        fs::canonicalize(source).map_err(|error| exit::input_error(error.to_string()))?;
-    let output_parent =
-        fs::canonicalize(parent).map_err(|error| exit::input_error(error.to_string()))?;
+    let source_directory = pcb_kicad_file::fs_util::canonical_path(source)
+        .map_err(|error| exit::input_error(error.to_string()))?;
+    let output_parent = pcb_kicad_file::fs_util::canonical_path(parent)
+        .map_err(|error| exit::input_error(error.to_string()))?;
     if output_parent.starts_with(source_directory) {
         return Err(exit::input_error(
             "place the repair output outside the source project",

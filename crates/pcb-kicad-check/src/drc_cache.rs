@@ -168,8 +168,18 @@ impl KeyContext {
         let config = config_home
             .map(Path::to_path_buf)
             .or_else(|| variable("KICAD_CONFIG_HOME").map(PathBuf::from))
-            .or_else(|| variable("XDG_CONFIG_HOME").map(|base| PathBuf::from(base).join("kicad")))
-            .or_else(|| variable("HOME").map(|home| PathBuf::from(home).join(".config/kicad")));
+            .or_else(|| {
+                if cfg!(windows) {
+                    // KiCad's configuration on Windows, whatever a
+                    // Unix-like shell sets HOME to.
+                    return variable("APPDATA").map(|data| PathBuf::from(data).join("kicad"));
+                }
+                variable("XDG_CONFIG_HOME")
+                    .map(|base| PathBuf::from(base).join("kicad"))
+                    .or_else(|| {
+                        variable("HOME").map(|home| PathBuf::from(home).join(".config/kicad"))
+                    })
+            });
         if let Some(config) = config.filter(|path| path.is_dir()) {
             let mut candidates = vec![config.clone()];
             if let Ok(entries) = fs::read_dir(&config) {

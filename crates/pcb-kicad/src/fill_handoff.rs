@@ -472,7 +472,7 @@ pub fn save_filled_kicad_board(
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let parent = fs::canonicalize(parent).map_err(|error| {
+        let parent = pcb_kicad_file::fs_util::canonical_path(parent).map_err(|error| {
             crate::input_error(format!("cannot open {}: {error}", parent.display()))
         })?;
         let name = path.file_name().ok_or_else(|| {
@@ -480,7 +480,8 @@ pub fn save_filled_kicad_board(
         })?;
         Ok(parent.join(name))
     };
-    let source = fs::canonicalize(source).map_err(|error| crate::input_error(error.to_string()))?;
+    let source = pcb_kicad_file::fs_util::canonical_path(source)
+        .map_err(|error| crate::input_error(error.to_string()))?;
     let output = absolute_entry(output)?;
     let report = absolute_entry(report)?;
     if fs::symlink_metadata(&output).is_ok()

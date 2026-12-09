@@ -355,7 +355,14 @@ pub fn default_path() -> PathBuf {
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|directory| directory.is_dir())
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
+        .unwrap_or_else(|| {
+            // Windows has no /tmp: the user's temporary directory.
+            if cfg!(windows) {
+                std::env::temp_dir()
+            } else {
+                PathBuf::from("/tmp")
+            }
+        });
     directory.join("pcb-maker-ledger.json")
 }
 
@@ -443,7 +450,8 @@ impl Ledger {
     }
 }
 
-/// An exclusive flock, released when dropped (no lock off Unix).
+/// An exclusive flock, released when dropped (on Windows the standard
+/// library's file lock, LockFileEx; no lock on any other system).
 struct Flock<'a>(#[allow(dead_code)] &'a fs::File);
 
 impl<'a> Flock<'a> {
@@ -462,6 +470,8 @@ impl<'a> Flock<'a> {
                 }
             }
         }
+        #[cfg(windows)]
+        file.lock()?;
         Ok(Self(file))
     }
 }
@@ -474,6 +484,8 @@ impl Drop for Flock<'_> {
             // SAFETY: as above.
             unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
         }
+        #[cfg(windows)]
+        let _ = self.0.unlock();
     }
 }
 
@@ -518,15 +530,57 @@ pub fn alive(pid: u32, ticks: Option<u64>) -> bool {
         let signalled = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
         signalled || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = ticks;
+        windows_process::alive(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (pid, ticks);
         true
     }
 }
 
+/// Whether a process lives, from Windows itself (kernel32, which every
+/// Windows program links; no crate for three calls).
+#[cfg(windows)]
+mod windows_process {
+    use std::ffi::c_void;
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    /// GetExitCodeProcess's code of a process that has not ended.
+    const STILL_ACTIVE: u32 = 259;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// Whether process `pid` has not ended. A process this one may not
+    /// ask about lives; a pid that cannot be opened otherwise is gone.
+    pub(super) fn alive(pid: u32) -> bool {
+        // SAFETY: OpenProcess takes plain values; the handle it returns is
+        // checked before use and closed below.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+        }
+        let mut code = 0u32;
+        // SAFETY: `process` is an open handle and `code` outlives the call.
+        let read = unsafe { GetExitCodeProcess(process, &mut code) } != 0;
+        // SAFETY: the handle was opened above and is closed once.
+        unsafe { CloseHandle(process) };
+        !read || code == STILL_ACTIVE
+    }
+}
+
 /// The pids above this process up to init (Linux; else empty).
 fn ancestors() -> Vec<u32> {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut found = Vec::new();
     #[cfg(target_os = "linux")]
     {

@@ -57,6 +57,7 @@ pub(crate) const AVAILABLE_SHARE: f64 = 0.5;
 
 /// The allocation size from which glibc's malloc maps memory of its own
 /// (`configure_allocator`).
+#[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
 pub(crate) const MMAP_THRESHOLD_BYTES: usize = 1 << 20;
 
 /// Sets glibc's malloc to map every allocation of `MMAP_THRESHOLD_BYTES`

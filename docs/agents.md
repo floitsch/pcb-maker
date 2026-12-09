@@ -16,7 +16,10 @@ and the exit codes.
 **It needs KiCad 10.** pcb-maker writes KiCad 10 boards and judges them
 by KiCad's own DRC, so `kicad-cli` of KiCad 10 must be on the `PATH`, or
 `PCB_KICAD_CLI` must name it (on macOS
-`/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`).
+`/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`; on Windows
+`kicad-cli.exe` is also found in KiCad's install directory,
+`C:\Program Files\KiCad\<version>\bin`, without either). On Windows no
+run with KiCad has been checked (README.md, "Windows").
 `route-kicad-board`, `layout-kicad-board`, `drc-kicad-board`,
 `fab-kicad-board` and the import of a schematic ask `kicad-cli version`
 before any work: a missing or failing kicad-cli, or one older than

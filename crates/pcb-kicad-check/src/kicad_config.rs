@@ -56,6 +56,12 @@ pub(crate) fn cache_root_from_env() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| variable("XDG_CACHE_HOME").map(|base| PathBuf::from(base).join("pcb-maker")))
         .or_else(|| variable("HOME").map(|home| PathBuf::from(home).join(".cache/pcb-maker")))
+        .or_else(|| {
+            // Windows sets neither outside a Unix-like shell.
+            variable("LOCALAPPDATA")
+                .filter(|_| cfg!(windows))
+                .map(|data| PathBuf::from(data).join("pcb-maker").join("cache"))
+        })
 }
 
 fn warn(message: &str) {

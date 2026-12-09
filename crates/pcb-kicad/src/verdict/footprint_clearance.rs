@@ -98,7 +98,7 @@ fn source_library(project: &Path, id: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let project = project.canonicalize().ok()?;
+    let project = pcb_kicad_file::fs_util::canonical_path(project).ok()?;
     let table = parse(&fs::read_to_string(project.join("fp-lib-table")).ok()?).ok()?;
     let mut libraries = table.children().iter().filter(|library| {
         library.head() == Some("lib") && form_atom(library, "name", 1) == Some(nickname)
@@ -119,11 +119,10 @@ fn source_library(project: &Path, id: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let path = project
-        .join(path)
-        .join(format!("{name}.kicad_mod"))
-        .canonicalize()
-        .ok()?;
+    let path = pcb_kicad_file::fs_util::canonical_path(
+        project.join(path).join(format!("{name}.kicad_mod")),
+    )
+    .ok()?;
     (path.starts_with(project) && path.is_file()).then_some(path)
 }
 

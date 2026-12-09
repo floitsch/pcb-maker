@@ -7,7 +7,8 @@ description: Place, route, check and release KiCad boards with the pcb-maker CLI
 
 pcb-maker places and routes KiCad boards and lets KiCad's own DRC judge
 the result. It needs `kicad-cli` (KiCad 10) on the PATH, or
-`PCB_KICAD_CLI` naming it: route, layout, DRC, release and a schematic's
+`PCB_KICAD_CLI` naming it (on Windows KiCad's install directory is found
+without either): route, layout, DRC, release and a schematic's
 import check it first and exit 2 without it. Every command
 prints its usage with `pcb-maker <command> --help`; the full guide is
 docs/agents.md in the pcb-maker repository (an entry with a cookbook, and
