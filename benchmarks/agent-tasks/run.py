@@ -738,7 +738,10 @@ def footprint_own(finding):
     and its graphics: a mounting hole's ring of overlapping pads, an
     antenna's copper at its feed pad): the footprint's geometry and its
     pads' nets, which neither a placement nor a route changes (verdict.rs,
-    footprint_own)."""
+    footprint_own). A finding about the board as a whole (an invalid
+    outline; verdict.rs, BOARD_KINDS) is never a footprint's own."""
+    if finding[0] == "invalid_outline":
+        return False
     owners = set()
     for item in finding[1]:
         match = FOOTPRINT_ITEM.search(item[2] if len(item) > 2 else "")
