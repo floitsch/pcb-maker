@@ -357,6 +357,62 @@ rerun with that binary gave the same 46 boards) against `mine` (this
 branch) and `plan` (`supply-plan-only`: changes 2 and 3 without the via
 price), the stages and settings of the first judge, scale 0.558.
 
+### The second judge's result (2026-12-09)
+
+`build/scratch/supply-planes-2/judge/judge.md`. `mine`: expansion 569 -> 506,
+passes 27 -> 28, strict 28 -> 29; hdmi 2 -> 0; cynthion 1 -> 1; but the 51
+designer boards 227 -> 231 unconnected, passes 32 -> 29, strict 34 -> 30
+(lost: BAGEL-MK1.1-Avocado, DSP-ADAU1452, koeg-board, poly_kybd_split72_left
+and _right, each one or two short; gained: poly_corne_split42_right).
+`plan` equals main on both tiers; in route mode cynthion goes 1 -> 2 with it
+(`pours=tracks` kept, supply track on F and B 781 -> 1452 mm), so the plan
+changes alone are no win either. Neither merged.
+
+## The third round (2026-12-09): the lost passes are not stable on main
+
+From the stored runs (`build/scratch/supply-planes-3/diag.py`), the five
+lost boards:
+
+| Board | Main kept | Mine kept | What differs |
+| --- | --- | --- | --- |
+| BAGEL-MK1.1-Avocado | the tracks rung's seed round (2 seeds), 0 open | tracks at pitch 0.075, 2 router-open (1 item) | the first attempt is the same on both (`pours=tracks`, 8 open, 274 vias); the seed round ran one seed on mine and ended at 2 |
+| DSP-ADAU1452 | the narrow-signal step, 2 router-open, 0 items | the narrow-signal step, 4 (1 item) | the same rungs in the same order; mine's rungs end better (8, 14, 13 open against 23, 26, 22), the last step worse |
+| koeg-board | connect at pitch 0.075 (third attempt), 0 | a seed round of the plane-stubs rung, 4 (2 items) | the probe led with plane stubs instead of plain connect; the pitch rung was never run |
+| poly_kybd_split72_left | the probed rung, connect (exclusive planes), 0 | the probed rung, connect (plane stubs), 4 (2 items) | another connect rung led the probe |
+| poly_kybd_split72_right | the probed rung, connect (plane stubs), 2 router-open, 0 items | the narrow-signal step, 4 (2 items) | another connect rung led the probe (plain connect, 12 open) |
+
+The first judge's main cause (a `pours=tracks` attempt replaced by a connect
+rung with far more vias) holds for none of the five: the vias are 254
+against 256, 104 against 76, 318 against 288, 787 against 798, 687 against
+747. On three boards a different connect rung leads a near-tied probe; on
+two the same rungs end one pin apart. All open items are single signal
+pins of a dense part (`no_path_hard:board`).
+
+A null perturbation on main's own binary (`noise.sh`, `noise.md`:
+`tuning.bend_cost` 0.1001 and 0.0999 instead of 0.1) on the same boards:
+
+| Board | Main | bend 0.1001 | bend 0.0999 |
+| --- | ---: | ---: | ---: |
+| BAGEL-MK1.1-Avocado | 0 | 2 | 1 |
+| DSP-ADAU1452 | 0 | 0 | 0 |
+| koeg-board | 0 | 2 | 0 |
+| poly_kybd_split72_left | 0 | 1 | 2 |
+| poly_kybd_split72_right | 0 | 4 | 0 |
+| poly_corne_split42_right | 4 | 1 | 1 |
+
+Six of the ten perturbed runs of the five boards lose main's own strict
+pass. A tenth of a percent of the bend cost moves these boards as far as
+the via price did, so no rule on the price or on the ladder's order follows
+from them: neither direction (a rule in the ladder for near-tied probes; the
+free via for a supply's own search only, which in the screening kept hdmi
+at 2 open because its connect rungs need the signals' vias through the two
+planes) has a cause to stand on. What can be judged is the pooled count.
+
+**The pooled judge** (`experiments/supply-planes/queue_pooled.sh`, tables in
+`build/scratch/supply-planes-3/judge/judge.md`): main and the change each
+under the same two perturbations, expansion tier and the 51 designer boards,
+pooled with the second judge's unperturbed runs (three runs a side).
+
 ## Not done
 
 - A second supply layer on six layers, and splits shaped by hand like the
