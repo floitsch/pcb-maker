@@ -90,7 +90,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_KICAD_CLI",
         Kind::User,
-        "the kicad-cli program to run (default `kicad-cli` on the PATH; on macOS `/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`). The agent commands ask its version before any work: missing, failing or older than KiCad 10 is an input error, exit 2 (a warning where the run needs no KiCad).",
+        "the kicad-cli program to run (default `kicad-cli` on the PATH; on macOS `/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`; on Windows the default is `kicad-cli.exe` on the PATH, else the newest KiCad 10 under `C:\\Program Files\\KiCad\\<version>\\bin` or `%LOCALAPPDATA%\\Programs\\KiCad\\<version>\\bin`). The agent commands ask its version before any work: missing, failing or older than KiCad 10 is an input error, exit 2 (a warning where the run needs no KiCad).",
     ),
     (
         "KICAD10_FOOTPRINT_DIR",
@@ -125,7 +125,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_MAKER_CACHE_DIR",
         Kind::User,
-        "root of the DRC cache and of the library-free kicad-cli configuration (default `$XDG_CACHE_HOME/pcb-maker`, else `~/.cache/pcb-maker`).",
+        "root of the DRC cache and of the library-free kicad-cli configuration (default `$XDG_CACHE_HOME/pcb-maker`, else `~/.cache/pcb-maker`; on Windows without `HOME`, `%LOCALAPPDATA%\\pcb-maker\\cache`).",
     ),
     (
         "PCB_MAKER_NO_CACHE",
@@ -145,7 +145,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_MAKER_LEDGER",
         Kind::User,
-        "the machine's memory ledger, where routes, layouts and KiCad's checks reserve their memory before they allocate and wait for room (default `$XDG_RUNTIME_DIR/pcb-maker-ledger.json`, else `/tmp/pcb-maker-ledger.json`; `off`: none; `pcb-maker ledger` lists it). Reservations do not change results.",
+        "the machine's memory ledger, where routes, layouts and KiCad's checks reserve their memory before they allocate and wait for room (default `$XDG_RUNTIME_DIR/pcb-maker-ledger.json`, else `/tmp/pcb-maker-ledger.json`, on Windows in the user's temporary directory; `off`: none; `pcb-maker ledger` lists it). Reservations do not change results.",
     ),
     (
         "PCB_MAKER_LEDGER_MARGIN_MB",

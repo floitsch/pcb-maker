@@ -52,6 +52,7 @@ pub use exit::{
     EXIT_COMPLETE, EXIT_CUT, EXIT_INCOMPLETE, EXIT_INTERNAL, EXIT_USAGE, input_error,
     is_input_error, noted_input_actions,
 };
+pub use fs_util::canonical_path;
 pub use fs_util::check_board_id;
 pub use fs_util::write_atomically;
 use fs_util::*;

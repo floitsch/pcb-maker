@@ -83,9 +83,16 @@ jobs:
             --test native_verification --test router_fingerprint --test config_reference \
             --test hostile_inputs --test fixtures
       - name: Build
+        if: ${{ !cancelled() }}
         run: cargo build --release --locked --bin pcb-maker
       - name: The binary runs
         run: target/release/pcb-maker.exe --version
+      # What release.yml does with it on main.
+      - name: Package
+        run: |
+          bash scripts/release.sh package windows-x86_64 target/release/pcb-maker.exe dist
+          7z l dist/pcb-maker-windows-x86_64.zip
+          7z l dist/pcb-maker-windows-x86_64.zip | grep -q 'pcb-maker-windows-x86_64.pcb-maker.exe'
 
   lint:
     name: rustfmt

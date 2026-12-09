@@ -3068,7 +3068,7 @@ fn routes_side_by_side_serialise_through_the_memory_ledger() {
         .map(|(at, _)| (at, "reserved".to_string()))
         .collect();
     for name in ["a", "b"] {
-        let last = format!("{}/verdict.json", root.join(name).display());
+        let last = root.join(name).join("verdict.json").display().to_string();
         events.extend(
             log.match_indices(&last)
                 .map(|(at, _)| (at, name.to_string())),

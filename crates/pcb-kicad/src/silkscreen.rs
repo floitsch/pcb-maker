@@ -139,15 +139,13 @@ pub fn repair_kicad_silkscreen(
     {
         return Err("invalid silkscreen board ID".into());
     }
-    let source = source
-        .canonicalize()
+    let source = pcb_kicad_file::fs_util::canonical_path(source)
         .map_err(|error| format!("source project: {error}"))?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let parent = parent
-        .canonicalize()
+    let parent = pcb_kicad_file::fs_util::canonical_path(parent)
         .map_err(|error| format!("output parent: {error}"))?;
     let output = parent.join(
         output

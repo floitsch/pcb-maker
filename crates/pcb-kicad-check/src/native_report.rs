@@ -1416,7 +1416,40 @@ fn free_megabytes(directory: &Path) -> Option<f64> {
     Some(stat.f_bavail as f64 * stat.f_frsize as f64 / 1e6)
 }
 
-#[cfg(not(unix))]
+/// Free space in megabytes on the volume holding `directory`.
+#[cfg(windows)]
+fn free_megabytes(directory: &Path) -> Option<f64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_to_caller: *mut u64,
+            total: *mut u64,
+            total_free: *mut u64,
+        ) -> i32;
+    }
+
+    let name: Vec<u16> = directory.as_os_str().encode_wide().chain([0]).collect();
+    if name[..name.len() - 1].contains(&0) {
+        return None;
+    }
+    let mut free = 0u64;
+    // SAFETY: `name` is NUL-terminated, `free` outlives the call and the
+    // two totals are optional.
+    let read = unsafe {
+        GetDiskFreeSpaceExW(
+            name.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    read.then_some(free as f64 / 1e6)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn free_megabytes(_directory: &Path) -> Option<f64> {
     None
 }

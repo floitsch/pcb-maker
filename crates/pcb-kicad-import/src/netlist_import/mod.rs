@@ -712,8 +712,10 @@ pub fn import_kicad_netlist_with_options(
 /// The board of the schematic's project: `<schematic>.kicad_pcb`, else the
 /// only board in its folder; never the board this import writes.
 fn board_beside(input: &Path, project: &Path, written: &Path) -> Option<PathBuf> {
-    let written = fs::canonicalize(written).ok();
-    let other = |path: &PathBuf| path.is_file() && fs::canonicalize(path).ok() != written;
+    let written = pcb_kicad_file::fs_util::canonical_path(written).ok();
+    let other = |path: &PathBuf| {
+        path.is_file() && pcb_kicad_file::fs_util::canonical_path(path).ok() != written
+    };
     let named = input.with_extension("kicad_pcb");
     if input
         .extension()

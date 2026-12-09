@@ -254,8 +254,8 @@ fn retained_pose(
 impl Mechanical {
     pub fn read(source: &Path, output: &Path) -> Result<Self, String> {
         let directory = output.parent().expect("output PCB has a directory");
-        let actual = fs::canonicalize(source).map_err(mechanical_error)?;
-        if fs::canonicalize(output).is_ok_and(|path| path == actual) {
+        let actual = pcb_kicad_file::fs_util::canonical_path(source).map_err(mechanical_error)?;
+        if pcb_kicad_file::fs_util::canonical_path(output).is_ok_and(|path| path == actual) {
             return Err(mechanical_error(
                 "use a separate mechanical source and output PCB",
             ));

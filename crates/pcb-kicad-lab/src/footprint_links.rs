@@ -77,9 +77,9 @@ pub fn normalize_kicad_footprint_links(
         }
     }
 
-    let project_root = fs::canonicalize(directory)
+    let project_root = pcb_kicad_file::fs_util::canonical_path(directory)
         .map_err(|error| format!("failed to resolve {}: {error}", directory.display()))?;
-    let root_schematic = fs::canonicalize(&schematic_path)
+    let root_schematic = pcb_kicad_file::fs_util::canonical_path(&schematic_path)
         .map_err(|error| format!("failed to resolve {}: {error}", schematic_path.display()))?;
     let mut pending = VecDeque::from([root_schematic.clone()]);
     let mut visited = BTreeSet::new();
@@ -128,12 +128,13 @@ pub fn normalize_kicad_footprint_links(
                 ));
             }
             let child_path =
-                fs::canonicalize(current_path.parent().unwrap().join(child)).map_err(|error| {
-                    format!(
-                        "failed to resolve child schematic {sheet_file:?} from {}: {error}",
-                        current_path.display()
-                    )
-                })?;
+                pcb_kicad_file::fs_util::canonical_path(current_path.parent().unwrap().join(child))
+                    .map_err(|error| {
+                        format!(
+                            "failed to resolve child schematic {sheet_file:?} from {}: {error}",
+                            current_path.display()
+                        )
+                    })?;
             if !child_path.starts_with(&project_root) {
                 return Err(format!(
                     "referenced schematic {} escapes project {}",

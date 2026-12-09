@@ -139,10 +139,10 @@ pub fn widen_kicad_neck_tracks(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let source_path =
-        fs::canonicalize(source).map_err(|error| exit::input_error(error.to_string()))?;
-    let parent_path =
-        fs::canonicalize(parent).map_err(|error| exit::input_error(error.to_string()))?;
+    let source_path = pcb_kicad_file::fs_util::canonical_path(source)
+        .map_err(|error| exit::input_error(error.to_string()))?;
+    let parent_path = pcb_kicad_file::fs_util::canonical_path(parent)
+        .map_err(|error| exit::input_error(error.to_string()))?;
     if parent_path.starts_with(source_path) {
         return Err(exit::input_error(
             "place the repair output outside the source project",

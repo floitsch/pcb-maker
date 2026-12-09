@@ -163,17 +163,19 @@ footprint message and of the seed line.
 - **What is not checked:** signal integrity, current capacity, thermal
   behaviour, and whether a mechanically legal board is a sensible one.
   ERC errors are counted but do not block a release. Review the board.
-- Linux and macOS only; KiCad 10.
+- Linux and macOS; KiCad 10. Windows builds and passes its tests, but no
+  run with KiCad has been checked there ([Windows](#windows)).
 
 ## Install
 
 KiCad 10 must be installed: `kicad-cli` on the `PATH`, or
 `PCB_KICAD_CLI` naming it (macOS:
-`/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`).
+`/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`). On Windows
+KiCad's own install directory is found without either.
 
 The [snapshot release](https://github.com/floitsch/pcb-maker/releases/tag/snapshot)
 holds `pcb-maker-linux-x86_64.tar.gz`, `pcb-maker-macos-aarch64.tar.gz`,
-`VERSION` and `SHA256SUMS`. Each archive has the binary, this README,
+`pcb-maker-windows-x86_64.zip`, `VERSION` and `SHA256SUMS`. Each archive has the binary, this README,
 `LICENSE`, `VERSION`, `docs/agents.md` with `docs/agents/`,
 `docs/constraints.md` and the agent skill. It is rebuilt on every push to
 `main` that passes `scripts/check.sh --fast` and replaces the previous
@@ -192,6 +194,40 @@ Or from source, any commit:
 ```sh
 cargo build --release          # target/release/pcb-maker
 ```
+
+### Windows
+
+```powershell
+curl.exe -LO https://github.com/floitsch/pcb-maker/releases/download/snapshot/pcb-maker-windows-x86_64.zip
+Expand-Archive pcb-maker-windows-x86_64.zip -DestinationPath .
+pcb-maker-windows-x86_64\pcb-maker.exe --version
+```
+
+`kicad-cli.exe` is looked for on the `PATH`, then in KiCad's install
+directories (`C:\Program Files\KiCad\<version>\bin`, then
+`%LOCALAPPDATA%\Programs\KiCad\<version>\bin`; KiCad 10 before any
+other version), unless `PCB_KICAD_CLI` names it. The checks written in
+Python run with the `python.exe` beside it.
+
+What is checked on Windows, and what is not:
+
+- Checked on every push (GitHub's `windows-latest`, without KiCad): the
+  build, the unit tests of every crate, and the binary's tests that need
+  no KiCad, among them routes of the test boards with KiCad's check
+  skipped (`PCB_SKIP_NATIVE`) and the router's fingerprints.
+- Not checked: anything that runs `kicad-cli` or KiCad's Python. No
+  route with KiCad's DRC, no layout, no import of a schematic, no fab
+  release has been run on Windows, by a test or by hand; the lookup of
+  `kicad-cli.exe` is tested with made-up directories only. The tests
+  that stand a shell script in for `kicad-cli` run on Linux and macOS
+  only.
+- As on macOS, the machine's memory is not read: runs do not wait for
+  each other in the memory ledger, and the limits that follow from the
+  machine's memory do not apply
+  ([docs/agents/machine.md](docs/agents/machine.md)).
+- The commands in a verdict's `next_actions` are quoted for a POSIX
+  shell (single quotes): they paste into PowerShell and Git Bash, not
+  into `cmd.exe`.
 
 ## Example
 

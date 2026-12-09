@@ -230,7 +230,7 @@ fn closed_reuse_inputs(
     }
     match kicad_cache_input_sha256(directory).ok()? {
         KiCadCacheInput::Cacheable(project) => Some(ClosedReuseInputs {
-            parent: directory.parent()?.canonicalize().ok()?,
+            parent: pcb_kicad_file::fs_util::canonical_path(directory.parent()?).ok()?,
             project,
             native: key(&board, refill).ok()?,
             refill,

@@ -35,9 +35,11 @@ pub(super) fn export_schematic(
             String::from_utf8_lossy(&result.stderr)
         )));
     }
-    let same_project = fs::canonicalize(project)
+    let same_project = pcb_kicad_file::fs_util::canonical_path(project)
         .ok()
-        .is_some_and(|source| fs::canonicalize(output).is_ok_and(|target| source == target));
+        .is_some_and(|source| {
+            pcb_kicad_file::fs_util::canonical_path(output).is_ok_and(|target| source == target)
+        });
     copy_project_files(input, project, output, board_id, same_project)?;
     if !same_project {
         copy_nested_sheets(project, output)?;
@@ -51,7 +53,10 @@ pub(super) fn export_schematic(
 /// A distinct library already available at the rebased URI belongs to the
 /// output project. Only the copied source entry may be repointed.
 fn package_external_footprint_libraries(project: &Path, output: &Path) -> Result<(), String> {
-    let (Ok(project), Ok(output)) = (fs::canonicalize(project), fs::canonicalize(output)) else {
+    let (Ok(project), Ok(output)) = (
+        pcb_kicad_file::fs_util::canonical_path(project),
+        pcb_kicad_file::fs_util::canonical_path(output),
+    ) else {
         return Ok(());
     };
     let table = output.join("fp-lib-table");
@@ -122,7 +127,7 @@ fn package_external_footprint_libraries(project: &Path, output: &Path) -> Result
             continue;
         }
         let authored_folder = project.join(relative);
-        let Ok(folder) = fs::canonicalize(&authored_folder) else {
+        let Ok(folder) = pcb_kicad_file::fs_util::canonical_path(&authored_folder) else {
             continue;
         };
         if folder.starts_with(&project)
@@ -132,7 +137,7 @@ fn package_external_footprint_libraries(project: &Path, output: &Path) -> Result
         {
             continue;
         }
-        match fs::canonicalize(output.join(relative)) {
+        match pcb_kicad_file::fs_util::canonical_path(output.join(relative)) {
             Ok(rebased) if rebased == folder => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             _ => continue,
@@ -323,7 +328,7 @@ fn copy_project_files(
 /// Sheets in subfolders (`sch/power.kicad_sch`), where the root expects
 /// them.
 fn copy_nested_sheets(project: &Path, output: &Path) -> Result<(), String> {
-    let skip = fs::canonicalize(output).ok();
+    let skip = pcb_kicad_file::fs_util::canonical_path(output).ok();
     let mut folders: Vec<(PathBuf, usize)> = fs::read_dir(project)
         .map_err(|error| error.to_string())?
         .flatten()
@@ -332,7 +337,7 @@ fn copy_nested_sheets(project: &Path, output: &Path) -> Result<(), String> {
         .map(|path| (path, 1))
         .collect();
     while let Some((folder, depth)) = folders.pop() {
-        if fs::canonicalize(&folder).ok() == skip {
+        if pcb_kicad_file::fs_util::canonical_path(&folder).ok() == skip {
             continue;
         }
         let Ok(entries) = fs::read_dir(&folder) else {
@@ -406,9 +411,9 @@ fn copy_legacy_library(
     output: &Path,
 ) -> Result<(), String> {
     let (Ok(source), Ok(project), Ok(output)) = (
-        fs::canonicalize(source),
-        fs::canonicalize(project),
-        fs::canonicalize(output),
+        pcb_kicad_file::fs_util::canonical_path(source),
+        pcb_kicad_file::fs_util::canonical_path(project),
+        pcb_kicad_file::fs_util::canonical_path(output),
     ) else {
         return Ok(());
     };
@@ -419,7 +424,7 @@ fn copy_legacy_library(
         || !source.is_file()
         || !parent
             .ancestors()
-            .find_map(|ancestor| fs::canonicalize(ancestor).ok())
+            .find_map(|ancestor| pcb_kicad_file::fs_util::canonical_path(ancestor).ok())
             .is_some_and(|ancestor| ancestor.starts_with(output))
     {
         return Ok(());

@@ -395,7 +395,7 @@ fn reference_option(
 
 /// Whether two paths name one directory.
 fn same_directory(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
+    match (pcb_kicad::canonical_path(a), pcb_kicad::canonical_path(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     }
@@ -2244,7 +2244,7 @@ fn prospective_output_path(path: &Path) -> Result<PathBuf, Failure> {
             std::path::Component::CurDir => (),
             _ => {
                 resolved.push(part.as_os_str());
-                if let Ok(canonical) = fs::canonicalize(&resolved) {
+                if let Ok(canonical) = pcb_kicad::canonical_path(&resolved) {
                     resolved = canonical;
                 }
             }
@@ -4079,11 +4079,19 @@ mod tests {
         let path = "/tmp/out/repair result";
         let id = "example board";
         let stored = repaired_board_check_command(path, id, true);
-        assert!(stored.ends_with("'/tmp/out/repair result-stored-drc.json' --no-refill"));
+        // As the advice spells a path: absolute, and on Windows with its
+        // drive and separators.
+        let spelled = |path: &str| path_text(Path::new(path));
+        assert!(stored.ends_with(&format!(
+            "'{}' --no-refill",
+            spelled("/tmp/out/repair result-stored-drc.json")
+        )));
         let filled = repaired_board_check_command(path, id, false);
-        assert!(filled.ends_with(
-            "'/tmp/out/repair result-filled-drc.json' --save-filled '/tmp/out/repair result-filled'"
-        ));
+        assert!(filled.ends_with(&format!(
+            "'{}' --save-filled '{}'",
+            spelled("/tmp/out/repair result-filled-drc.json"),
+            spelled("/tmp/out/repair result-filled")
+        )));
     }
 
     #[test]

@@ -41,8 +41,9 @@ impl Stackup {
     ) -> Result<Self, String> {
         let fail =
             |why: String| exit::input_error(format!("--stackup-from {}: {why}", source.display()));
-        let input = fs::canonicalize(source).map_err(|error| fail(error.to_string()))?;
-        if fs::canonicalize(output).is_ok_and(|path| path == input) {
+        let input = pcb_kicad_file::fs_util::canonical_path(source)
+            .map_err(|error| fail(error.to_string()))?;
+        if pcb_kicad_file::fs_util::canonical_path(output).is_ok_and(|path| path == input) {
             return Err(fail(
                 "the stackup source is also the PCB being written; give a separate output project"
                     .into(),

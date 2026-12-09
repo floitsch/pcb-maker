@@ -45,8 +45,10 @@ fn target(entry: &Expr, project: &Path, system: &str) -> Option<PathBuf> {
 impl LegacyLibraries {
     pub fn read(project: &Path, output: &Path, system: &str) -> Self {
         let mut result = Self::default();
-        let (Ok(project), Ok(output)) = (fs::canonicalize(project), fs::canonicalize(output))
-        else {
+        let (Ok(project), Ok(output)) = (
+            pcb_kicad_file::fs_util::canonical_path(project),
+            pcb_kicad_file::fs_util::canonical_path(output),
+        ) else {
             return result;
         };
         let source_table = project.join("fp-lib-table");

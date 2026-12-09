@@ -41,6 +41,16 @@ Nothing has to be set for that.
 
 ## The memory ledger
 
+**In effect on Linux only.** The machine's memory and a process's
+resident size are read from Linux's `/proc`. On macOS and Windows both
+are unknown: the reservations are written and `pcb-maker ledger` lists
+them, but the ledger has no capacity, so no run waits for another, and
+what this section and "Speed and load" say follows from the machine's
+memory does not apply there. `PCB_MAKER_MEMORY_MB` is the limit to set
+by hand. On Windows the ledger's default file is in the user's temporary
+directory, and the cache below is under `%LOCALAPPDATA%\pcb-maker\cache`
+when neither `XDG_CACHE_HOME` nor `HOME` is set.
+
 **Memory: the machine's ledger**. `route-kicad-board`,
 `layout-kicad-board`, `place-kicad-board` and `drc-kicad-board` reserve
 their memory in one ledger file per machine (`PCB_MAKER_LEDGER`, default

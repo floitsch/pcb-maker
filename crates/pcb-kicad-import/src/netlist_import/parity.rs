@@ -151,9 +151,9 @@ pub(super) fn check(input: &Path, output: &Path, board_id: &str) -> KiCadImportP
     if found.is_empty() {
         return parity;
     }
-    let own = fs::canonicalize(input.with_extension("kicad_pcb"))
+    let own = pcb_kicad_file::fs_util::canonical_path(input.with_extension("kicad_pcb"))
         .ok()
-        .zip(fs::canonicalize(&board).ok())
+        .zip(pcb_kicad_file::fs_util::canonical_path(&board).ok())
         .is_some_and(|(source, imported)| source == imported);
     let source = if own {
         None

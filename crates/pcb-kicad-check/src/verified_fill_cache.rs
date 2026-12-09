@@ -184,7 +184,7 @@ fn layout_library_inputs(board: &Path) -> Option<Vec<(String, Vec<u8>)>> {
     if !local_schematic_and_rules(board) {
         return None;
     }
-    let project = fs::canonicalize(board.parent()?).ok()?;
+    let project = pcb_kicad_file::fs_util::canonical_path(board.parent()?).ok()?;
     let parent = project.parent()?;
     // Put the stable parent in the receipt even for boards that only use
     // local libraries. The scratch project is a peer of the checked one.
@@ -383,7 +383,7 @@ fn native_file_sha256(path: &Path) -> Option<String> {
 fn resolve_program(program: &OsStr) -> Option<PathBuf> {
     let program = Path::new(program);
     if program.components().count() != 1 {
-        return program.canonicalize().ok();
+        return pcb_kicad_file::fs_util::canonical_path(program).ok();
     }
     // Windows runs `kicad-cli` as `kicad-cli.exe`.
     let program = if cfg!(windows) && program.extension().is_none() {
@@ -392,7 +392,7 @@ fn resolve_program(program: &OsStr) -> Option<PathBuf> {
         program.to_path_buf()
     };
     let path = env::var_os("PATH")?;
-    env::split_paths(&path)
+    let found = env::split_paths(&path)
         .map(|directory| directory.join(&program))
         .find(|entry| {
             let Ok(metadata) = entry.metadata() else {
@@ -405,9 +405,8 @@ fn resolve_program(program: &OsStr) -> Option<PathBuf> {
             }
             #[cfg(not(unix))]
             metadata.is_file()
-        })?
-        .canonicalize()
-        .ok()
+        })?;
+    pcb_kicad_file::fs_util::canonical_path(found).ok()
 }
 
 #[cfg(test)]
@@ -542,8 +541,9 @@ mod tests {
     fn replaces_a_memoized_tool_identity_when_the_native_engine_changes() {
         let root = scratch();
         let executable = root.join("kicad-cli");
-        let pcb = root.join("_pcbnew.kiface");
-        let schematic = root.join("_eeschema.kiface");
+        let suffix = if cfg!(windows) { "dll" } else { "kiface" };
+        let pcb = root.join(format!("_pcbnew.{suffix}"));
+        let schematic = root.join(format!("_eeschema.{suffix}"));
         fs::write(&executable, "cli").unwrap();
         fs::write(&pcb, "pcb-a").unwrap();
         fs::write(&schematic, "sch-a").unwrap();

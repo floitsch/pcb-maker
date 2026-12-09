@@ -95,7 +95,12 @@ fn main() -> ExitCode {
 
 /// Whether a panic message is std's for printing to a closed stdout.
 fn is_closed_stdout(message: &str) -> bool {
-    message.starts_with("failed printing to stdout") && message.contains("Broken pipe")
+    // Windows: ERROR_NO_DATA ("The pipe is being closed") or
+    // ERROR_BROKEN_PIPE ("The pipe has been ended").
+    message.starts_with("failed printing to stdout")
+        && (message.contains("Broken pipe")
+            || (cfg!(windows)
+                && (message.contains("(os error 232)") || message.contains("(os error 109)"))))
 }
 
 /// A panic payload's message.
@@ -260,7 +265,7 @@ const ENVIRONMENT_HELP: &[(&str, &str)] = &[
     ),
     (
         "PCB_KICAD_CLI",
-        "the kicad-cli program (KiCad 10); default kicad-cli on the PATH.",
+        "the kicad-cli program (KiCad 10); default kicad-cli on the PATH (Windows:\nthen KiCad's install directories).",
     ),
     (
         "KICAD10_FOOTPRINT_DIR",

@@ -10,8 +10,10 @@ name: release
 # survives and a failing GitHub call never leaves no release.
 # scripts/release.sh does the same by hand.
 #
-# linux-x86_64 runs the gate and must build; macos-aarch64 only builds and
-# may fail without holding the release (it then lacks the macOS archive).
+# linux-x86_64 runs the gate and must build; macos-aarch64 and
+# windows-x86_64 (a .zip, the binary pcb-maker.exe) only build and may
+# fail without holding the release (it then lacks that archive). The
+# Windows tests run in check.yml, without KiCad.
 # It failed from 2026-10-21 on, when pcb-kicad's libc was Linux-only and
 # held every release; no Intel Mac build: GitHub's macos-13 runners are
 # gone and the job queued for hours (2026-10-07).
@@ -43,6 +45,10 @@ jobs:
           - name: macos-aarch64
             os: macos-latest
             gate: false
+          - name: windows-x86_64
+            os: windows-latest
+            gate: false
+            exe: .exe
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ !matrix.gate }}
     steps:
@@ -65,7 +71,8 @@ jobs:
       - name: Build
         run: cargo build --release --locked --bin pcb-maker
       - name: Package
-        run: bash scripts/release.sh package ${{ matrix.name }} target/release/pcb-maker dist
+        shell: bash
+        run: bash scripts/release.sh package ${{ matrix.name }} target/release/pcb-maker${{ matrix.exe }} dist
       - uses: actions/upload-artifact@v4
         with:
           name: pcb-maker-${{ matrix.name }}
