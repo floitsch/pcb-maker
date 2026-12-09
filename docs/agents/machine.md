@@ -14,11 +14,19 @@ Nothing has to be set for that.
 
 - A run measures the machine in its first second and prints it (`work
   rate: ... (reference); measured ... 0.35 and 0.16 of the reference`).
-  A layout then says how long its budget will take here (`layout: a
-  budget of 1500 s of work ...: expect about 4300 to 9400 s of wall
-  clock`; `predicted_wall_seconds` in `status.json`). The measurement
-  follows the load of that second, so the prediction is rough; the
-  result does not depend on it.
+  A layout then says what its budget is here (`layout: the budget is a
+  ceiling of 1500 s of work ..., not the expected run time: ... All of
+  the budget, one thread's work at a time, would take about 4300 to
+  9400 s of wall clock on this machine ...; a stuck run is cut by the
+  wall guard after 36000 s (exit 3)`; `predicted_wall_seconds` in
+  `status.json` has the two figures). That is the ceiling's wall clock,
+  not an estimate of the run: a layout ends when its board is done (a
+  two-layer board of 49 parts used 82 s of its 1500), work on several
+  threads counts each thread's, so threads side by side shorten it, and
+  the measurement follows the load of that second. Plan a timeout from
+  the wall guard's figure, or watch `work_seconds` of
+  `work_budget_seconds` in `status.json`. The result does not depend on
+  any of it.
 - The wall clock stops only a run that is stuck: a layout at
   `wall_guard` (8) times its budget, times the slowdown measured at the
   start (at most 4); route mode's phases at 8 times their work, likewise

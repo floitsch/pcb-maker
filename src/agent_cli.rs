@@ -1669,7 +1669,10 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     if let Some((low, high)) = rate.wall_seconds(config.total_seconds, true) {
         pcb_kicad::run_status::predicted_wall(low, high);
     }
-    if let Some(line) = rate.wall_line(config.total_seconds, true) {
+    let guard = pcb_kicad::board_layout::wall_guard_enabled()
+        .then(|| pcb_kicad::board_layout::stretched_wall_guard_seconds(&config).ok())
+        .flatten();
+    if let Some(line) = rate.wall_line(config.total_seconds, true, guard) {
         eprintln!("layout: {line}");
     }
     let result = match pcb_kicad::layout_kicad_board(

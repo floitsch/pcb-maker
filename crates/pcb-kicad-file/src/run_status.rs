@@ -42,7 +42,7 @@ pub const HEARTBEAT: Duration = Duration::from_secs(30);
 const WORK_UNIT: &str = "seconds of an idle reference machine (work units, as the budgets are: total_seconds, ladder_budget_seconds), not wall time; attempts that run side by side each count";
 
 /// What `predicted_wall_seconds` is.
-const PREDICTED_WALL_UNIT: &str = "seconds of wall clock, from and to, that all of work_budget_seconds is expected to take on this machine as it measured its speed at the start (null: no budget or nothing measured); a prediction, not a limit: the run ends by its work, and load changes the wall clock, not the result";
+const PREDICTED_WALL_UNIT: &str = "seconds of wall clock, from and to, that all of work_budget_seconds would take on this machine, one thread's work at a time, as it measured its speed at the start (null: no budget or nothing measured); the ceiling's wall clock, neither the expected run time nor a limit: a run ends when its board is done or its work is used, threads working side by side shorten it, and load changes the wall clock, not the result";
 
 /// What an attempt's `ranking_count` is.
 const RANKING_UNIT: &str = "the ladder's ranking count of an attempt: the router's unconnected terminals and internal violations plus, when KiCad checked the attempt (counted_by kicad), KiCad's unconnected items; lower is better, and it is not the verdict's count";

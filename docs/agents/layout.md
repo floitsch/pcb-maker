@@ -215,12 +215,15 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     the layout's whole budget in seconds of work: search expansions and
     placement units at the reference machine's rates (a Ryzen 5950X,
     idle), so 1500 is the work that machine does in 1500 s, the same
-    amount on every machine and under any load. How long it takes here
-    is said at the start (`layout: a budget of 1500 s of work ...: expect
-    about 2100 to 3900 s of wall clock ...`, and `predicted_wall_seconds`
-    in `status.json`), from the machine's speed measured in the run's
-    first second; a busier machine takes longer and lays out the same
-    board. The placement
+    amount on every machine and under any load. It is a ceiling, not
+    the expected run time: the layout ends when the board is done. What
+    all of it would take here is said at the start (`layout: the budget
+    is a ceiling of 1500 s of work ...: All of the budget, one thread's
+    work at a time, would take about 2100 to 3900 s of wall clock ...`,
+    and `predicted_wall_seconds` in `status.json`), from the machine's
+    speed measured in the run's first second, with the wall guard's
+    figure to plan a timeout from ([machine.md](machine.md)); a busier
+    machine takes longer and lays out the same board. The placement
     race stops at 40 % of it, the moves at 65 %, the final route gets
     the rest. A small board needs far less: `"total_seconds": 30` lays
     out a 68-net keyboard in about 15 s. The wall clock only stops a
@@ -262,8 +265,9 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
     hold the memory; `null` otherwise), `work_seconds` of
     `work_budget_seconds` (work units, as the budgets; `work_seconds`
     never runs back), `predicted_wall_seconds` (a layout: from and to,
-    the wall clock the whole budget is expected to take on this machine
-    as measured at the start; a prediction, not a limit) and
+    the wall clock the whole budget would take on this machine, one
+    thread's work at a time, as measured at the start; the ceiling's
+    wall clock, neither the expected run time nor a limit) and
     `work_seconds_counted`, `attempts_judged`, `first_route_router_open_terminals`,
     `best_attempt` (the ladder's best so far: `kicad_unconnected_items`
     where KiCad checked it, `router_unconnected_terminals`,
