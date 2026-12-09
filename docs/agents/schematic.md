@@ -27,16 +27,19 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
    - Exit 0: go on. Edit `work/constraints.json` first when you know
      where connectors or the outline go ([../constraints.md](../constraints.md)).
    - Exit 1: stderr names the cause. `missing` (footprints no library
-     has) or `blocking.completion` (a symbol pin without a pad): when a
-     board of this design exists (the designer's, an older revision),
-     import again into the same directory with
-     `--footprints-from <that board.kicad_pcb>`, which takes the
-     footprints from it; otherwise add the library or fix the pin as the
-     message says ("A board to take footprints from", below).
-   - To keep an existing board's outline, mounting holes and connector
-     places, add `--mechanical-from <that board.kicad_pcb>`
-     (it holds those parts where that board has them; delete a part's
-     `place` entry in `constraints.json` to release it).
+     has) or `blocking.completion` (a symbol pin without a pad). The
+     project's own board beside the schematic already supplies such
+     footprints by itself (below); when another board of this design
+     exists (an older revision, a board under another name), import
+     again into the same directory with
+     `--footprints-from <that board.kicad_pcb>`; otherwise add the
+     library or fix the pin as the message says ("A board to take
+     footprints from", below).
+   - To keep an existing board's outline and mounting holes, add
+     `--outline-from <that board.kicad_pcb>`; to also keep its
+     connectors and other mechanical parts where they are,
+     `--mechanical-from <that board.kicad_pcb>` instead (delete a
+     part's `place` entry in `constraints.json` to release it).
 2. **Place check: do the parts fit, and do the constraints hold?** No
    routing; seconds to a few minutes.
    - Exit 0: go on.
@@ -66,6 +69,28 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
 The rest of this file is the detail: the one-command form, the report's
 fields, donor boards for footprints, stackup and mechanics, and the
 footprint and clearance checks.
+
+## What the import takes from an existing board
+
+- **The project's own board supplies what the libraries cannot.** Where
+  `P/B.kicad_pcb` lies beside the schematic, a part whose footprint no
+  library has, or whose library footprint has no pad for a symbol pin on
+  a named net (KiCad 10 names a USB connector's shield pad `SH`, a
+  schematic of 2023 says `S1`), takes that board's footprint, when the
+  board's is better. Every other part uses the libraries. One stderr
+  line and `footprints_from_project_board` (`board`, `parts`: `J8:
+  <footprint> (the library's version has no pad for symbol pin S1)`) say
+  which. To have the library's footprint for such a part, make it fit
+  (add the library, or correct the symbol's pin numbers): a part the
+  libraries serve is never taken from the board. `--footprints-from
+  <board>` takes every part's footprint from a board, the project's or
+  another (below).
+- **An existing board's outline**: `--outline-from <board>` takes its
+  Edge.Cuts and mounting holes and holds nothing else;
+  `--mechanical-from <board>` also holds its connectors, switches,
+  indicators, parts over the edge and locked parts where they are (both
+  below). Without either, `"outline": {}` in `constraints.json` sizes
+  the board from the parts.
 
 ## One command: `layout-kicad-schematic`
 
@@ -269,9 +294,11 @@ The report lists what needs a look:
   `.pretty` folder in the schematic's folder or in `<project-dir>`, the
   output), a table entry whose folder is not there (the message names the
   table's folder), or the library without that footprint; or give
-  a board that has them (`--footprints-from`, below; when a board is
-  beside the schematic, the first line on stderr and
-  `footprints_from_candidate` name it with the option to add). Then
+  a board that has them (`--footprints-from`, below). The board of the
+  schematic's own name beside it has been asked already
+  (`footprints_from_project_board`); when the folder's only board has
+  another name, the first line on stderr and `footprints_from_candidate`
+  name it with the option to add. Then
   import again into the same directory: the board is written anew,
   `constraints.json` and `layout.json` are kept (the report still names
   both, and lists them in `kept`). The kept `constraints.json` was written
@@ -380,14 +407,19 @@ The report lists what needs a look:
   those connections, no layout of it is `complete`, and **the import
   exits 1**. `reuse`: the other parity findings that will keep
   `--reuse-routes` from continuing a board laid out from this project (a
-  layout can still be complete; exit 0). `fix` says what to change. Both
-  are on stderr.
+  layout can still be complete; exit 0). `fix` says what to change, and
+  for pins without a pad it names `--footprints-from` with a board made
+  from this schematic, or says that the project's own board has no
+  better footprint for these parts. Both are on stderr.
 
 **A board to take footprints from: `--footprints-from <board.kicad_pcb>`.**
 Designers keep footprints in personal libraries that do not travel with
 the project, and libraries change after a board is made (a courtyard that
-grew, a hotswap socket redrawn). When you have a board with these parts
-(the designer's, an older revision, a colleague's), give it:
+grew, a hotswap socket redrawn). The project's own board fills the gaps
+by itself (the short version above): only the parts the libraries leave
+out or leave with a pin without a pad, by the rules below for those
+parts. For the board's version of every part, or for a board elsewhere
+(an older revision, a colleague's), give it:
 
 ```sh
 pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-id> --footprints-from old/<name>.kicad_pcb
@@ -505,6 +537,19 @@ The standalone from-schematic workflow takes the same option. Its
 prepared package and saved-board scorer check the whole stackup. They use
 KiCad's nanometre precision for thickness and the physical order of its
 numbered dielectric layers. Material and electrical properties must match.
+
+**The outline alone: `--outline-from <board.kicad_pcb>`.** Takes the
+board's Edge.Cuts (the board's own and those of a footprint that carries
+the outline, which is held where it is), its mounting holes and spacers
+at their poses (those of the schematic held with a `place` entry, the
+board-only ones carried over), and its copper layer count. No other part
+is held, whatever its kind, its place or the donor's lock; rule areas and
+board texts stay behind; the plug-in connectors get the starter's `edge`
+entries as without a donor. `--mechanical-hold REF[,REF...]` adds single
+parts at the donor's poses. The report is `mechanical_from` with
+`outline_only: true`; everything below about a second import and about
+board-only footprints holds for it too (pass `--outline-from` again). It
+cannot be combined with `--mechanical-from` (exit 2).
 
 **A mechanical brief from a board: `--mechanical-from <board.kicad_pcb>`.**
 A starter board or the designer's finished board supplies its board-level
@@ -639,12 +684,15 @@ outline geometry to board-level Edge.Cuts in the existing project.
 Matching board-only mechanical UUIDs keep admissible local geometry
 and poses. Reimporting from the donor restores an absent donor object.
 
-If a held footprint carries the whole outline and represents rows of
-perimeter contacts without a separate body shape, the placer can retry
-failed placement using all of that footprint's pad and copper obstacles.
-`board-placer.json.perimeter_contact_recovery` reports the attempt and
-modeled cost. This retry keeps the held pose and accepts a placement
-only when every part fits and all authored placement constraints pass.
+A footprint whose Edge.Cuts are part of the board's outer contour and
+whose pads span at least half of the outline's box (a castellated module
+drawn as one footprint with its outline, wholly or with some edges on
+the board) is the board, not a part on it: the placer blocks with its
+pads and copper and puts parts between them. This holds for a footprint
+without a courtyard, fabrication shapes and 3D model; one that draws a
+body blocks with that body, a slot or cutout a part brings is no
+outline, and a small part that draws a piece of the edge where it stands
+(a mouse bite, card-edge fingers) keeps its pads' box.
 
 When front-side crowding blocks placement and movable SMD passives can
 be considered for the rear, `verdict.json.rear_placement_recovery`

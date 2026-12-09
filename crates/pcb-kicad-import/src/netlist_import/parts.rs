@@ -20,6 +20,10 @@ pub(super) struct Lookup<'a> {
     pub libraries: &'a BTreeMap<String, PathBuf>,
     pub notes: &'a LibraryNotes,
     pub designer: Option<&'a BoardFootprints>,
+    /// With the project's own board as `designer` (no `--footprints-from`):
+    /// the references that take their footprint from it. The others use
+    /// the libraries as they do without a board.
+    pub donor_only: Option<&'a BTreeSet<String>>,
     pub pins: &'a PinNets,
     pub library_parts: &'a [Expr],
     pub verified_fields: Option<&'a VerifiedFields>,
@@ -134,7 +138,15 @@ pub(super) fn place_symbols(
                 .iter()
                 .map(|symbol| (symbol.path.as_deref(), symbol.reference.as_str()))
                 .collect();
-            designer.assign(&identities)
+            let mut donors = designer.assign(&identities);
+            if let Some(only) = lookup.donor_only {
+                for (symbol, donor) in symbols.iter().zip(&mut donors) {
+                    if !only.contains(&symbol.reference) {
+                        *donor = None;
+                    }
+                }
+            }
+            donors
         },
     );
     let verified_fields = from_schematic.then(|| verified_symbol_fields(&symbols, &donors));
@@ -1254,6 +1266,7 @@ mod tests {
             designer: Some(&designer),
             pins: &BTreeMap::new(),
             library_parts: &[],
+            donor_only: None,
             verified_fields: None,
         };
         let symbol = parse(r#"(comp (ref "J1") (footprint "Header"))"#).unwrap();
@@ -1323,6 +1336,7 @@ mod tests {
                 designer: Some(designer),
                 pins: &BTreeMap::new(),
                 library_parts: &[],
+                donor_only: None,
                 verified_fields: None,
             };
             let mut findings = Findings::default();
@@ -1431,6 +1445,7 @@ mod tests {
             designer: Some(&designer),
             pins: &BTreeMap::new(),
             library_parts: &[],
+            donor_only: None,
             verified_fields: None,
         };
         let mut findings = Findings::default();
@@ -1502,6 +1517,7 @@ mod tests {
                 designer: Some(designer),
                 pins: &BTreeMap::new(),
                 library_parts: &[],
+                donor_only: None,
                 verified_fields: None,
             };
             let mut findings = Findings::default();

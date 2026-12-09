@@ -69,7 +69,7 @@ fn move_all_preserves_configured_fixed_and_releases_explicit_free() {
 }
 
 #[test]
-fn only_a_held_full_outline_can_offer_its_pin_rows_as_individual_contacts() {
+fn a_footprint_that_draws_the_outline_blocks_with_its_pads_not_as_a_body() {
     let pads = [-5, 5]
         .into_iter()
         .flat_map(|y| {
@@ -79,32 +79,53 @@ fn only_a_held_full_outline_can_offer_its_pin_rows_as_individual_contacts() {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let check = |outline, extra, lock| {
+    let check = |outline, extra| {
         let pcb = parse(&format!(
             r#"(kicad_pcb
           (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
           {extra}
-          (footprint "Carrier" (layer "F.Cu") (at 20 20) {lock}
+          (footprint "Carrier" (layer "F.Cu") (at 20 20)
             (property "Reference" "U1") (path "/carrier") {outline} {pads}))"#
         ))
         .unwrap();
         lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap()
     };
+    // The whole outline in the footprint: its ten pads block, each alone,
+    // and parts may stand between them.
     let outline = r#"(fp_rect (start -5 -5) (end 5 5) (layer "Edge.Cuts"))"#;
-    let lowered = check(outline, "", "(locked yes)");
-    let [(part, boxes)] = lowered.perimeter_contact_boxes.as_slice() else {
-        panic!()
-    };
-    assert_eq!((*part, boxes.len()), (0, 10));
-    assert!(lowered.problem.components[0].hollow.is_empty());
-    assert!(check(outline, "", "").perimeter_contact_boxes.is_empty());
+    let carrier = &check(outline, "").problem.components[0];
+    assert_eq!(carrier.hollow.len(), 10);
+    assert!(carrier.holes_inside);
+    // Part of the outline in the footprint, the rest on the board
+    // (0xcb-helios): the same.
+    let side = r#"(fp_line (start -5 -5) (end -5 5) (layer "Edge.Cuts"))"#;
+    let rest = r#"(gr_line (start 15 15) (end 25 15) (layer "Edge.Cuts"))
+          (gr_line (start 25 15) (end 25 25) (layer "Edge.Cuts"))
+          (gr_line (start 25 25) (end 15 25) (layer "Edge.Cuts"))"#;
+    assert_eq!(check(side, rest).problem.components[0].hollow.len(), 10);
+    // A slot the part brings into a board with its own outline is no
+    // outline: the pin rows stay a body.
     let slot = r#"(fp_circle (center 0 0) (end 0 1) (layer "Edge.Cuts"))"#;
     let board_outline = r#"(gr_rect (start 0 0) (end 40 40) (layer "Edge.Cuts"))"#;
     assert!(
-        check(slot, board_outline, "(locked yes)")
-            .perimeter_contact_boxes
+        check(slot, board_outline).problem.components[0]
+            .hollow
             .is_empty()
     );
+    // A small part that draws the edge where it stands (a mouse bite) keeps
+    // its pads' box.
+    let far_side = r#"(fp_line (start -20 -20) (end -20 20) (layer "Edge.Cuts"))"#;
+    let large = r#"(gr_line (start 0 0) (end 40 0) (layer "Edge.Cuts"))
+          (gr_line (start 40 0) (end 40 40) (layer "Edge.Cuts"))
+          (gr_line (start 40 40) (end 0 40) (layer "Edge.Cuts"))"#;
+    assert!(
+        check(far_side, large).problem.components[0]
+            .hollow
+            .is_empty()
+    );
+    // A footprint that draws a body is that body.
+    let drawn = format!(r#"{outline} (fp_rect (start -4 -4) (end 4 4) (layer "F.Fab"))"#);
+    assert!(check(&drawn, "").problem.components[0].hollow.is_empty());
 }
 
 #[test]

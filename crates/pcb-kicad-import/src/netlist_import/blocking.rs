@@ -24,6 +24,9 @@ pub struct KiCadImportBlocking {
     pub reuse: Vec<String>,
     /// What to change.
     pub fix: String,
+    /// The fix for `completion` as stderr says it.
+    #[serde(skip)]
+    completion_fix: String,
     /// With a board beside the schematic: whether that project has every
     /// one of these findings itself (the designer's defect, not the
     /// import's or the chosen footprints').
@@ -124,6 +127,7 @@ pub(super) fn find(
     board: &Expr,
     unmatched: &[KiCadUnmatchedPin],
     parity: Option<&parity::KiCadImportParity>,
+    board_hint: &str,
 ) -> Option<KiCadImportBlocking> {
     let completion = completion_lines(board, unmatched);
     let lost: BTreeSet<&str> = unmatched
@@ -144,9 +148,10 @@ pub(super) fn find(
         return None;
     }
     let mut fixes = Vec::new();
+    let completion_fix = format!("{COMPLETION_FIX}{board_hint}");
     if !completion.is_empty() {
         fixes.push(format!(
-            "for the pins without a pad: {COMPLETION_FIX} (`unmatched_pin_details` has each pin's evidence)"
+            "for the pins without a pad: {completion_fix} (`unmatched_pin_details` has each pin's evidence)"
         ));
     }
     if !reuse.is_empty() {
@@ -166,6 +171,7 @@ pub(super) fn find(
         completion,
         reuse: reuse.into_iter().map(|(_, _, line)| line.clone()).collect(),
         fix: fixes.join("; "),
+        completion_fix,
         all_in_source_project,
     })
 }
@@ -180,8 +186,9 @@ impl KiCadImportBlocking {
         let mut lines = Vec::new();
         if !self.completion.is_empty() {
             lines.push(format!(
-                "import: no layout of this project can be complete (blocking.completion; the import exits 1): {}. Fix: {COMPLETION_FIX}.{source}",
-                self.completion.join("; ")
+                "import: no layout of this project can be complete (blocking.completion; the import exits 1): {}. Fix: {}.{source}",
+                self.completion.join("; "),
+                self.completion_fix
             ));
         }
         if !self.reuse.is_empty() {
@@ -271,7 +278,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let blocking = find(&board(), &unmatched, Some(&parity)).unwrap();
+        let blocking = find(&board(), &unmatched, Some(&parity), ". Or X").unwrap();
         assert_eq!(
             blocking.completion,
             ["J1: symbol pins S2, S3 (GND) have no pad in lib:USB_C (its pads: A1, S1)"]
@@ -282,6 +289,8 @@ mod tests {
         let lines = blocking.lines();
         assert!(lines[0].starts_with("import: no layout of this project can be complete"));
         assert!(lines[0].contains("J1: symbol pins S2, S3 (GND)"));
+        assert!(lines[0].contains("then import again. Or X."));
+        assert!(blocking.fix.contains("then import again. Or X ("));
         assert!(lines[0].ends_with("The source project's own board has the same findings."));
         assert!(
             lines[1].starts_with("import: 1 schematic parity finding will keep --reuse-routes")
@@ -292,7 +301,7 @@ mod tests {
     fn pins_on_no_net_block_nothing_by_themselves() {
         use KiCadUnmatchedPinConnection::*;
         let unmatched = [pin("J1", "B5", "unconnected-(J1-B5)", NoConnect)];
-        assert_eq!(find(&board(), &unmatched, None), None);
+        assert_eq!(find(&board(), &unmatched, None, ""), None);
         let parity = parity::KiCadImportParity {
             checked: true,
             findings: 1,
@@ -306,7 +315,7 @@ mod tests {
             ..Default::default()
         };
         // KiCad's finding for it still blocks reuse.
-        let blocking = find(&board(), &unmatched, Some(&parity)).unwrap();
+        let blocking = find(&board(), &unmatched, Some(&parity), "").unwrap();
         assert!(blocking.completion.is_empty());
         assert_eq!(blocking.reuse.len(), 1);
         assert_eq!(blocking.all_in_source_project, Some(false));
