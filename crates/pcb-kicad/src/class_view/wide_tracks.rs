@@ -348,7 +348,7 @@ pub(crate) fn power_widths_action(widths: &[KiCadSupplyTrackWidths]) -> Option<S
     let more = narrow.len().saturating_sub(NAMED);
     let example: Vec<String> = narrow
         .iter()
-        .take(2)
+        .take(NAMED)
         .map(|width| format!("{:?}", width.net))
         .collect();
     Some(format!(

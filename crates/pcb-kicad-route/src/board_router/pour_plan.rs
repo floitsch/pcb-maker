@@ -184,16 +184,17 @@ const SPLIT_SHARE: f64 = 1.0 / 3.0;
 
 /// The pours to add to `pcb`: the requested ones, or else the automatic
 /// pours of a board without a pour of its own (see `automatic_planes`).
-/// The ground of the most pads is poured on both outer layers (nine in
-/// ten designers' two-layer boards and three in four of their multilayer
-/// ones have a ground pour there: docs/experiments/power-copper.md); a
-/// multilayer board gets its planes besides: that ground on the first
-/// inner layer, the supply of the most pads on the last one, and a region
-/// for every further supply of `SPLIT_PADS` pads whose pads lie apart
-/// from the other planned supplies' (`split_region`), on the plane's
-/// layer. A supply is told as the supply widths and the decoupling pull
-/// tell one (`supply_widths::supply`): by its name or by a power-input pin
-/// on it.
+/// On two copper layers the ground of the most pads is poured on both
+/// (nine in ten designers' two-layer boards have a ground pour:
+/// docs/experiments/power-copper.md). A multilayer board gets its planes:
+/// that ground on the first inner layer, the supply of the most pads on
+/// the last one, and a region for every further supply of `SPLIT_PADS`
+/// pads whose pads lie apart from the other planned supplies'
+/// (`split_region`), on the plane's layer; no pour on its outer layers
+/// (three in four designers' boards have one, but the signals' vias pay
+/// for an outer pour and the trial's bitaxe lost a connection to it). A
+/// supply is told as the supply widths and the decoupling pull tell one
+/// (`supply_widths::supply`): by its name or by a power-input pin on it.
 pub fn planned_pours(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
@@ -255,11 +256,12 @@ pub fn planned_pours(
     {
         if inner.len() >= 2 {
             requests.push(whole(ground, inner[0]));
+        } else if inner.is_empty() {
+            requests.push(KiCadPourRequest {
+                layers: outer,
+                ..whole(ground, &String::new())
+            });
         }
-        requests.push(KiCadPourRequest {
-            layers: outer,
-            ..whole(ground, &String::new())
-        });
     }
     if inner.len() < 2 {
         return Ok(requests);
