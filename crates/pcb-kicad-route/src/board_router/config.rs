@@ -78,13 +78,13 @@ pub struct KiCadBoardRouterConfig {
     /// Router `max_iterations`: negotiation iterations at most (default 80).
     #[serde(default)]
     pub maximum_iterations: Option<usize>,
-    /// On a board with no copper pours, ground is poured on both outer
-    /// layers; with four or more copper layers it becomes a plane on the
-    /// first inner layer besides and the supply with the most pads one on
-    /// the last; further supplies of eight pads or more whose pads lie
-    /// apart get a region of that layer. A supply is a net with a rail's
-    /// name or a power-input pin (default true; ignored when `add_pours`
-    /// is given).
+    /// On a board with no copper pours: with two copper layers ground is
+    /// poured on both; with four or more it becomes a plane on the first
+    /// inner layer and the supply with the most pads one on the last, and
+    /// further supplies of eight pads or more whose pads lie apart get a
+    /// region of that layer. A supply is a net with a rail's name or a
+    /// power-input pin (default true; ignored when `add_pours` is
+    /// given).
     #[serde(default)]
     pub automatic_planes: Option<bool>,
     /// Keep other nets' tracks off inner-layer planes entirely.

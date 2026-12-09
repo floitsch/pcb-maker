@@ -72,7 +72,7 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
 | `hole_clearance_mm` | `f64` | `0.25` | router.md | Clearance between copper and a hole. |
 | `hole_to_hole_clearance_mm` | `f64` | `0.25` | - | Clearance between two holes. |
 | `maximum_iterations` | `Option<usize>` | unset | - | Router `max_iterations`: negotiation iterations at most (default 80). |
-| `automatic_planes` | `Option<bool>` | unset | router.md | On a board with no copper pours, ground is poured on both outer layers; with four or more copper layers it becomes a plane on the first inner layer besides and the supply with the most pads one on the last; further supplies of eight pads or more whose pads lie apart get a region of that layer. A supply is a net with a rail's name or a power-input pin (default true; ignored when `add_pours` is given). |
+| `automatic_planes` | `Option<bool>` | unset | router.md | On a board with no copper pours: with two copper layers ground is poured on both; with four or more it becomes a plane on the first inner layer and the supply with the most pads one on the last, and further supplies of eight pads or more whose pads lie apart get a region of that layer. A supply is a net with a rail's name or a power-input pin (default true; ignored when `add_pours` is given). |
 | `exclusive_planes` | `Option<bool>` | unset | router.md | Keep other nets' tracks off inner-layer planes entirely. |
 | `plane_cut_cost` | `Option<f64>` | unset | router.md | Cost factor of a track cutting a plane, and of a via through a pour on an outer layer (default 3; a via through an inner plane pays nothing for it). |
 | `neck_width_mm` | `Option<f64>` | unset | router.md | Narrowest track the board allows (neck-downs out of small pads). |

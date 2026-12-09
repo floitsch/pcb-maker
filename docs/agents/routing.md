@@ -189,10 +189,20 @@ Entry point and cookbook: [../agents.md](../agents.md).
     gets a next action naming the board's spans and `"blind_vias": true`. Pour nets keep through vias; a BGA's dog-bone takes
     the shortest span to a layer it can route on (a micro via at the
     project's micro via size). `PCB_ROUTER_BLIND_VIAS=1` forces it on.
-  - `automatic_planes` (default true): a board with at least two inner
-    copper layers and no pour of its own gets the ground net with the
-    most pads (a name with `GND`, `VSS...` or `0V`; at least three pads)
-    as a plane on the first inner layer, and the supply net with the
+  - `automatic_planes` (default true): a two-layer board with no pour of
+    its own (no zone of a tenth of the board) gets the ground net with
+    the most pads (a name with `GND`, `VSS...` or `0V`; at least three
+    pads) poured on both layers, as nine in ten designers' two-layer
+    boards have it. Its pads join the pour by thermal reliefs where the
+    fill reaches them and by tracks and stitching vias where it does
+    not; the ladder keeps the attempt with the fewest open connections,
+    with the pours connecting the pads or only filling around the
+    ground's tracks (`pours`), and KiCad's check of the filled board is
+    the judge either way. The signals cut the pours into pieces (the
+    verdict's `pours` and its `pours are in many pieces` line say how
+    many; `keep_whole` is the lever). A board with at least two inner
+    copper layers and no pour gets that ground as a plane on the first
+    inner layer instead, and the supply net with the
     most pads on the last inner layer. A supply net has at least three
     pads and is known by its name or by its pins: its own name, without
     the sheet path, starts with `+`, with a voltage (`3V3`, `5V`, `3.3V`,
@@ -204,10 +214,13 @@ Entry point and cookbook: [../agents.md](../agents.md).
     largest cluster of pads, where no pad of the plane's supply or of
     an earlier region lies inside and the region is at most a third of
     the board; the other supplies route as tracks. The log says what
-    was planned: `automatic planes: GND on In1.Cu; +3V3 on In2.Cu; +1V2
-    on In2.Cu (a region around 12 pads)`. A rail the board's pins do
-    not mark and whose name is none of these gets no plane: name it
-    with `add_pours`, which replaces the whole plan.
+    was planned: `automatic planes: GND on F.Cu, B.Cu` on two layers,
+    `automatic planes: GND on In1.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a
+    region around 12 pads)` on four (no pour on the outer layers there:
+    name one with `add_pours` beside the planes if you want it). A rail the
+    board's pins do not mark and whose name is none of these gets no
+    plane: name it with `add_pours`, which replaces the whole plan;
+    `"automatic_planes": false` leaves the board without pours.
   - `exclusive_planes`: an inner-layer pour over the whole board is a
     plane. Left unset, the router first keeps other nets' tracks out of it
     (it stays whole) and, if connections stay open, then lets them cut it
@@ -226,10 +239,25 @@ Entry point and cookbook: [../agents.md](../agents.md).
     that no class of the project gives a width is widened to twice its
     class's width, at most its median pad, wherever its routed track has
     the room; it keeps the class's width at its narrow pads and beside
-    other copper. It costs no connection: the nets route at the class's
+    other copper. A net on a power path, whatever its name, is widened
+    further: a net with a power-output pin, or with an inductor, a
+    ferrite or a fuse of two pads on it (references `L`, `FB`, `F`: a
+    converter's switch node, a motor driver's filtered output, the input
+    before its fuse), from two pads on. It takes the narrower side of
+    its median pad where it has the room, else half of that, and so on
+    down to twice the class's width; over another net's pour that
+    connects pads only where the pour can still pass beside the wider
+    track. It costs no connection: the nets route at the class's
     width and the copper is widened afterwards. `verdict.json`'s
-    `supply_widths` has per net the width and how much of its track took
-    it, and one `next:` line sums it up. To give a rail a width of your
+    `supply_widths` has per net the widths, how much of its track took
+    them and its longest run at the class's width or narrower
+    (`narrow_run_mm`), and one `next:` line sums it up. A net on a power
+    path that keeps a signal's width over 10 mm of connected track is
+    named in a line of its own (`2 nets on a power path keep a signal's
+    width over a long run: /Motor X/A1 26 mm at 0.25 mm (its pads take
+    1 mm), ...`) with the `net_classes` entry that routes it at a width:
+    the widening only uses room that is left, a class makes the room,
+    and the tool does not know the current. To give a rail a width of your
     own (for its current), name it in `net_classes` with a
     `track_width_mm`: the router then routes it at that width, which can
     cost connections on a dense board.
