@@ -175,8 +175,59 @@ pub(super) fn contact_row_body(footprint: &Expr) -> bool {
     draws_part(footprint) && !outline_smaller_than_pads(footprint)
 }
 
-/// `pads_in_pin_rows` of a footprint's pads: without a courtyard it then
-/// blocks with the whole box of its pads (`tuning.solid_pin_rows`).
+/// Whether a footprint that draws no part has a shell around its pins:
+/// pads sharing one number (the legs of one piece of metal: a shielding
+/// can's or a module's tabs) whose centres' box, wider and higher than
+/// nothing, holds the centre of every other numbered pad, of which there
+/// is at least one. The piece spans its legs and covers the pins between
+/// them, so the pads' box is the part's body (OpenTendo's RF modulator:
+/// five pins and four shield tabs, no courtyard, no line; three parts
+/// were placed inside it). A frame of shell pads alone (a shielding can
+/// over the circuit it shields) has no pin inside and stays open, and a
+/// footprint that draws a part is `pads_in_pin_rows`'s to judge.
+pub(super) fn shell_around_pins(footprint: &Expr) -> bool {
+    if draws_part(footprint) {
+        return false;
+    }
+    let pads: Vec<(&str, [f64; 2])> = footprint
+        .children()
+        .iter()
+        .filter(|child| child.head() == Some("pad"))
+        .filter_map(|pad| {
+            let number = pad.children().get(1).and_then(Expr::atom)?;
+            let at = form_at(pad).ok()?;
+            (!number.is_empty()).then_some((number, [at[0], at[1]]))
+        })
+        .collect();
+    let mut numbers: Vec<&str> = pads.iter().map(|pad| pad.0).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers.iter().any(|shell| {
+        type Pads<'a> = Vec<&'a (&'a str, [f64; 2])>;
+        let (legs, pins): (Pads, Pads) = pads.iter().partition(|pad| pad.0 == *shell);
+        if legs.len() < 2 || pins.is_empty() {
+            return false;
+        }
+        let span = |axis: usize| {
+            let along = legs.iter().map(|leg| leg.1[axis]);
+            (
+                along.clone().fold(f64::INFINITY, f64::min),
+                along.fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
+        let (x, y) = (span(0), span(1));
+        x.1 - x.0 > 1.0e-3
+            && y.1 - y.0 > 1.0e-3
+            && pins
+                .iter()
+                .all(|pin| pin.1[0] > x.0 && pin.1[0] < x.1 && pin.1[1] > y.0 && pin.1[1] < y.1)
+    })
+}
+
+/// Whether a courtless footprint's pads give it their box as its body
+/// (`tuning.solid_pin_rows`): they stand in rows of pins
+/// (`pads_in_pin_rows`), or a shell's legs stand around its pins
+/// (`shell_around_pins`).
 pub fn footprint_pads_in_pin_rows(footprint: &Expr) -> bool {
     let centers: Vec<[f64; 2]> = footprint
         .children()
@@ -185,7 +236,7 @@ pub fn footprint_pads_in_pin_rows(footprint: &Expr) -> bool {
         .filter_map(|pad| form_at(pad).ok())
         .map(|at| [at[0], at[1]])
         .collect();
-    pads_in_pin_rows(&centers, contact_row_body(footprint))
+    pads_in_pin_rows(&centers, contact_row_body(footprint)) || shell_around_pins(footprint)
 }
 
 /// The courtyard (own frame) as horizontal strips, one per span between

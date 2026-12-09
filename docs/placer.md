@@ -195,7 +195,12 @@ change the board before it is lowered.
   them; a castellated joint between boards is pads alone and has no
   part), unless a fabrication outline that goes around says the part
   covers less than half of the pads' box (a jog switch beside its
-  header's row; `contact_row_body`). A key switch or a
+  header's row; `contact_row_body`). A footprint that draws nothing
+  also has that body where pads of one number, the legs of one piece of
+  metal, stand around all its other pads (`shell_around_pins`: a
+  module in a shielding can with its tabs around its pins; a can's
+  frame alone, with no pin inside, stays open for the circuit it
+  shields). A key switch or a
   hot-swap socket has neither, and its key's diode may sit between its
   pads. Designers' boards say the same
   ([experiments/courtless-body.md](experiments/courtless-body.md)): of

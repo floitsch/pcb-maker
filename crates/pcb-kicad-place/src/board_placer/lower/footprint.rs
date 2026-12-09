@@ -885,12 +885,14 @@ fn body_shape(
         && !sides.other_courtyard
         && !parts.own_pads.is_empty()
         && !parts.artwork;
-    // Unless its pads stand in rows of pins: then a body fills their
-    // box (`solid_pin_rows`), and the part blocks with that box.
+    // Unless its pads stand in rows of pins, or a shell's legs stand
+    // around its pins: then a body fills their box (`solid_pin_rows`),
+    // and the part blocks with that box.
     let solid = courtless
         && context.config.tuning.solid_pin_rows
         && !parts.pad_only_hollow
-        && pads_in_pin_rows(parts.pin_centers, contact_row_body(footprint))
+        && (pads_in_pin_rows(parts.pin_centers, contact_row_body(footprint))
+            || shell_around_pins(footprint))
         // A footprint that draws the board's outline around its pads is
         // the board, not a body on it: it blocks with its pads.
         && !super::perimeter::carries_outline(

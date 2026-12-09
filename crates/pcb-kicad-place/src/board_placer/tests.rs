@@ -1280,6 +1280,7 @@ fn a_contact_row_gives_a_body_where_a_part_is_drawn_as_large_as_its_pads() {
     };
     // Pads alone (a joint between boards): no part, no body.
     assert!(!footprint_pads_in_pin_rows(&footprint("")));
+    assert!(!shell_around_pins(&footprint("")));
     // A silkscreen line: a part is drawn.
     let silk = r#"(fp_line (start -8 -7) (end 12 -7) (layer "F.SilkS"))"#;
     assert!(footprint_pads_in_pin_rows(&footprint(silk)));
@@ -1294,6 +1295,61 @@ fn a_contact_row_gives_a_body_where_a_part_is_drawn_as_large_as_its_pads() {
     let mark = r#"(fp_line (start 0 0) (end 1 0) (layer "F.Fab"))
         (fp_line (start 5 4) (end 6 4) (layer "F.Fab"))"#;
     assert!(footprint_pads_in_pin_rows(&footprint(mark)));
+}
+
+#[test]
+fn a_shell_around_the_pins_of_a_footprint_without_a_line_gives_a_body() {
+    let pin = |number: &str, x: f64, y: f64| {
+        format!(
+            r#"(pad "{number}" thru_hole circle (at {x} {y}) (size 3 3) (drill 1) (layers "*.Cu"))"#
+        )
+    };
+    let footprint = |pads: &[String], graphics: &str| {
+        parse(&format!(
+            r#"(footprint "lib:Module" (layer "F.Cu") (at 0 0) {graphics} {})"#,
+            pads.concat()
+        ))
+        .unwrap()
+    };
+    // OpenTendo's RF modulator: five pins 4 mm apart and four shield
+    // tabs of one number around them.
+    let pins: Vec<String> = (0..5)
+        .map(|i| pin(&(i + 1).to_string(), 4.0 * i as f64, 2.156))
+        .collect();
+    let tabs = [
+        [-6.23, 5.1],
+        [-6.23, 15.9],
+        [22.344, -2.275],
+        [22.344, 16.575],
+    ];
+    let shell = |number: &dyn Fn(usize) -> String| -> Vec<String> {
+        tabs.iter()
+            .enumerate()
+            .map(|(index, at)| pin(&number(index), at[0], at[1]))
+            .collect()
+    };
+    let module = [pins.clone(), shell(&|_| "6".into())].concat();
+    assert!(shell_around_pins(&footprint(&module, "")));
+    assert!(footprint_pads_in_pin_rows(&footprint(&module, "")));
+    // Tabs of four numbers are four pads, not one piece of metal.
+    let separate = [pins.clone(), shell(&|index| format!("M{index}"))].concat();
+    assert!(!footprint_pads_in_pin_rows(&footprint(&separate, "")));
+    // A shielding can's frame alone has no pin inside: the circuit it
+    // shields is placed there.
+    assert!(!shell_around_pins(&footprint(&shell(&|_| "1".into()), "")));
+    // A pin outside the tabs' box: the shell does not cover the pins.
+    let outside = [module.clone(), vec![pin("7", 30.0, 2.0)]].concat();
+    assert!(!shell_around_pins(&footprint(&outside, "")));
+    // Tabs in one line span no area.
+    let line = [
+        pins.clone(),
+        vec![pin("6", -6.0, 2.156), pin("6", 22.0, 2.156)],
+    ]
+    .concat();
+    assert!(!shell_around_pins(&footprint(&line, "")));
+    // A footprint that draws a part is the pin rows' to judge.
+    let silk = r#"(fp_line (start -8 -7) (end 12 -7) (layer "F.SilkS"))"#;
+    assert!(!shell_around_pins(&footprint(&module, silk)));
 }
 
 #[test]
