@@ -4,15 +4,31 @@
 
 use super::*;
 
-/// Whether the footprint's Edge.Cuts graphics are part of the board's
-/// outer contour: a module drawn as one footprint with the board's
+/// Whether the footprint is the board: its Edge.Cuts graphics are part of
+/// the board's outer contour and the box of its pads covers at least half
+/// of the outline's. A module drawn as one footprint with the board's
 /// outline and its edge contacts (0xcb-helios: the castellated pads, the
 /// pin rows and seven of the outline's twelve edges in one footprint, the
-/// other five on the board). Such a footprint is the board, and what
-/// stands on the board stands inside it. A slot or a cutout a part brings
-/// (an interior loop) does not count, and neither does a footprint that
-/// draws a body (fabrication shapes, a 3D model).
-pub(super) fn carries_outline(pcb: &Expr, footprint: &Expr) -> bool {
+/// other five on the board). What stands on the board stands inside such
+/// a footprint, so the body that pin rows otherwise mean cannot be there.
+/// A slot or a cutout a part brings (an interior loop) does not count,
+/// nor a footprint that draws a body (fabrication shapes, a 3D model),
+/// nor a small part that draws a piece of the edge where it stands (a
+/// mouse bite, card-edge fingers, a snap-off tab): its pads' box is its
+/// own place at the edge.
+pub(super) fn carries_outline(
+    pcb: &Expr,
+    outline: &[[f64; 2]],
+    footprint: &Expr,
+    pads: [f64; 4],
+) -> bool {
+    let extent = |axis: usize| {
+        let values = outline.iter().map(|point| point[axis]);
+        values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
+    };
+    if (pads[2] - pads[0]) * (pads[3] - pads[1]) < 0.5 * extent(0) * extent(1) {
+        return false;
+    }
     let edge = |item: &Expr| form_atom(item, "layer", 1) == Some("Edge.Cuts");
     let shape = |item: &Expr| {
         matches!(

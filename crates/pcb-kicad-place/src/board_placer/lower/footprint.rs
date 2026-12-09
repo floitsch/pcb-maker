@@ -891,9 +891,14 @@ fn body_shape(
         && context.config.tuning.solid_pin_rows
         && !parts.pad_only_hollow
         && pads_in_pin_rows(parts.pin_centers, contact_row_body(footprint))
-        // A footprint that draws the board's outline is the board, not a
-        // body on it: it blocks with its pads.
-        && !super::perimeter::carries_outline(context.pcb, footprint);
+        // A footprint that draws the board's outline around its pads is
+        // the board, not a body on it: it blocks with its pads.
+        && !super::perimeter::carries_outline(
+            context.pcb,
+            &context.loops.outline,
+            footprint,
+            bounds_of(parts.own_pads),
+        );
     let hollow = hollow_shape(
         context,
         footprint,

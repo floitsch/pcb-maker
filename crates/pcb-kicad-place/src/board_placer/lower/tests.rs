@@ -112,6 +112,17 @@ fn a_footprint_that_draws_the_outline_blocks_with_its_pads_not_as_a_body() {
             .hollow
             .is_empty()
     );
+    // A small part that draws the edge where it stands (a mouse bite) keeps
+    // its pads' box.
+    let far_side = r#"(fp_line (start -20 -20) (end -20 20) (layer "Edge.Cuts"))"#;
+    let large = r#"(gr_line (start 0 0) (end 40 0) (layer "Edge.Cuts"))
+          (gr_line (start 40 0) (end 40 40) (layer "Edge.Cuts"))
+          (gr_line (start 40 40) (end 0 40) (layer "Edge.Cuts"))"#;
+    assert!(
+        check(far_side, large).problem.components[0]
+            .hollow
+            .is_empty()
+    );
     // A footprint that draws a body is that body.
     let drawn = format!(r#"{outline} (fp_rect (start -4 -4) (end 4 4) (layer "F.Fab"))"#);
     assert!(check(&drawn, "").problem.components[0].hollow.is_empty());

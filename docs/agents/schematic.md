@@ -626,13 +626,15 @@ outline geometry to board-level Edge.Cuts in the existing project.
 Matching board-only mechanical UUIDs keep admissible local geometry
 and poses. Reimporting from the donor restores an absent donor object.
 
-A footprint whose Edge.Cuts are part of the board's outer contour (a
-castellated module drawn as one footprint with its outline, wholly or
-with some edges on the board) is the board, not a part on it: the placer
-blocks with its pads and copper and puts parts between them. This holds
-for a footprint without a courtyard, fabrication shapes and 3D model; one
-that draws a body blocks with that body, and a slot or cutout a part
-brings is no outline.
+A footprint whose Edge.Cuts are part of the board's outer contour and
+whose pads span at least half of the outline's box (a castellated module
+drawn as one footprint with its outline, wholly or with some edges on
+the board) is the board, not a part on it: the placer blocks with its
+pads and copper and puts parts between them. This holds for a footprint
+without a courtyard, fabrication shapes and 3D model; one that draws a
+body blocks with that body, a slot or cutout a part brings is no
+outline, and a small part that draws a piece of the edge where it stands
+(a mouse bite, card-edge fingers) keeps its pads' box.
 
 When front-side crowding blocks placement and movable SMD passives can
 be considered for the rear, `verdict.json.rear_placement_recovery`
