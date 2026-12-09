@@ -1571,12 +1571,42 @@ fn a_library_that_holds_the_output_or_links_out_is_not_copied() {
 }
 
 #[test]
-fn the_copper_layers_come_from_layers_else_the_default() {
-    assert_eq!(copper_layers(Some(4), None), (4, "--layers".to_string()));
+fn the_copper_layers_come_from_layers_else_the_projects_board_else_the_default() {
     assert_eq!(
-        copper_layers(None, None),
+        copper_layers(Some(4), None, None),
+        (4, "--layers".to_string())
+    );
+    assert_eq!(
+        copper_layers(None, None, None),
         (2, "the default (--layers sets another)".to_string())
     );
+    let directory = std::env::temp_dir().join(format!("own-board-layers-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("p.kicad_sch");
+    let written = directory.join("out").join("p.kicad_pcb");
+    // No board beside the schematic.
+    assert!(project_board::own(&input, &written).is_none());
+    let board = |layers: &str| {
+        fs::write(
+            directory.join("p.kicad_pcb"),
+            format!("(kicad_pcb (layers (0 \"F.Cu\" signal) {layers} (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)))"),
+        )
+        .unwrap();
+        project_board::own(&input, &written)
+    };
+    let four = board("(4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal)").unwrap();
+    assert_eq!(four.copper_layers, Some(4));
+    let (count, from) = copper_layers(None, None, Some(&four));
+    assert_eq!(count, 4);
+    assert!(from.starts_with("the project's own board's, "), "{from}");
+    // --layers wins.
+    assert_eq!(copper_layers(Some(2), None, Some(&four)).0, 2);
+    // A count no board can have is not taken.
+    assert_eq!(board("(4 \"In1.Cu\" signal)").unwrap().copper_layers, None);
+    // The board this import writes is never the project's own.
+    assert!(project_board::own(&input, &directory.join("p.kicad_pcb")).is_none());
+    fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]

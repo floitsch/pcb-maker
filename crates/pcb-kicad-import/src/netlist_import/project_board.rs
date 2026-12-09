@@ -18,6 +18,10 @@
 //! the board supplies, and a project that imported cleanly imports the
 //! same. `--footprints-from` remains the way to take every part's
 //! footprint from a board.
+//!
+//! By the same reasoning the board gives the copper layer count where the
+//! command line gives none (`own`): a four-layer design imported on two
+//! layers fails for no reason its user can see.
 
 use super::*;
 use crate::board_footprints::BoardFootprints;
@@ -56,6 +60,40 @@ fn beside(input: &Path, written: &Path) -> Option<PathBuf> {
     let board = input.with_extension("kicad_pcb");
     let canonical = |path: &Path| pcb_kicad_file::fs_util::canonical_path(path).ok();
     (board.is_file() && canonical(&board) != canonical(written)).then_some(board)
+}
+
+/// What the project's own board says of the board to make.
+pub(super) struct Own {
+    pub board: PathBuf,
+    /// Its copper layers, where their count is one a board can have (even,
+    /// two or more).
+    pub copper_layers: Option<usize>,
+}
+
+/// The project's own board, read for what it says of the board to make;
+/// `None` without one, or with one that does not parse (the import then
+/// goes on as without a board).
+pub(super) fn own(input: &Path, written: &Path) -> Option<Own> {
+    let board = beside(input, written)?;
+    let pcb = parse(&fs::read_to_string(&board).ok()?).ok()?;
+    if pcb.head() != Some("kicad_pcb") {
+        return None;
+    }
+    let copper_layers = pcb
+        .child("layers")
+        .map(|layers| {
+            layers
+                .children()
+                .iter()
+                .filter_map(|layer| layer.children().get(1).and_then(Expr::atom))
+                .filter(|name| name.ends_with(".Cu"))
+                .count()
+        })
+        .filter(|count| *count >= 2 && count % 2 == 0);
+    Some(Own {
+        board,
+        copper_layers,
+    })
 }
 
 /// What is wrong with a part's footprint: it has none (`None`), or it lacks

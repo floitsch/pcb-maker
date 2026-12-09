@@ -23,7 +23,9 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
 1. **Import: does every part have a footprint with a pad for every pin?**
    It writes `work/B.kicad_pcb`, `work/constraints.json` (every part
    movable, the outline sized from the parts) and `work/layout.json`, and
-   prints a JSON report.
+   prints a JSON report. The board has as many copper layers as the
+   project's own board beside the schematic (`S.kicad_pcb`), else two;
+   `--layers N` sets the count.
    - Exit 0: go on. Edit `work/constraints.json` first when you know
      where connectors or the outline go ([../constraints.md](../constraints.md)).
    - Exit 1: stderr names the cause. `missing` (footprints no library
@@ -85,6 +87,13 @@ footprint and clearance checks.
   libraries serve is never taken from the board. `--footprints-from
   <board>` takes every part's footprint from a board, the project's or
   another (below).
+- **The project's own board gives the copper layer count.** Without
+  `--layers` (and without a `--stackup-from`, `--mechanical-from`,
+  `--outline-from` or `--footprints-from` board, whose count is used),
+  the board has as many copper layers as `P/B.kicad_pcb`: a four-layer
+  design is not laid out on two. `copper_layers_from` says so, and one
+  stderr line where the count is not two. Only the count is taken: the
+  thickness and the layer stack come with `--stackup-from <board>`.
 - **An existing board's outline**: `--outline-from <board>` takes its
   Edge.Cuts and mounting holes and holds nothing else;
   `--mechanical-from <board>` also holds its connectors, switches,
@@ -185,8 +194,9 @@ pcb-maker import-kicad-netlist <project>/<name>.kicad_sch <project-dir> <board-i
 does what KiCad's "Update PCB from Schematic" does for a new board, on
 `--layers` copper layers. Without an explicit count, the importer uses the
 `--stackup-from` board's count, the mechanical board's count, the
-`--footprints-from` board's count, or two layers, in that order. The report records `copper_layers` and
-`copper_layers_from`. The import includes the following schematic data.
+`--footprints-from` board's count, the count of the project's own board
+(`<name>.kicad_pcb` beside the schematic) or two layers, in that order.
+The report records `copper_layers` and `copper_layers_from`. The import includes the following schematic data.
 
 - every symbol's footprint from the project's and the user's
   `fp-lib-table` (KiCad's own libraries without one), with its fields (an
