@@ -134,6 +134,13 @@ clock").
   score-kicad-board `SCORE_TIMEOUT_SECONDS` a board (on the designer's
   board for its vias in pads, and for `--quality`); past it the score is
   missing and the row's `score_missing` says which side and why.
+- **A row's `via_in_pad` is an input, not a result:** the parts in whose
+  small SMD pads the designer's board has vias, which run.py hands the
+  router as `via_in_pad` entries (`--designer-via-in-pad`; they admit
+  only those footprints' enclosed pads). The vias our board has in pads
+  are `quality.ours.vias_in_pads` (`--quality`), and
+  `experiments/via-in-pad/census.py` counts them by the kind of part
+  (docs/experiments/via-in-pad.md).
 - **The strict rule** (`pass_strict`, `new_findings_strict`; run.py's
   `strict_findings`, docs/agents/verdict.md): a KiCad finding of ours counts
   unless the designer's board with its tracks, vias and small zones

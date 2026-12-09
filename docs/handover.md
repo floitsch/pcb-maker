@@ -346,6 +346,9 @@ The code and the measurements are in git history (`git log -S <name>`).
   to 744 unconnected, 28 to 24 strict (experiments/supply-widths.md); the
   routed copper is widened instead.
 - A plain pad leaving from the free part of its copper: no tier changed.
+- A pad's own via keeping the clearance from the pad (a stub in place of
+  a via touching its pad): the expansion tier 569 to 754 unconnected, 28
+  to 20 strict (experiments/via-in-pad.md).
 - As cheaper placer screens: a quarter budget (boards find no legal
   placement), condensed boards, coarse whole first routes.
 
