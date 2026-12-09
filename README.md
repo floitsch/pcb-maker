@@ -273,10 +273,14 @@ pcb-maker fab-kicad-board out/result main release --profile jlcpcb --input work
 ```
 
 ```
-drc: 0 errors (), 0 unconnected items, 0 warnings, 82 cosmetic; ...
+drc: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic; ...
 erc: 42 errors, 0 warnings (counted, not blocking)
 verdict: complete (exit 0): released: 24 files, main-gerbers.zip; KiCad's DRC: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic
 ```
+
+The same five commands for any schematic, with what each answers and what
+to do on each exit code:
+[docs/agents/schematic.md](docs/agents/schematic.md#first-board-from-a-schematic).
 
 The other entry points, each one command:
 

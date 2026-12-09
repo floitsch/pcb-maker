@@ -75,17 +75,43 @@ fn parts(board: &Expr) -> Vec<Part> {
 /// (a passive's two pads; `pin_lines::MIN_PART_PADS`).
 const MIN_HOST_PADS: usize = 4;
 
-/// `(part, host)`: the parts whose pads' box has its centre inside the
-/// pads' box of a footprint without a courtyard whose pads stand in no
-/// rows of pins, on a side both have copper on; sorted by host, then
-/// part.
-pub(super) fn parts_inside(board: &Expr) -> Vec<(String, String)> {
+/// A part inside the pads of a footprint without a courtyard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inside {
+    pub part: String,
+    pub host: String,
+    /// The box of the host's pads on the board, `[x0, y0, x1, y1]` in mm,
+    /// over the sides the host has copper on.
+    pub room: [f64; 4],
+    /// `front`, `back` or `both`: the host's sides with copper.
+    pub side: &'static str,
+}
+
+/// The parts whose pads' box has its centre inside the pads' box of a
+/// footprint without a courtyard whose pads stand in no rows of pins, on
+/// a side both have copper on; sorted by host, then part.
+pub(super) fn parts_inside(board: &Expr) -> Vec<Inside> {
     let parts = parts(board);
     let mut inside = Vec::new();
     for host in parts
         .iter()
         .filter(|part| part.open && part.pads >= MIN_HOST_PADS)
     {
+        let Some(room) = host.sides.iter().flatten().copied().reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        }) else {
+            continue;
+        };
+        let side = match (host.sides[0].is_some(), host.sides[1].is_some()) {
+            (true, false) => "front",
+            (false, true) => "back",
+            _ => "both",
+        };
         for guest in parts.iter().filter(|part| !std::ptr::eq(*part, host)) {
             let within = (0..2).any(|side| {
                 let (Some(room), Some(pads)) = (host.sides[side], guest.sides[side]) else {
@@ -98,11 +124,16 @@ pub(super) fn parts_inside(board: &Expr) -> Vec<(String, String)> {
                     && centre[1] < room[3]
             });
             if within {
-                inside.push((guest.reference.clone(), host.reference.clone()));
+                inside.push(Inside {
+                    part: guest.reference.clone(),
+                    host: host.reference.clone(),
+                    room,
+                    side,
+                });
             }
         }
     }
-    inside.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+    inside.sort_by(|a, b| (&a.host, &a.part).cmp(&(&b.host, &b.part)));
     inside.dedup();
     inside
 }
@@ -111,24 +142,51 @@ pub(super) fn parts_inside(board: &Expr) -> Vec<(String, String)> {
 /// board can still have).
 pub(crate) const LINE: &str = "parts sit inside footprints without a courtyard: ";
 
-/// The action for `inside` (`parts_inside`), none without any.
-pub(super) fn action(inside: &[(String, String)]) -> Option<String> {
+/// The action for `inside` (`parts_inside`), none without any: the parts
+/// and their hosts, what the tool knows of such a footprint, and the
+/// `keepout` entry per host that keeps parts out of its pads' box (trial
+/// 2026-12-09, OpenTendo: three parts inside an RF modulator's can, a
+/// footprint of nine pads and no drawing; the line named no edit).
+pub(super) fn action(inside: &[Inside]) -> Option<String> {
     if inside.is_empty() {
         return None;
     }
     let shown: Vec<String> = inside
         .iter()
         .take(5)
-        .map(|(part, host)| format!("{part} inside {host}'s pads"))
+        .map(|inside| format!("{} inside {}'s pads", inside.part, inside.host))
         .collect();
     let more = if inside.len() > shown.len() {
         format!(", and {} more", inside.len() - shown.len())
     } else {
         String::new()
     };
+    let mut hosts: Vec<&Inside> = Vec::new();
+    for entry in inside {
+        if hosts.iter().all(|host| host.host != entry.host) {
+            hosts.push(entry);
+        }
+    }
+    let mm = |value: f64| (value * 10.0).round() / 10.0;
+    let entries: Vec<String> = hosts
+        .iter()
+        .take(3)
+        .map(|host| {
+            format!(
+                "{{\"x\": [{}, {}], \"y\": [{}, {}], \"origin\": \"absolute\", \"side\": \"{}\"}} ({})",
+                mm(host.room[0]),
+                mm(host.room[2]),
+                mm(host.room[1]),
+                mm(host.room[3]),
+                host.side,
+                host.host
+            )
+        })
+        .collect();
     Some(format!(
-        "{LINE}{}{more}. A footprint without a courtyard whose pads stand in no rows of pins keeps other parts off its copper and holes only, so nothing reserved the room between its pads (with rows of pins, or a row of four contacts and a drawn outline, its pads' box is its body). Where a body covers that room (a battery holder, a shield), draw a courtyard in the footprint, or keep the parts out with a keepout or an apart entry in constraints.json; where parts under it are meant (a key switch's diode), there is nothing to do",
-        shown.join(", ")
+        "{LINE}{}{more}. The tool knows such a footprint by its pads alone: without a courtyard, and with pads that stand in no rows of pins, it keeps other parts off its copper and holes only, and KiCad's DRC checks no courtyard there either, so the board is complete and nothing reserved the room between its pads. Decide what the part is. A body covers that room (a shield can, a module, a battery holder): keep parts out with a keepout entry in constraints.json over its pads' box, {}, and run again (the box is in board coordinates and holds while the part stays where it is; for a part the placer moves, draw a courtyard in the footprint instead). Parts under it are meant (a key switch's diode): nothing to do",
+        shown.join(", "),
+        entries.join(", ")
     ))
 }
 
@@ -165,8 +223,22 @@ mod tests {
         // The hole is inside on the front; R1 is on the back, where the
         // socket has no copper; R2 is elsewhere.
         let inside = parts_inside(&board(""));
-        assert_eq!(inside, [("H1".to_string(), "J3".to_string())]);
+        assert_eq!(
+            inside,
+            [Inside {
+                part: "H1".into(),
+                host: "J3".into(),
+                room: [11.5, 13.5, 28.5, 26.5],
+                side: "front",
+            }]
+        );
         let line = action(&inside).unwrap();
+        assert!(
+            line.contains(
+                r#"{"x": [11.5, 28.5], "y": [13.5, 26.5], "origin": "absolute", "side": "front"} (J3)"#
+            ),
+            "{line}"
+        );
         assert!(
             line.starts_with(
                 "parts sit inside footprints without a courtyard: H1 inside J3's pads. "

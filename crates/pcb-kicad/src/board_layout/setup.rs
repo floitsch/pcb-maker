@@ -171,12 +171,7 @@ pub(super) fn prepare<'a>(
     // (None under `PCB_ROUTER_NO_WALL_GUARD`: the work alone decides.)
     // Stretched where a pinned rate is faster than the machine
     // (`KiCadWorkRate::wall_stretch`, the search's or the placer's).
-    let guard_seconds = wall_guard_seconds(
-        config.total_seconds
-            + config.plane_escape_budget.unwrap_or(0.0)
-            + config.terminal_launch_budget.unwrap_or(0.0),
-        config.wall_guard,
-    )? * crate::work_rate::work_rate().wall_stretch(true);
+    let guard_seconds = stretched_wall_guard_seconds(config)?;
     let with_deadline = KiCadBoardRouterConfig {
         deadline: router_config.deadline.or(core::router::wall_guard()
             .then(|| started + std::time::Duration::from_secs_f64(guard_seconds))),

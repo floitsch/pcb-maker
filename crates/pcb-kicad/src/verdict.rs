@@ -638,13 +638,25 @@ fn item_footprint(description: &str) -> Option<&str> {
     (!reference.is_empty() && !reference.contains(char::is_whitespace)).then_some(reference)
 }
 
+/// The finding types that judge the board as a whole and not the items
+/// KiCad lists with them: an outline that is no closed shape
+/// (`invalid_outline`) names two of its segments, and where a footprint
+/// draws them (a castellated module whose footprint carries Edge.Cuts,
+/// inside a second outline of the board) both are that footprint's. No
+/// board with such an outline can be made, so it always counts.
+pub const BOARD_KINDS: [&str; 1] = ["invalid_outline"];
+
 /// Whether a finding is between items of one footprint only (its pads and
 /// graphics: a mounting hole's ring of overlapping pads, an antenna's
 /// copper at its feed pad): the footprint's geometry and its pads' nets,
 /// which neither a placement nor a route changes, so the reference has it
 /// too, whether KiCad's capped report names it or not. run.py's
-/// `footprint_own` (strict rule 4).
+/// `footprint_own` (strict rule 4). A finding about the board as a whole
+/// (`BOARD_KINDS`) is never a footprint's own, whatever its items.
 pub fn footprint_own(finding: &DrcFinding) -> bool {
+    if BOARD_KINDS.contains(&finding.kind.as_str()) {
+        return false;
+    }
     if finding.items.len() < 2 || finding.item_descriptions.len() != finding.items.len() {
         return false;
     }
@@ -1772,8 +1784,8 @@ pub struct KiCadRunFacts {
     /// lines at the pin rows only with `pin_lines` set.
     pub hot_spot_fine_rows: Vec<(String, f64)>,
     /// A layout's parts inside the pads of a footprint without a
-    /// courtyard, `(part, host)` (`courtless::parts_inside`).
-    pub inside_courtless: Vec<(String, String)>,
+    /// courtyard (`courtless::parts_inside`).
+    pub inside_courtless: Vec<courtless::Inside>,
     /// A layout's differential pairs through series parts whose two
     /// ends lie far apart (`long_chains::long_chains`).
     pub long_pair_chains: Vec<long_chains::LongChain>,
@@ -3829,19 +3841,18 @@ fn next_actions(
             ));
         }
         if facts.placement_actions.is_empty() {
-            let action = if facts.outline_from_input {
-                "review available room and movable constraints within the input PCB's supplied Edge.Cuts"
+            let hints = if facts.placement_hints.is_empty() {
+                "see hints in board-placer.json".to_string()
             } else {
-                "give the unplaced parts room with a larger outline or a looser region or edge constraint"
+                facts.placement_hints.join("; ")
             };
-            actions.push(format!(
-                "{action} ({})",
-                if facts.placement_hints.is_empty() {
-                    "see hints in board-placer.json".to_string()
-                } else {
-                    facts.placement_hints.join("; ")
-                }
-            ));
+            actions.push(if facts.outline_from_input {
+                supplied_outline_room_action(facts, &hints)
+            } else {
+                format!(
+                    "give the unplaced parts room with a larger outline or a looser region or edge constraint ({hints})"
+                )
+            });
         } else {
             actions.extend(facts.placement_actions.iter().take(3).cloned());
         }
@@ -5577,12 +5588,16 @@ fn finding_action(
         "diff_pair_uncoupled_length_too_long" => {
             "KiCad measured more uncoupled track than the rule allows. Inspect where the two tracks separate, including pad escapes and layer changes"
         }
+        "invalid_outline" => {
+            "the board's Edge.Cuts is not one closed shape, and no fab makes such a board. Where the named items are a footprint's, that footprint draws board edge of its own beside the board's outline: a board has one outline, so either the footprint's is the outline (import with the board that has it as --mechanical-from, which takes the outline and the footprint's place from it) or it is not (remove the Edge.Cuts graphics from the footprint); items of no footprint are the input's outline: close it in KiCad"
+        }
         _ => "see drc.json",
     };
     // A finding between items of one footprint (a USB receptacle's pad
     // and its own locating hole) is the library's geometry: moving parts
     // does not change it.
     let step = match (own_footprints(findings), kept) {
+        (Some(_), _) if BOARD_KINDS.contains(&kind) => step.to_string(),
         (Some(references), _) => format!(
             "each finding lies between items of one footprint ({}): its library geometry, which no placement or route changes; the designer's board as --reference makes it pre-existing where it has the same footprint, a custom rule for the footprint (.kicad_dru) or a KiCad exclusion accepts it, and fab-kicad-board --allow-findings releases with it",
             references.join(", ")
@@ -6170,6 +6185,63 @@ fn one_side_crowded_note(
     Some(note)
 }
 
+/// The action for parts without a legal place inside an outline the input
+/// supplies: the tool keeps such an outline, so the line names the edits
+/// that give room inside it and, last, the one that replaces it. Trial
+/// 2026-12-09 (kolibri, helios): "review available room and movable
+/// constraints" named none, and the outline that then completed kolibri
+/// was only in the JSON.
+fn supplied_outline_room_action(facts: &KiCadRunFacts, hints: &str) -> String {
+    let mut edits = Vec::new();
+    if facts.rear_placement_recovery.is_some() {
+        edits.push(
+            "parts on the back where the assembly permits (the placer.allow_back action beside this one)"
+                .to_string(),
+        );
+    }
+    if !facts.fixed_parts.is_empty() {
+        let held: Vec<&str> = facts
+            .fixed_parts
+            .iter()
+            .take(6)
+            .map(String::as_str)
+            .collect();
+        edits.push(format!(
+            "fewer parts held in place: {} {} where the input or the constraints put them ({}{}), each with its body taken from the room; remove a part's place (x, y) or fixed entry in constraints.json and the placer moves it",
+            facts.fixed_parts.len(),
+            if facts.fixed_parts.len() == 1 { "part stays" } else { "parts stay" },
+            held.join(", "),
+            if facts.fixed_parts.len() > held.len() { ", ..." } else { "" }
+        ));
+    }
+    edits.push(
+        "looser region, edge, row and keepout entries in constraints.json where they bound the unplaced parts"
+            .to_string(),
+    );
+    if let Some(room) = &facts.room {
+        let larger = [
+            room.outline_mm[0].max(room.smallest_outline_mm[0]),
+            room.outline_mm[1].max(room.smallest_outline_mm[1]),
+        ];
+        if larger[0] - room.outline_mm[0] >= 0.1 || larger[1] - room.outline_mm[1] >= 0.1 {
+            edits.push(format!(
+                "where the board's size is yours to change, a larger board: \"outline\": {{\"width\": {:.1}, \"height\": {:.1}}} in constraints.json replaces the supplied Edge.Cuts with a rectangle from the same corner (the room's estimate of the smallest outline that holds the parts; now {:.1} x {:.1} mm)",
+                larger[0], larger[1], room.outline_mm[0], room.outline_mm[1]
+            ));
+        }
+    }
+    format!(
+        "{} parts have no legal place inside the outline the input supplies, which the tool keeps. What gives them room: {}. Why: {hints}",
+        facts.unplaced.len(),
+        edits
+            .iter()
+            .enumerate()
+            .map(|(index, edit)| format!("({}) {edit}", index + 1))
+            .collect::<Vec<_>>()
+            .join("; ")
+    )
+}
+
 pub fn room_action(room: &crate::placement_room::KiCadRoom, size: [f64; 2]) -> String {
     room_action_beside(room, size, &[])
 }
@@ -6212,12 +6284,19 @@ fn room_action_beside(
         .collect();
     let mut why = full;
     why.extend(room.limits.iter().cloned());
+    // Never a smaller board than the one that failed, in either dimension.
+    let size = [
+        size[0].max(room.outline_mm[0]),
+        size[1].max(room.outline_mm[1]),
+    ];
     format!(
-        "try an outline of {:.1} x {:.1} mm (room.suggested_outline_mm; now {:.1} x {:.1}){}",
+        "try an outline of {:.1} x {:.1} mm (room.suggested_outline_mm; now {:.1} x {:.1}; in constraints.json: \"outline\": {{\"width\": {:.1}, \"height\": {:.1}}}){}",
         size[0],
         size[1],
         room.outline_mm[0],
         room.outline_mm[1],
+        size[0],
+        size[1],
         if why.is_empty() {
             String::new()
         } else {
@@ -8094,6 +8173,37 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_a_footprint_draws_open_fails_a_layout_without_a_reference() {
+        // Trial 2026-12-09, helios: J2 carries the designer's Edge.Cuts and
+        // lies inside the board's own rectangle.
+        let outline = json!({"type": "invalid_outline", "severity": "error",
+            "description": "Board has malformed outline (not a closed shape)",
+            "items": [{"description": "Arc of J2 on Edge.Cuts", "uuid": "a", "pos": {"x": 29.4, "y": -12.98}},
+                      {"description": "Segment of J2 on Edge.Cuts", "uuid": "b", "pos": {"x": 30.4, "y": 18.35}}]});
+        let verdict = judge(&routed(tally_drc(&report(vec![outline]))));
+        assert_eq!(
+            verdict.status,
+            KiCadRunStatus::Incomplete,
+            "{}",
+            verdict.reason
+        );
+        assert_eq!(verdict.new_findings_strict, map(&[("invalid_outline", 1)]));
+        assert!(verdict.footprint_findings.is_empty());
+        let action = verdict
+            .next_actions
+            .iter()
+            .find(|action| action.contains("not one closed shape"))
+            .expect("a line for the outline");
+        assert!(
+            action.contains("invalid_outline 1")
+                && action.contains("--mechanical-from")
+                && !action.contains("library geometry")
+                && !action.contains("nothing to do"),
+            "{action}"
+        );
+    }
+
+    #[test]
     fn a_footprints_own_findings_do_not_fail_a_layout_without_a_reference() {
         // The schematic trial's USB-C receptacle: its GND pads 0.19 mm from
         // its own locating holes (rule 0.25 mm), no reference board.
@@ -9101,6 +9211,16 @@ mod tests {
         .findings;
         assert!(footprint_own(&ours[0]) && footprint_own(&ours[1]));
         assert!(!footprint_own(&ours[2]) && !footprint_own(&ours[3]));
+        // An outline that is no closed shape is the board's, also where a
+        // footprint draws both segments (trial 2026-12-09, helios J2).
+        let outline = tally_drc(&report(vec![between(
+            "invalid_outline",
+            "Arc of J2 on Edge.Cuts",
+            "Segment of J2 on Edge.Cuts",
+        )]))
+        .findings;
+        assert!(!footprint_own(&outline[0]) && !footprint_own_unreferenced(&outline[0]));
+        assert_eq!(unreferenced_apart(&outline[0], None), None);
         let capped: Vec<DrcFinding> = tally_drc(&report(
             (0..KICAD_FINDING_CAP)
                 .map(|index| finding("clearance", &[("z", index as f64, 40.0)]))
@@ -10822,7 +10942,9 @@ mod tests {
             actions.contains("If the assembly permits rear mounting")
                 && actions.contains("placer.allow_back")
                 && actions.contains("C1")
-                && actions.contains("supplied Edge.Cuts")
+                && actions
+                    .contains("2 parts have no legal place inside the outline the input supplies")
+                && actions.contains("(1) parts on the back where the assembly permits")
                 && !actions.contains("try an outline"),
             "{actions}"
         );
@@ -10912,7 +11034,7 @@ mod tests {
         let actions = judge(&facts).next_actions.join("\n");
         assert_eq!(actions.matches("97 % full").count(), 1, "{actions}");
         assert!(
-            actions.contains("try an outline of 118.0 x 107.5 mm (room.suggested_outline_mm; now 80.0 x 40.0): the front side is 1188 mm2 short of 70 %; the back side is 75 % full, 220 mm2 short of 70 %"),
+            actions.contains("try an outline of 118.0 x 107.5 mm (room.suggested_outline_mm; now 80.0 x 40.0; in constraints.json: \"outline\": {\"width\": 118.0, \"height\": 107.5}): the front side is 1188 mm2 short of 70 %; the back side is 75 % full, 220 mm2 short of 70 %"),
             "{actions}"
         );
         // Without the hint (an input error's room) the advice says both.

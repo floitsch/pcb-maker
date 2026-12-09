@@ -768,6 +768,26 @@ pub fn wall_guard_seconds(total_seconds: f64, wall_guard: f64) -> Result<f64, St
     Ok(wall_guard * total_seconds.max(0.0))
 }
 
+/// The wall clock after which this layout's phases are cut short on this
+/// machine: `wall_guard_seconds` of its whole budget (the plane-escape
+/// and terminal-launch retries' included), stretched by what the machine
+/// measured at its start (`KiCadWorkRate::wall_stretch`, the search's or
+/// the placer's). What the layout's setup arms and what its start says.
+pub fn stretched_wall_guard_seconds(config: &KiCadBoardLayoutConfig) -> Result<f64, String> {
+    Ok(wall_guard_seconds(
+        config.total_seconds
+            + config.plane_escape_budget.unwrap_or(0.0)
+            + config.terminal_launch_budget.unwrap_or(0.0),
+        config.wall_guard,
+    )? * crate::work_rate::work_rate().wall_stretch(true))
+}
+
+/// Whether the wall-clock guard is on (off under
+/// `PCB_ROUTER_NO_WALL_GUARD`: the work alone ends a run).
+pub fn wall_guard_enabled() -> bool {
+    core::router::wall_guard()
+}
+
 /// For an outline sized from the parts with `shrink`: places and routes a
 /// quick probe at the size the parts' area gives and, when that routes,
 /// shrinks it by a fifth while it still does. Sets the chosen factor in

@@ -4,6 +4,69 @@ Answers: how a schematic or a KiCad netlist becomes a board project (`import-kic
 
 Entry point and cookbook: [../agents.md](../agents.md).
 
+## First board from a schematic
+
+Five commands, each with what it answers and what to do on its exit code.
+`S` is the schematic, `B` the board id (the file stem of the board to
+write), `work` and `out` are new directories. Exit 2 is always a usage or
+input error (the message on stderr says which argument), exit 4 an
+internal error to report.
+
+```sh
+pcb-maker import-kicad-netlist S.kicad_sch work B
+pcb-maker place-kicad-board  work B place work/layout.json
+pcb-maker layout-kicad-board work B out auto work/layout.json
+pcb-maker drc-kicad-board out/result B drc.json
+pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
+```
+
+1. **Import: does every part have a footprint with a pad for every pin?**
+   It writes `work/B.kicad_pcb`, `work/constraints.json` (every part
+   movable, the outline sized from the parts) and `work/layout.json`, and
+   prints a JSON report.
+   - Exit 0: go on. Edit `work/constraints.json` first when you know
+     where connectors or the outline go ([../constraints.md](../constraints.md)).
+   - Exit 1: stderr names the cause. `missing` (footprints no library
+     has) or `blocking.completion` (a symbol pin without a pad): when a
+     board of this design exists (the designer's, an older revision),
+     import again into the same directory with
+     `--footprints-from <that board.kicad_pcb>`, which takes the
+     footprints from it; otherwise add the library or fix the pin as the
+     message says ("A board to take footprints from", below).
+   - To keep an existing board's outline, mounting holes and connector
+     places, add `--mechanical-from <that board.kicad_pcb>`
+     (it holds those parts where that board has them; delete a part's
+     `place` entry in `constraints.json` to release it).
+2. **Place check: do the parts fit, and do the constraints hold?** No
+   routing; seconds to a few minutes.
+   - Exit 0: go on.
+   - Exit 1: the `next:` lines name the edit (parts on the back, a larger
+     outline as a ready `"outline"` entry, a looser constraint). Edit
+     `work/constraints.json` and run it again with a new output directory.
+3. **Layout: is the board placed, routed and clean in KiCad's DRC?** The
+   line at its start gives the budget and the wall guard; `out/status.json`
+   shows progress. The project is `out/result/`, the verdict
+   `out/verdict.json` ([verdict.md](verdict.md)).
+   - Exit 0 (`verdict: complete`): go on; the `next:` lines are
+     observations (parts on the back, supply widths, decoupling).
+   - Exit 1 (`incomplete`): act on the first `next:` lines, in their
+     order; `out/verdict.json` has each in full under `next_actions`,
+     often with a ready command (another `--placement-seed`, a `near`
+     entry). Each new run takes a new output directory.
+   - Exit 3: the wall guard cut the run on a loaded machine; run it again.
+4. **Check: what does KiCad's DRC say of the result?** The same counts as
+   the verdict and the release.
+   - Exit 0: no error that counts and nothing unconnected. Exit 1: the
+     line lists the errors by type; `drc.json` has each.
+5. **Release: the fabrication files.** Gerbers, drill files, BOM and
+   positions under `release/`.
+   - Exit 0: released. Exit 1: refused, with the findings that block
+     ([check-and-fab.md](check-and-fab.md)).
+
+The rest of this file is the detail: the one-command form, the report's
+fields, donor boards for footprints, stackup and mechanics, and the
+footprint and clearance checks.
+
 ## One command: `layout-kicad-schematic`
 
 When the mechanical brief is ready, run import and ordinary layout together.

@@ -153,7 +153,10 @@ honest result is the verdict with its open connections.
    `angle`).
 5. **Connections stay open** (`kicad_unconnected_items` above 0). First
    see which: `pcb-maker inspect-routing-run OUT --summary` prints the
-   counts, the open nets and the parts with the most pads cut off. Then,
+   counts, the open nets, the parts with the most pads cut off and, per
+   unconnected item KiCad lists, its two ends and how far apart they are
+   (`open_links`: 1.7 mm at a pad is a missing end, 40 mm a stretch
+   without a way through). Then,
    in this order:
    - what the verdict's actions name for this board: a larger
      `total_seconds`, `--placement-seed N` in a sibling output directory,

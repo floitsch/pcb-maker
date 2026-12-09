@@ -1239,6 +1239,14 @@ fn placement_facts(
         serde_json::from_value(report["automatic_rear_retry"].clone()).ok();
     facts.sides = serde_json::from_value(report["sides"].clone()).ok();
     facts.outline_from_input = report["outline_from_input"].as_bool().unwrap_or(false);
+    // The held parts, for the room's advice on a supplied outline.
+    facts.fixed_parts = report["footprints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|footprint| footprint["fixed"].as_bool() == Some(true))
+        .filter_map(|footprint| footprint["reference"].as_str().map(str::to_string))
+        .collect();
     facts.placement_actions = report["unplaced_parts"]
         .as_array()
         .into_iter()
@@ -1661,7 +1669,10 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     if let Some((low, high)) = rate.wall_seconds(config.total_seconds, true) {
         pcb_kicad::run_status::predicted_wall(low, high);
     }
-    if let Some(line) = rate.wall_line(config.total_seconds, true) {
+    let guard = pcb_kicad::board_layout::wall_guard_enabled()
+        .then(|| pcb_kicad::board_layout::stretched_wall_guard_seconds(&config).ok())
+        .flatten();
+    if let Some(line) = rate.wall_line(config.total_seconds, true, guard) {
         eprintln!("layout: {line}");
     }
     let result = match pcb_kicad::layout_kicad_board(
@@ -2528,22 +2539,6 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     }
     let tally = pcb_kicad::tally_drc(&value);
     let cache = pcb_kicad::drc_cache_counts();
-    let errors: Vec<String> = tally
-        .errors
-        .iter()
-        .map(|(kind, count)| format!("{kind} {count}"))
-        .collect();
-    println!(
-        "drc: {} errors ({}), {} unconnected items, {} warnings, {} cosmetic; drc_cache: {{calls {}, hits {}}}; report {}",
-        tally.errors.values().sum::<usize>(),
-        errors.join(", "),
-        tally.unconnected,
-        tally.warnings,
-        tally.cosmetic,
-        cache.calls,
-        cache.hits,
-        path_text(&report)
-    );
     // The project's rules the router does not keep: KiCad checks them, so
     // their findings are for the designer (board-router.json's rules has
     // every rule read).
@@ -2569,31 +2564,29 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             error.lines().next().unwrap_or("")
         );
     }
-    let apart = |which: pcb_kicad::Apart| -> Vec<&pcb_kicad::DrcFinding> {
-        tally
-            .findings
-            .iter()
-            .filter(|finding| {
-                pcb_kicad::unreferenced_apart(finding, input.as_ref().ok()) == Some(which)
-            })
-            .collect()
-    };
-    let own = apart(pcb_kicad::Apart::Footprint);
-    let board_own = apart(pcb_kicad::Apart::Input);
+    // One count with the fab release and a layout's verdict (the errors
+    // that count, the ones set apart named after them): "8 errors
+    // (hole_clearance 8)" beside exit 0 here and "0 errors ... 8 within
+    // one footprint each" at the release were two counts of one board.
     let dru = path_text(&Path::new(source).join(format!("{board_id}.kicad_dru")));
+    let gate = pcb_kicad::drc_gate(&tally, &dru, input.as_ref().ok(), input_project.is_none());
+    println!(
+        "drc: {}; drc_cache: {{calls {}, hits {}}}; report {}",
+        gate.counts_text(),
+        cache.calls,
+        cache.hits,
+        path_text(&report)
+    );
     // The order of a verdict's next_actions: what to act on first, the
     // input's own observations (the footprints' and the board's own
     // findings, which do not fail the check) last, tagged.
-    let observations: Vec<String> = pcb_kicad::footprint_findings_note(&own, &dru)
-        .into_iter()
-        .chain(pcb_kicad::input_findings_note(
-            &board_own,
-            &dru,
-            input_project.is_none(),
-        ))
+    let observations: Vec<String> = gate
+        .footprint_note
+        .iter()
+        .chain(gate.input_note.iter())
+        .cloned()
         .collect();
-    let failed =
-        tally.errors.values().sum::<usize>() > own.len() + board_own.len() || tally.unconnected > 0;
+    let failed = !gate.clean;
     let mut actions = Vec::new();
     actions.extend(pcb_kicad::unassigned_mask_action(&tally.findings));
     actions.extend(tally.unassigned_fill_action());
@@ -3527,6 +3520,44 @@ fn repair_necks(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     Ok(KiCadRunStatus::Complete)
 }
 
+/// The commands that read a routed project (`<dir> <board-id>` first): a
+/// layout's `result/`, or a route's output directory.
+const RESULT_COMMANDS: [&str; 7] = [
+    "drc-kicad-board",
+    "score-kicad-board",
+    "fab-kicad-board",
+    "repair-kicad-opens",
+    "repair-kicad-dangling",
+    "repair-kicad-necks",
+    "repair-kicad-via-short",
+];
+
+const RESULT_DIRECTORY_HELP: &str = "The first directory is the routed project, the one that holds <board-id>.kicad_pcb: a layout's\n<out-dir>/result, or a route's <out-dir>. A layout's <out-dir> itself is taken as its result/ (a note\non stderr says so).";
+
+/// `arguments` with a layout's output directory replaced by its
+/// `result/` for the commands that read the routed project
+/// (`RESULT_COMMANDS`): the directory given holds no `<board-id>.kicad_pcb`
+/// and its `result/` does. A line on stderr says so. Trial 2026-12-09:
+/// which of `out` and `out/result` the repair commands take was a guess.
+pub fn with_result_directory(command: &str, mut arguments: Vec<String>) -> Vec<String> {
+    if !RESULT_COMMANDS.contains(&command) {
+        return arguments;
+    }
+    let [directory, board_id, ..] = arguments.as_slice() else {
+        return arguments;
+    };
+    let board = format!("{board_id}.kicad_pcb");
+    let result = Path::new(directory).join("result");
+    if !Path::new(directory).join(&board).exists() && result.join(&board).is_file() {
+        let result = path_text(&result);
+        eprintln!(
+            "note: {directory} is a layout's output directory: {command} reads its routed project, {result}"
+        );
+        arguments[0] = result;
+    }
+    arguments
+}
+
 pub fn run(command: &str, arguments: Vec<String>) -> Option<Result<KiCadRunStatus, Failure>> {
     // The commands that route or run KiCad's check reserve their memory in
     // the machine's ledger (`pcb_kicad::ledger`). A route and a layout hold
@@ -3740,8 +3771,9 @@ reference's; seconds).
 usage: pcb-maker inspect-routing-run <run-dir> [--net <net>] [--terminal <REF:PAD>] [--reference <project-dir>] [--native-check] [--near-paths] [--summary] [--output <file.json>]
        pcb-maker inspect-routing-run <saved.kicad_pcb> --near-paths [--near-constraints <file.json>] [--net <net>] [--output <file.json>]
 
-  <run-dir>            route-kicad-board's <out-dir> or layout-kicad-board's (its result/): the
-                       directory with board-router.json and the routed board.
+  <run-dir>            route-kicad-board's <out-dir>, or layout-kicad-board's <out-dir> or its
+                       result/ (both are taken): the run with board-router.json and the routed
+                       board.
   --net <net>          only this net, whatever its status; default: every net the router left
                        partial or unreachable.
   --terminal <REF:PAD> only the net of this pad, with the group the pad is in.
@@ -4056,7 +4088,9 @@ pub fn help(command: &str) -> Option<String> {
         .map(|(_, _, help)| {
             let run = matches!(command, "layout-kicad-board" | "route-kicad-board");
             if command == "repair-kicad-opens" {
-                help.to_string()
+                format!("{help}\n\n{RESULT_DIRECTORY_HELP}")
+            } else if RESULT_COMMANDS.contains(&command) {
+                format!("{help}\n\n{RESULT_DIRECTORY_HELP}\n\n{EXIT_CODES_SHORT}")
             } else if run || command == "place-kicad-board" {
                 let status = if run {
                     format!("\n\n{STATUS_HELP}")
@@ -4134,6 +4168,37 @@ mod tests {
         note_placement_constraints(&mut facts, &statuses, true);
         assert_eq!(facts.strict_pad_near_misses, 2);
         assert!(facts.refinable_pad_near_misses.is_empty());
+    }
+
+    #[test]
+    fn a_layouts_output_directory_is_read_as_its_result() {
+        let run = std::env::temp_dir().join(format!("pcb-maker-result-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&run);
+        fs::create_dir_all(run.join("result")).unwrap();
+        fs::write(run.join("result/b.kicad_pcb"), "(kicad_pcb)").unwrap();
+        let arguments = |directory: &Path| vec![path_text(directory), "b".into(), "x".into()];
+        // The run directory has no board of its own: its result/ is read.
+        assert_eq!(
+            with_result_directory("repair-kicad-opens", arguments(&run))[0],
+            path_text(&run.join("result"))
+        );
+        // The result directory, another board id and another command stay.
+        let result = run.join("result");
+        assert_eq!(
+            with_result_directory("drc-kicad-board", arguments(&result)),
+            arguments(&result)
+        );
+        let mut other = arguments(&run);
+        other[1] = "c".into();
+        assert_eq!(
+            with_result_directory("fab-kicad-board", other.clone()),
+            other
+        );
+        assert_eq!(
+            with_result_directory("layout-kicad-board", arguments(&run)),
+            arguments(&run)
+        );
+        fs::remove_dir_all(&run).unwrap();
     }
 
     #[test]

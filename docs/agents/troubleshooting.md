@@ -12,15 +12,21 @@ Entry point and cookbook: [../agents.md](../agents.md).
   `unplaced`, `error` and the hints in `next_actions`. The hints after the
   semicolon say why: a side that is more than 70 % full, or parts held by an `edge`,
   `region` or overhang constraint. Give them
-  more room: a larger `outline` (`room.suggested_outline_mm`), a wider
+  more room: a larger `outline` (`room.suggested_outline_mm`; the line
+  gives the `"outline"` entry for constraints.json), a wider
   `region`, a looser `edge` `max_mm`, parts on the other side, or unfix a
-  neighbour.
+  neighbour. On an outline the input supplies (a board's own Edge.Cuts,
+  `--mechanical-from`) the tool keeps the outline and the line numbers the
+  edits instead: parts on the back, the held parts by name (remove a
+  part's `place` or `fixed` entry and the placer moves it), looser entries,
+  and last, where the board's size may change, the `"outline"` entry that
+  replaces the supplied Edge.Cuts with the room's smallest estimate.
   `placed/board-placer.json` has the same `hints` and the `utilization`
   per side. "Full" is the room's measure, `room.utilization`: the movable parts' bodies with spacing over the side's
   usable area, the outline less its edge band, its cutouts and the fixed
   parts' bodies (`the front side is 92 % full (room.utilization 0.923:
   the movable parts' bodies with spacing over its 3080 mm2 usable, ...)`). The outline's advice after
-  the hints says how full a side is only where no hint said it (`try an outline of 118.0 x 107.5 mm (...): the front side
+  the hints says how full a side is only where no hint said it (`try an outline of 118.0 x 107.5 mm (...; in constraints.json: "outline": {"width": 118.0, "height": 107.5}): the front side
   is 1188 mm2 short of 70 %`).
   Before giving up, the placer shrinks the halos and the spacing (down to
   the copper clearance) and retries legalization with the stuck parts
@@ -80,7 +86,12 @@ pairs of items KiCad's DRC lists as unconnected, the verdict's count;
 unjoined; `router_connections_routed` of `router_connections`;
 `open_nets`), the first `open_nets` by name,
 `parts_with_most_pads_cut_off` (per part the pads outside their net's
-largest group of copper, and their nets), `attempts` (how many the
+largest group of copper, and their nets), `open_links` (the first ten
+unconnected items KiCad lists: the net, the two items as KiCad names them
+with their places, and `apart_mm` between those places; a small
+`apart_mm` at a pad is a connection that lacks only its end there, a
+large one a stretch without a way through; the verdict's lines do not
+have this), `attempts` (how many the
 ladder judged, the selected one, what did not run) and `read_next`.
 An attempt's `open` in `attempts.ledger` is the ladder's ranking count:
 the router's unconnected terminals and internal violations plus, where
@@ -91,7 +102,8 @@ that ranks attempts, so it exceeds the verdict's count
 (`attempts.ledger_open` says so in place).
 
 reads what a route or layout run saved (board-router.json, the board it
-wrote, drc.json; a layout's `result/`) and answers, per net the router
+wrote, drc.json; `<run-dir>` is a route's output directory, or a layout's
+output directory or its `result/`: both are taken) and answers, per net the router
 left partial or unreachable (or the one `--net` or `--terminal` names),
 which pads are apart and under which rules. Nothing is routed: the result
 board is lowered as the router lowers a board (any outline the router

@@ -179,16 +179,32 @@ impl KiCadWorkRate {
         Some((work * search.min(slowest), work * slowest))
     }
 
-    /// `wall_seconds` as the log says it.
-    pub fn wall_line(&self, work_seconds: f64, placement: bool) -> Option<String> {
+    /// What a layout says of its budget at its start: that it is a ceiling
+    /// in work and no expected run time, what `wall_seconds` gives for all
+    /// of it, and the wall-clock guard (`guard_seconds`, None when it is
+    /// off) as the figure a caller's timeout is planned from. The trial
+    /// of 2026-12-09 read "expect about 2990 to 5250 s of wall clock" as
+    /// the run's estimate; its layouts took 100 to 1000 s, on 80 to 1380 s
+    /// of work at 1 to 4 threads.
+    pub fn wall_line(
+        &self,
+        work_seconds: f64,
+        placement: bool,
+        guard_seconds: Option<f64>,
+    ) -> Option<String> {
         let (low, high) = self.wall_seconds(work_seconds, placement)?;
         let wall = if (high - low).abs() < 0.5 {
             format!("about {low:.0} s")
         } else {
             format!("about {low:.0} to {high:.0} s")
         };
+        let guard = guard_seconds.map_or_else(String::new, |guard| {
+            format!(
+                "; a stuck run is cut by the wall guard after {guard:.0} s (exit 3): plan a timeout from that, or from status.json's progress"
+            )
+        });
         Some(format!(
-            "a budget of {work_seconds:.0} s of work is the reference machine's {work_seconds:.0} s: expect {wall} of wall clock for all of it on this machine as it measured at the start (load changes the wall clock, not the result)"
+            "the budget is a ceiling of {work_seconds:.0} s of work (the reference machine's seconds, each thread's work counted), not the expected run time: the layout ends when the board is done, and a board that completes early uses a fraction of it. All of the budget, one thread's work at a time, would take {wall} of wall clock on this machine as it measured at the start; threads working side by side shorten that{guard} (load changes the wall clock, not the result)"
         ))
     }
 
@@ -724,10 +740,19 @@ mod tests {
         assert!((low - 1890.0).abs() < 1e-6, "{low}");
         assert!((high - 2250.0).abs() < 1e-6, "{high}");
         assert_eq!(rate.wall_seconds(100.0, false), Some((126.0, 126.0)));
-        let line = rate.wall_line(1500.0, true).unwrap();
+        let line = rate.wall_line(1500.0, true, Some(18000.0)).unwrap();
         assert!(
-            line.contains("expect about 1890 to 2250 s of wall clock"),
+            line.starts_with("the budget is a ceiling of 1500 s of work")
+                && line.contains("not the expected run time")
+                && line.contains("would take about 1890 to 2250 s of wall clock")
+                && line.contains("cut by the wall guard after 18000 s (exit 3)"),
             "{line}"
+        );
+        assert!(
+            !rate
+                .wall_line(1500.0, true, None)
+                .unwrap()
+                .contains("wall guard")
         );
         // A machine faster than the reference: less wall than budget, and
         // beyond the guards' cap the prediction still follows the machine.

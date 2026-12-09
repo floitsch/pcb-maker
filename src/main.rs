@@ -166,6 +166,10 @@ fn dispatch(arguments: Vec<String>) -> u8 {
             },
         };
     }
+    let rest = agent_cli::with_result_directory(&command, rest);
+    let arguments: Vec<String> = std::iter::once(command.clone())
+        .chain(rest.iter().cloned())
+        .collect();
     if let Some(outcome) = agent_cli::run(&command, rest) {
         return match outcome {
             Ok(status) => status.exit_code(),
