@@ -3858,6 +3858,25 @@ fn next_actions(
         }
         if facts.placement_actions.is_empty()
             && !facts.outline_from_input
+            && let Some(fitted) = facts
+                .room
+                .as_ref()
+                .and_then(|room| room.fitted_outline.as_ref())
+        {
+            // The size a placement reached, not the room's estimate.
+            actions.push(if fitted.placed {
+                format!(
+                    "use an outline of {:.1} x {:.1} mm (room.fitted_outline): {}",
+                    fitted.size_mm[0], fitted.size_mm[1], fitted.summary
+                )
+            } else {
+                format!(
+                    "a larger outline alone does not place the parts (room.fitted_outline): {}",
+                    fitted.summary
+                )
+            });
+        } else if facts.placement_actions.is_empty()
+            && !facts.outline_from_input
             && let Some(room) = &facts.room
             && let Some(size) = room.suggested_outline_mm
         {
@@ -6299,7 +6318,24 @@ fn supplied_outline_room_action(facts: &KiCadRunFacts, hints: &str) -> String {
         "looser region, edge, row and keepout entries in constraints.json where they bound the unplaced parts"
             .to_string(),
     );
-    if let Some(room) = &facts.room {
+    if let Some(fitted) = facts
+        .room
+        .as_ref()
+        .and_then(|room| room.fitted_outline.as_ref())
+    {
+        // The size a placement reached, or why none was (room.fitted_outline).
+        edits.push(if fitted.placed {
+            format!(
+                "where the board's size is yours to change, a larger board, which replaces the supplied Edge.Cuts with a rectangle: {} (room.fitted_outline)",
+                fitted.summary
+            )
+        } else {
+            format!(
+                "a larger board is not among them: {} (room.fitted_outline)",
+                fitted.summary
+            )
+        });
+    } else if let Some(room) = &facts.room {
         let larger = [
             room.outline_mm[0].max(room.smallest_outline_mm[0]),
             room.outline_mm[1].max(room.smallest_outline_mm[1]),
@@ -6940,7 +6976,9 @@ pub(crate) fn judge_at(
         // Keep the room estimate without suggesting a replacement outline
         // for supplied Edge.Cuts or unresolved panel membership.
         room: facts.room.clone().map(|mut room| {
-            if facts.boards_mixed().is_some() || facts.outline_from_input {
+            if (facts.boards_mixed().is_some() || facts.outline_from_input)
+                && room.fitted_outline.is_none()
+            {
                 room.suggested_outline_mm = None;
             }
             room
@@ -10349,6 +10387,7 @@ mod tests {
             missing_mm2: [1183.1, 0.0],
             smallest_outline_mm: [37.5, 127.5],
             suggested_outline_mm: None,
+            fitted_outline: None,
             limits: Vec::new(),
         };
         facts.room = Some(room([1.208, 0.0]));
@@ -11189,6 +11228,52 @@ mod tests {
             actions.contains("try an outline of 118.0 x 107.5 mm (room.suggested_outline_mm; now 80.0 x 40.0; in constraints.json: \"outline\": {\"width\": 118.0, \"height\": 107.5}): the front side is 1188 mm2 short of 70 %; the back side is 75 % full, 220 mm2 short of 70 %"),
             "{actions}"
         );
+        // After the search by placing (`room.fitted_outline`) the line
+        // gives the size that placed, not the room's estimate; on an
+        // outline the input supplies it is the last of the numbered edits,
+        // and the size stays in the verdict's room.
+        let fitted = crate::placement_room::KiCadFittedOutline {
+            placed: true,
+            size_mm: [125.0, 62.5],
+            summary: "a placement on 125.0 x 62.5 mm gave every part a place".into(),
+            ..Default::default()
+        };
+        let room = facts.room.as_mut().unwrap();
+        room.suggested_outline_mm = Some(fitted.size_mm);
+        room.fitted_outline = Some(fitted.clone());
+        let actions = judge(&facts).next_actions.join("\n");
+        assert!(
+            actions.contains("use an outline of 125.0 x 62.5 mm (room.fitted_outline): a placement on 125.0 x 62.5 mm gave every part a place"),
+            "{actions}"
+        );
+        assert!(!actions.contains("try an outline of"), "{actions}");
+        facts.outline_from_input = true;
+        let verdict = judge(&facts);
+        let actions = verdict.next_actions.join("\n");
+        assert!(
+            actions.contains("a larger board, which replaces the supplied Edge.Cuts with a rectangle: a placement on 125.0 x 62.5 mm gave every part a place (room.fitted_outline)"),
+            "{actions}"
+        );
+        assert_eq!(
+            verdict.room.unwrap().suggested_outline_mm,
+            Some([125.0, 62.5])
+        );
+        // No size placed: the line says the board's size is not the remedy.
+        let room = facts.room.as_mut().unwrap();
+        room.suggested_outline_mm = None;
+        room.fitted_outline = Some(crate::placement_room::KiCadFittedOutline {
+            placed: false,
+            summary: "no larger outline was tried: the parts without a place (J2) are held".into(),
+            ..fitted
+        });
+        let actions = judge(&facts).next_actions.join("\n");
+        assert!(
+            actions.contains("a larger board is not among them: no larger outline was tried"),
+            "{actions}"
+        );
+        facts.outline_from_input = false;
+        facts.room.as_mut().unwrap().fitted_outline = None;
+        facts.room.as_mut().unwrap().suggested_outline_mm = Some([118.0, 107.5]);
         // Without the hint (an input error's room) the advice says both.
         let room = facts.room.clone().unwrap();
         assert!(

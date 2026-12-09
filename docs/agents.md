@@ -145,7 +145,8 @@ honest result is the verdict with its open connections.
    smaller than its part).
 3. **Parts found no place** (`unplaced`, or `"overfull": true` in the
    place check). Use `place-kicad-board` to iterate: it answers without
-   routing. Levers: a larger `outline` (`room.suggested_outline_mm`),
+   routing. Levers: a larger `outline` (`room.fitted_outline.entry`: the
+   size and corner a placement gave every part a place on),
    parts on the other side (`back`, or `placer.allow_back`), a wider
    `region`, a looser `edge` or `near` limit, fewer `fixed` parts.
 4. **Constraints missed** (`constraints_missed`, with the miss in mm).

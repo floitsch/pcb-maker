@@ -135,8 +135,8 @@ order: this run's actions first; the input's own observations last, each
 starting with `nothing to do (the input's): `, those of one kind folded
 into one line, each in full in `input_observations`; fab-kicad-board's and
 drc-kicad-board's `next:` lines in the same order), `kicad_unconnected_items` and `new_findings_strict` (they decide),
-`constraints_missed`, `unplaced`, `room` (`suggested_outline_mm`: an
-outline that fits), `outputs` (absolute paths), `cut`, `free_dimension`,
+`constraints_missed`, `unplaced`, `room` (`fitted_outline`: the larger
+outline a placement gave every part a place on, with its `entry`), `outputs` (absolute paths), `cut`, `free_dimension`,
 `fab_release`; `custom_rules` (each `.kicad_dru` constraint: `applied`,
 `approximated`, `no_effect`, `unmodelled`, ...), `lengths` (the `length`
 and `skew` rules per net), `narrowed_classes` (classes the narrow-signal step routed below
@@ -169,7 +169,7 @@ route the same nets. For an unplaced part, read `board-placer.json`'s
 `unplaced_parts[].local_diagnosis`. A region's `fixed_region_cover` names
 the held footprints that block every allowed pose on that face. Review
 those holds and the assembly face before retrying. Check
-`room.suggested_outline_mm` when the outline can change. Missed constraints
+`room.fitted_outline` when the outline can change (paste its `entry`). Missed constraints
 report their measured `violation_mm`.
 
 ## constraints.json
