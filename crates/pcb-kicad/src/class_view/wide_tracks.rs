@@ -173,10 +173,13 @@ pub struct KiCadSupplyTrackWidths {
     pub narrow_run_width_mm: Option<f64>,
 }
 
+/// A straight track: its ends and its width.
+type Track = ([f64; 2], [f64; 2], f64);
+
 /// The tracks of one net at its class's width or narrower: the longest
 /// run of them joined end to end (through vias too: ends at one place are
 /// joined), as its length and its narrowest width.
-fn longest_narrow_run(tracks: &[([f64; 2], [f64; 2], f64)]) -> Option<(f64, f64)> {
+fn longest_narrow_run(tracks: &[Track]) -> Option<(f64, f64)> {
     // Ends to a micrometre.
     let key = |point: [f64; 2]| {
         (
@@ -261,7 +264,7 @@ pub(crate) fn supply_track_widths(
         }
     }
     // The straight tracks at the class's width or narrower, per net.
-    let mut narrow: BTreeMap<&str, Vec<([f64; 2], [f64; 2], f64)>> = BTreeMap::new();
+    let mut narrow: BTreeMap<&str, Vec<Track>> = BTreeMap::new();
     for item in board
         .children()
         .iter()
