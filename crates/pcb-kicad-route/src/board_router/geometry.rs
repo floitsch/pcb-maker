@@ -70,7 +70,7 @@ pub fn copper_graphic_shapes(item: &Expr) -> Result<Vec<core::Shape>, String> {
         Some("gr_rect" | "fp_rect") => {
             let (a, b) = (form_xy(item, "start")?, form_xy(item, "end")?);
             let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
-            let filled = !matches!(form_atom(item, "fill", 1), None | Some("none" | "no"));
+            let filled = primitive_filled(item, width);
             // A filled rectangle's edges matter only with a stroke reaching
             // beyond the fill.
             let mut shapes: Vec<_> = if filled && width <= 0.0 {
