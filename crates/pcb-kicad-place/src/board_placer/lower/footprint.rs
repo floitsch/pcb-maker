@@ -22,7 +22,6 @@ pub(super) struct LoweredFootprint {
     pub pad_boxes: Vec<[f64; 4]>,
     pub keepout_box: Option<[f64; 4]>,
     pub mouth: Option<[f64; 2]>,
-    pub perimeter_contact_boxes: Option<Vec<[f64; 4]>>,
 }
 
 /// Lowers one footprint to a part: takes the board's facts from `context`
@@ -186,7 +185,6 @@ pub(super) fn lower_footprint(
         pad_boxes: own_pads,
         keepout_box: footprint_keepout_box(footprint, at)?,
         mouth: connector_mouth(footprint)?,
-        perimeter_contact_boxes: shape.perimeter_contact_boxes,
     })
 }
 
@@ -864,7 +862,6 @@ struct BodyShape {
     hollow: Vec<[f64; 4]>,
     /// Without a courtyard, the body a courtyard would give it.
     courtless: Option<[f64; 4]>,
-    perimeter_contact_boxes: Option<Vec<[f64; 4]>>,
 }
 
 /// A footprint's courtyard pieces, the shape it blocks with where its
@@ -893,17 +890,10 @@ fn body_shape(
     let solid = courtless
         && context.config.tuning.solid_pin_rows
         && !parts.pad_only_hollow
-        && pads_in_pin_rows(parts.pin_centers, contact_row_body(footprint));
-    let perimeter_contact_boxes = (solid
-        && super::perimeter::perimeter_contacts(context, footprint, parts.own_pads))
-    .then(|| {
-        parts
-            .own_pads
-            .iter()
-            .chain(&parts.graphics.own)
-            .copied()
-            .collect()
-    });
+        && pads_in_pin_rows(parts.pin_centers, contact_row_body(footprint))
+        // A footprint that draws the board's outline is the board, not a
+        // body on it: it blocks with its pads.
+        && !super::perimeter::carries_outline(context.pcb, footprint);
     let hollow = hollow_shape(
         context,
         footprint,
@@ -923,7 +913,6 @@ fn body_shape(
         holes_inside: courtyard.1 || (courtless && !solid),
         hollow,
         courtless: courtless_body,
-        perimeter_contact_boxes,
     })
 }
 

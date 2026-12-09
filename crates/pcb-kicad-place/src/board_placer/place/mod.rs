@@ -25,7 +25,6 @@ mod fixed_region_cover;
 mod outline_anchors;
 mod output;
 mod pad_composition;
-mod perimeter_retry;
 mod pieces;
 mod prepare;
 mod rear_retry;
@@ -136,18 +135,6 @@ pub fn place_kicad_board_with_rear_retry(
         skeleton_race.as_ref(),
         seeds,
     );
-    let perimeter_contact_recovery = pieces
-        .is_whole()
-        .then(|| {
-            perimeter_retry::recover(
-                &context,
-                &mut lowered,
-                &mut picked,
-                &placer_config,
-                layout_work_available,
-            )
-        })
-        .flatten();
     let back_side_fit = if pieces.is_whole() {
         alternate_side::fit_stranded_part(&context, &mut pcb, &mut lowered, &mut picked)
     } else {
@@ -181,7 +168,6 @@ pub fn place_kicad_board_with_rear_retry(
         },
     );
     result.signal_anchor_seed = signal_anchor_seed;
-    result.perimeter_contact_recovery = perimeter_contact_recovery;
     write_report(&context, &result)?;
     Ok(result)
 }

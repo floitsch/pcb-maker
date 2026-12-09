@@ -101,7 +101,6 @@ pub struct LoweredPlacement {
     /// `problem.constraints.relations` (board-placer.json's
     /// `length_rules`).
     pub length_rules: Vec<LoweredLengthRule>,
-    pub(crate) perimeter_contact_boxes: Vec<(usize, Vec<[f64; 4]>)>,
 }
 
 /// A net of a `length` rule as the placer holds it (`length_windows`).
@@ -261,7 +260,6 @@ pub(super) struct ProblemBuilder {
     pub source_at: Vec<[f64; 3]>,
     pub locked: Vec<bool>,
     pub footprints: Footprints,
-    pub perimeter_contact_boxes: Vec<(usize, Vec<[f64; 4]>)>,
 }
 
 impl ProblemBuilder {
@@ -290,16 +288,11 @@ impl ProblemBuilder {
             source_at: Vec::new(),
             locked: Vec::new(),
             footprints: Footprints::default(),
-            perimeter_contact_boxes: Vec::new(),
         }
     }
 
     /// Adds a lowered footprint as the next part.
     fn push_footprint(&mut self, lowered: footprint::LoweredFootprint) {
-        if let Some(boxes) = lowered.perimeter_contact_boxes {
-            self.perimeter_contact_boxes
-                .push((self.problem.components.len(), boxes));
-        }
         self.problem.components.push(lowered.component);
         self.problem.poses.push(lowered.pose);
         self.references.push(lowered.reference);
@@ -454,7 +447,6 @@ pub fn lower_placement(
         array_rooms,
         pair_rows: pair_row_parts,
         length_rules,
-        perimeter_contact_boxes: builder.perimeter_contact_boxes,
     })
 }
 

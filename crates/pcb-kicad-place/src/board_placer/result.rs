@@ -323,15 +323,6 @@ pub struct KiCadSignalAnchorSeed {
     pub work_seconds: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct KiCadPerimeterContactRecovery {
-    pub reference: String,
-    pub status: &'static str,
-    pub misplaced_before: usize,
-    pub misplaced_after: usize,
-    pub work_seconds: f64,
-}
-
 /// An outline the tool sized from the parts (`"outline": {}` without a
 /// factor): one size for the project, the same in a place check and in a
 /// layout and at every seed.
@@ -378,8 +369,6 @@ pub struct KiCadBoardPlacerResult {
     /// Initial pose offered to one seed. The reported final pose may differ.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal_anchor_seed: Option<KiCadSignalAnchorSeed>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub perimeter_contact_recovery: Option<KiCadPerimeterContactRecovery>,
     /// How a compact parent and local pad poses were combined, when kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pad_objective_composition: Option<KiCadPadObjectiveComposition>,

@@ -94,7 +94,6 @@ pub(super) fn placement_report(
     );
     KiCadBoardPlacerResult {
         signal_anchor_seed: None,
-        perimeter_contact_recovery: None,
         pad_objective_composition,
         sparse_legalization: placement.sparse_legalization.map(Into::into),
         alternatives,
