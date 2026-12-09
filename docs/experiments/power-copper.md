@@ -219,3 +219,57 @@ or fuse on the board); its supplies are widened as before (82 % of
   it, 1098 mm without). Removed: a multilayer board has its ground plane
   inside.
 - **Three pads of one part as a mark of a power path:** the census above.
+
+## The expansion tier
+
+Route mode on the designers' placements, 46 boards, `run.py --tier
+expansion --jobs 4 --threads 1`, main `a0adbd2e`
+(`build/bin/pcb-maker-main-a0adbd2e`) against this branch
+(`exp-main/`, `exp-mine/`; `exp_diff.py`):
+
+| | unconnected | passes (strict) | new errors (strict) | vias | length mm | work s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| main | 506 | 28 (29) | 4 (0) | 4545 | 110128 | 1124 |
+| branch | 506 | 28 (29) | 4 (0) | 4546 | 110036 | 1124 |
+
+- 45 boards have main's row: unconnected items, KiCad's errors by type,
+  the strict findings, vias, length and pour mode. Every board with a pour
+  of its own keeps its zones and its route.
+- One board has no pour and two layers, bread-modular's noise: it gets
+  `GND on F.Cu, B.Cu`, routes with the pours connecting the pads and still
+  passes (13 vias for 12, 559 mm of track for 652).
+- 28 boards have nets on a power path, 112 nets in all, widened in steps
+  on the emitted copper: no route moves and KiCad finds no error it did
+  not find before. 19 of them on 11 boards keep a signal's width over
+  10 mm and are named in their board's verdict.
+- The census of open causes (`scripts/nightly-causes.py --run`,
+  `causes-main/`, `causes-mine/`) has the same causes on every board;
+  no item is an island of a zone on either side, and the two
+  `pour_apart_before_stitching` items are Miniboard's on both.
+
+## Not verified, not done
+
+- The designer tier, the sweep, the short tier and the schematic tier:
+  the nightly's. Every two-layer layout from a board without zones now
+  routes with ground pours; the night will show what that costs in
+  completions beyond the three trial boards and the one expansion board
+  measured here. Wall clock rose on the two-layer trial boards (aioc 102 s
+  at 3 threads to 303 s at 4, opentendo 381 s at 2 threads to 749 s at 4,
+  on a loaded machine): the pour analyses and the saved fill's checks.
+- smartknob (two layers) does not complete for another reason (tracks
+  through its LEDs' custom pads, the trial's finding 1.1).
+- A FET's drain, a sense resistor's net and a diode's far side are not
+  told as power paths (above); a net on a power path is widened where
+  room is left, never routed wide: a net that needs its width gets it
+  from a net class, and the verdict's line says so.
+- On a two-layer board the ground pours take room from the widening
+  (aioc): the spokes' guard and the pour's passage. Routing the power
+  paths first at their width was not tried; the supplies as a class of
+  twice the width lost on the expansion tier
+  ([supply-widths](supply-widths.md)).
+- The widest step is the median pad's narrower side, above the designers'
+  upper quartile (two thirds of it): taken from the census's bound, not
+  from a judged comparison of steps.
+- The saved fill's comparison no longer tells two drawings of one
+  footprint with the same description at the same place apart.
+- Windows: nothing here was run there.
