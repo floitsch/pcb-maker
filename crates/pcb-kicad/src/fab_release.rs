@@ -707,6 +707,60 @@ fn finding_lines(
     lines
 }
 
+impl KiCadFabDrc {
+    /// The counts in one line, as `drc-kicad-board`, the fab release and its
+    /// verdict say them: the errors that count by type, the unconnected
+    /// items, warnings and cosmetic findings, then apart from them the
+    /// errors that do not count (within one footprint each, the board's
+    /// own).
+    pub fn counts_text(&self) -> String {
+        let errors: usize = self.errors.values().sum();
+        let mut text = format!(
+            "{errors} errors{}, {} unconnected items, {} warnings, {} cosmetic",
+            if self.errors.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " ({})",
+                    self.errors
+                        .iter()
+                        .map(|(kind, count)| format!("{kind} {count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            },
+            self.unconnected_items,
+            self.warnings,
+            self.cosmetic
+        );
+        if !self.footprint_own.is_empty() {
+            text.push_str(&format!(
+                ", {} within one footprint each (not blocking)",
+                self.footprint_own.values().sum::<usize>()
+            ));
+        }
+        if !self.input_own.is_empty() {
+            text.push_str(&format!(
+                ", {} the board's own, not electrical (not blocking)",
+                self.input_own.values().sum::<usize>()
+            ));
+        }
+        text
+    }
+}
+
+/// KiCad's DRC as `drc-kicad-board` and the release gate judge it (one
+/// count for both): `release_gate` for a board checked on its own or
+/// against its input.
+pub fn drc_gate(
+    tally: &crate::verdict::DrcTally,
+    dru: &str,
+    input: Option<&crate::verdict::KiCadInputItems>,
+    alone: bool,
+) -> KiCadFabDrc {
+    release_gate(tally, dru, input, alone)
+}
+
 /// KiCad's DRC as the release gate judges it: the errors that block, and
 /// apart from them a footprint's own findings (a receptacle's pads at its
 /// own locating holes), which no layout changes, and the board's own
@@ -1311,39 +1365,7 @@ pub fn fab_verdict_lines(
     input_given: bool,
 ) -> KiCadFabVerdictLines {
     let drc = &manifest.drc;
-    let errors: usize = drc.errors.values().sum();
-    let counts = format!(
-        "KiCad's DRC: {errors} errors{}, {} unconnected items, {} warnings, {} cosmetic",
-        if drc.errors.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " ({})",
-                drc.errors
-                    .iter()
-                    .map(|(kind, count)| format!("{kind} {count}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        },
-        drc.unconnected_items,
-        drc.warnings,
-        drc.cosmetic
-    ) + &if drc.footprint_own.is_empty() {
-        String::new()
-    } else {
-        format!(
-            ", {} within one footprint each (not blocking)",
-            drc.footprint_own.values().sum::<usize>()
-        )
-    } + &if drc.input_own.is_empty() {
-        String::new()
-    } else {
-        format!(
-            ", {} the board's own, not electrical (not blocking)",
-            drc.input_own.values().sum::<usize>()
-        )
-    };
+    let counts = format!("KiCad's DRC: {}", drc.counts_text());
     let mut actions = Vec::new();
     let reason = if manifest.released {
         if drc.findings_allowed {

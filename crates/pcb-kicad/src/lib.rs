@@ -206,7 +206,7 @@ pub use designer_pours::{
 pub use fab_export::{KiCadFabExport, export_kicad_fab};
 pub use fab_release::{
     KiCadFabDrc, KiCadFabErc, KiCadFabFile, KiCadFabOptions, KiCadFabProfile, KiCadFabRelease,
-    KiCadFabVerdictLines, fab_kicad_board, fab_status, fab_verdict_lines,
+    KiCadFabVerdictLines, drc_gate, fab_kicad_board, fab_status, fab_verdict_lines,
 };
 pub use fill_handoff::{
     FillConnectivityProof, FillDrcCounts, FillHandoff, FillPublication, HatchedNeckRepair,

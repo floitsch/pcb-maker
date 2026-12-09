@@ -13,8 +13,13 @@ pcb-maker drc-kicad-board <project-dir> <board-id> <report.json> [--no-refill] [
 runs KiCad's DRC on the board and its rules (`.kicad_pro`, `.kicad_dru`;
 no schematic parity), zones refilled unless `--no-refill`, through the DRC
 cache ([machine.md](machine.md)), and writes KiCad's report (every severity) to
-`<report.json>`. One line on stdout counts errors by type, unconnected
-items, warnings and cosmetic findings, and the cache's calls and hits.
+`<report.json>`. One line on stdout counts the errors that count by type,
+unconnected items, warnings and cosmetic findings, then the errors that do
+not count (`8 within one footprint each (not blocking)`, the board's own),
+and the cache's calls and hits: the counts `fab-kicad-board` prints for the
+same board, and a layout's verdict (`new_findings_strict` beside
+`footprint_findings` and `input_findings`). KiCad's report file keeps every
+finding.
 Use `--no-refill` to check the copper actually saved in the PCB.
 For layouts, `fill_publication` in the verdict records whether the
 verified fill was saved. An unfilled board can show extra opens in a
@@ -23,7 +28,7 @@ stored-copper check. To check schematic parity as well, run
 the directory containing its matching schematic and project settings.
 Exit 0 when no error counts (warnings, excluded and cosmetic findings do
 not, nor a footprint's own findings and the board's own edge clearances,
-mask bridges and courtyards with no track or via in them: [verdict.md](verdict.md), "The input's own findings"; `--input <project-dir>`: the input is that
+mask bridges and courtyards with no track or via in them: [verdict.md](verdict.md), "The input's own findings"; an outline that is no closed shape, `invalid_outline`, always counts, also where a footprint draws it; `--input <project-dir>`: the input is that
 project's board, and only the parts still where it has them, and its zones
 and graphics, are the input's) and no item is unconnected, 1 otherwise, 2 for a missing project or
 board, 4 when KiCad fails. After the count, `next:` lines (the short

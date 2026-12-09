@@ -2528,22 +2528,6 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     }
     let tally = pcb_kicad::tally_drc(&value);
     let cache = pcb_kicad::drc_cache_counts();
-    let errors: Vec<String> = tally
-        .errors
-        .iter()
-        .map(|(kind, count)| format!("{kind} {count}"))
-        .collect();
-    println!(
-        "drc: {} errors ({}), {} unconnected items, {} warnings, {} cosmetic; drc_cache: {{calls {}, hits {}}}; report {}",
-        tally.errors.values().sum::<usize>(),
-        errors.join(", "),
-        tally.unconnected,
-        tally.warnings,
-        tally.cosmetic,
-        cache.calls,
-        cache.hits,
-        path_text(&report)
-    );
     // The project's rules the router does not keep: KiCad checks them, so
     // their findings are for the designer (board-router.json's rules has
     // every rule read).
@@ -2569,31 +2553,29 @@ fn drc(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             error.lines().next().unwrap_or("")
         );
     }
-    let apart = |which: pcb_kicad::Apart| -> Vec<&pcb_kicad::DrcFinding> {
-        tally
-            .findings
-            .iter()
-            .filter(|finding| {
-                pcb_kicad::unreferenced_apart(finding, input.as_ref().ok()) == Some(which)
-            })
-            .collect()
-    };
-    let own = apart(pcb_kicad::Apart::Footprint);
-    let board_own = apart(pcb_kicad::Apart::Input);
+    // One count with the fab release and a layout's verdict (the errors
+    // that count, the ones set apart named after them): "8 errors
+    // (hole_clearance 8)" beside exit 0 here and "0 errors ... 8 within
+    // one footprint each" at the release were two counts of one board.
     let dru = path_text(&Path::new(source).join(format!("{board_id}.kicad_dru")));
+    let gate = pcb_kicad::drc_gate(&tally, &dru, input.as_ref().ok(), input_project.is_none());
+    println!(
+        "drc: {}; drc_cache: {{calls {}, hits {}}}; report {}",
+        gate.counts_text(),
+        cache.calls,
+        cache.hits,
+        path_text(&report)
+    );
     // The order of a verdict's next_actions: what to act on first, the
     // input's own observations (the footprints' and the board's own
     // findings, which do not fail the check) last, tagged.
-    let observations: Vec<String> = pcb_kicad::footprint_findings_note(&own, &dru)
-        .into_iter()
-        .chain(pcb_kicad::input_findings_note(
-            &board_own,
-            &dru,
-            input_project.is_none(),
-        ))
+    let observations: Vec<String> = gate
+        .footprint_note
+        .iter()
+        .chain(gate.input_note.iter())
+        .cloned()
         .collect();
-    let failed =
-        tally.errors.values().sum::<usize>() > own.len() + board_own.len() || tally.unconnected > 0;
+    let failed = !gate.clean;
     let mut actions = Vec::new();
     actions.extend(pcb_kicad::unassigned_mask_action(&tally.findings));
     actions.extend(tally.unassigned_fill_action());

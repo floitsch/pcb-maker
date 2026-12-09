@@ -273,7 +273,7 @@ pcb-maker fab-kicad-board out/result main release --profile jlcpcb --input work
 ```
 
 ```
-drc: 0 errors (), 0 unconnected items, 0 warnings, 82 cosmetic; ...
+drc: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic; ...
 erc: 42 errors, 0 warnings (counted, not blocking)
 verdict: complete (exit 0): released: 24 files, main-gerbers.zip; KiCad's DRC: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic
 ```
