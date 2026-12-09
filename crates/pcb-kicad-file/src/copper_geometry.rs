@@ -490,6 +490,28 @@ pub fn custom_pad_local_geometry(pad: &Expr) -> Result<ObstacleGeometry, String>
     custom_pad_geometry(pad, [0.0, 0.0], 0.0, anchor)
 }
 
+/// Whether KiCad fills a shape (a custom pad's primitive, a graphic on
+/// copper). A file of KiCad 6 or later says so (`(fill yes)`, `solid`;
+/// `no`, `none`). An older one has no `fill` form, and KiCad's reader
+/// decides (PCB_IO_KICAD_SEXPR_PARSER::parsePCB_SHAPE): a polygon was
+/// always filled, a rectangle or a circle is filled when its stroke has no
+/// width. A footprint library from KiCad 5 keeps that form for as long as
+/// nobody saves it again, and a board built from it carries it (smartknob's
+/// SK6812 LEDs: pads 1 and 4 are a 1 x 0.55 mm anchor and a 0.55 x 1.2 mm
+/// `gr_poly` with `(width 0)` and no fill; the polygon was read as no
+/// copper at all and tracks of other nets ran across it).
+pub fn primitive_filled(shape: &Expr, stroke_width: f64) -> bool {
+    match form_atom(shape, "fill", 1) {
+        Some("no" | "none") => false,
+        Some(_) => true,
+        None => match shape.head() {
+            Some("gr_poly" | "fp_poly") => true,
+            Some("gr_rect" | "fp_rect" | "gr_circle" | "fp_circle") => stroke_width <= 0.0,
+            _ => false,
+        },
+    }
+}
+
 fn custom_pad_geometry(
     pad: &Expr,
     center: [f64; 2],
@@ -507,7 +529,7 @@ fn custom_pad_geometry(
             .or_else(|| form_f64(primitive, "width", 1).ok())
             .unwrap_or(0.0)
             .max(0.0);
-        let filled = !matches!(form_atom(primitive, "fill", 1), None | Some("no" | "none"));
+        let filled = primitive_filled(primitive, width);
         let local_point = |point: &Expr, label: &str| -> Result<[f64; 2], String> {
             let local = [
                 expression_coordinate(point, 1, label)?,
@@ -852,6 +874,116 @@ mod tests {
         assert!(!geometry.contains([9.0, 20.7], 0.0));
         assert_eq!(geometry.aabb().minimum, [9.35, 19.25]);
         assert_eq!(geometry.aabb().maximum, [10.5, 20.75]);
+    }
+
+    /// Pad 1 of smartknob's SK6812-SIDE-A (a KiCad 5 library footprint, as
+    /// the board carries it): the polygon has no `fill` form.
+    const SK6812_PAD_1: &str = r#"(pad 1 smd custom
+        (at 0 0 ANGLE)
+        (size 1 0.55)
+        (layers F.Cu F.Paste F.Mask)
+        (zone_connect 0)
+        (options (clearance outline) (anchor rect))
+        (primitives
+          (gr_poly
+            (pts (xy -0.05 -0.525) (xy 0.5 -0.525) (xy 0.5 0.675) (xy -0.05 0.675))
+            (width 0))))"#;
+
+    #[test]
+    fn an_old_custom_pads_polygon_without_a_fill_form_is_copper() {
+        let pad = parse(&SK6812_PAD_1.replace("ANGLE", "0")).unwrap();
+        let lowered = lower_pad(&pad, [100.0, 50.0, 0.0]).unwrap();
+        assert_eq!(lowered.center, [100.0, 50.0]);
+        // The anchor, 1 x 0.55 mm.
+        assert!(lowered.geometry.contains([99.55, 50.0], 0.0));
+        // The polygon beyond the anchor: 0.55 mm wide, from 0.525 above the
+        // centre to 0.675 below it.
+        assert!(lowered.geometry.contains([100.3, 50.6], 0.0));
+        assert!(lowered.geometry.contains([100.3, 49.5], 0.0));
+        assert!(!lowered.geometry.contains([100.3, 49.4], 0.0));
+        assert!(!lowered.geometry.contains([99.7, 50.6], 0.0));
+        let bounds = lowered.geometry.aabb();
+        assert_eq!(bounds.minimum, [99.5, 49.475]);
+        assert_eq!(bounds.maximum, [100.5, 50.675]);
+        // A track of another net across the polygon meets the pad.
+        assert!(
+            lowered
+                .geometry
+                .intersects_segment([99.0, 50.6], [101.0, 50.6], 0.1)
+        );
+    }
+
+    #[test]
+    fn an_old_custom_pads_polygon_turns_with_the_footprint() {
+        // D8 of the trial's board: the footprint at 180 degrees, the pad's
+        // angle absolute as a board file has it.
+        let pad = parse(&SK6812_PAD_1.replace("ANGLE", "180")).unwrap();
+        let lowered = lower_pad(&pad, [135.89, 85.09, 180.0]).unwrap();
+        assert!(lowered.geometry.contains([135.59, 84.49], 0.0));
+        assert!(!lowered.geometry.contains([136.19, 85.69], 0.0));
+        let bounds = lowered.geometry.aabb();
+        assert!((bounds.minimum[1] - (85.09 - 0.675)).abs() < 1.0e-9);
+        assert!((bounds.maximum[1] - (85.09 + 0.525)).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn fill_of_shapes_without_a_fill_form_is_kicads_old_rule() {
+        let filled = |text: &str, width: f64| primitive_filled(&parse(text).unwrap(), width);
+        assert!(filled(
+            "(gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1))",
+            0.1
+        ));
+        assert!(filled("(gr_rect (start 0 0) (end 1 1) (width 0))", 0.0));
+        assert!(!filled("(gr_rect (start 0 0) (end 1 1) (width 0.1))", 0.1));
+        assert!(filled("(gr_circle (center 0 0) (end 1 0) (width 0))", 0.0));
+        assert!(!filled("(gr_line (start 0 0) (end 1 1) (width 0))", 0.0));
+        // A newer file says it.
+        assert!(!filled(
+            "(gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1) (fill no))",
+            0.1
+        ));
+        assert!(!filled(
+            "(gr_rect (start 0 0) (end 1 1) (width 0) (fill none))",
+            0.0
+        ));
+        assert!(filled(
+            "(gr_rect (start 0 0) (end 1 1) (width 0.1) (fill yes))",
+            0.1
+        ));
+        assert!(filled(
+            "(gr_rect (start 0 0) (end 1 1) (width 0.1) (fill solid))",
+            0.1
+        ));
+    }
+
+    #[test]
+    fn an_old_custom_pads_rectangle_without_a_stroke_is_copper() {
+        let pad = parse(
+            r#"(pad 1 smd custom (at 0 0) (size 0.4 0.4) (layers F.Cu)
+                (options (clearance outline) (anchor rect))
+                (primitives (gr_rect (start -1 -0.5) (end 1 0.5) (width 0))))"#,
+        )
+        .unwrap();
+        let lowered = lower_pad(&pad, [10.0, 20.0, 0.0]).unwrap();
+        assert!(lowered.geometry.contains([10.8, 20.4], 0.0));
+        assert!(!lowered.geometry.contains([11.1, 20.0], 0.0));
+    }
+
+    #[test]
+    fn a_custom_pads_circle_anchor_is_covered_by_its_square() {
+        // KiCad's anchor is a circle of the size's x; the model keeps the
+        // rectangle of the size, which holds it (never less copper than
+        // KiCad's).
+        let pad = parse(
+            r#"(pad 1 smd custom (at 0 0) (size 1 1) (layers F.Cu)
+                (options (clearance outline) (anchor circle))
+                (primitives (gr_line (start 0 0) (end 2 0) (width 0.2))))"#,
+        )
+        .unwrap();
+        let lowered = lower_pad(&pad, [10.0, 20.0, 0.0]).unwrap();
+        assert!(lowered.geometry.contains([9.55, 20.0], 0.0));
+        assert!(lowered.geometry.contains([9.55, 19.55], 0.0));
+        assert!(lowered.geometry.contains([11.9, 20.05], 0.0));
     }
 
     #[test]

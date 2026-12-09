@@ -229,7 +229,16 @@ input's and the others the run's (`1 of them lie between parts kept where
 the input has them (HC1: fixed) ...; the other 3: move those nets' parts
 apart`), and route mode, which keeps every part, says that
 none is the route's to move: a finding with a track or via of the route
-is the router's, one between the input's parts alone the input's. `next_actions` names them and
+is the router's, one between the input's parts alone the input's. A
+`clearance` or `shorting_items` finding of a track or via against a pad
+is said as what it is (`each is a track or via against a pad (D6:1,
+D8:1): ... a limit of the tool, not of the placement`): the router keeps
+its own copper clear of every pad as it reads it, so KiCad reads copper
+or a rule there that the router's model lacks. No constraint cures it and
+no part has to move; look at the pad in KiCad and report the board. A
+project's rules the router does not keep have a next action of their own
+(`rules.unmodelled` in the result's `board-router.json`, a key only a
+project with such rules has). `next_actions` names them and
 how KiCad's own DRC accepts them, for the board's `.kicad_dru` (checked
 with kicad-cli 10): an edge clearance of
 footprints, `(rule "input edge_clearance" (constraint edge_clearance (min

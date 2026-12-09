@@ -131,6 +131,34 @@ plated through-hole pad is copper on every layer. Net-tie pads stay
 terminals of their own nets and the bridge is copper of no net carved
 around them (`carve_net_tie`).
 
+### Pad copper
+
+`copper_geometry::lower_pad` (`pcb-kicad-file`) gives each pad's copper in
+board coordinates, turned by the pad's absolute angle and shifted by its
+drill offset: a rectangle, a circle, an oval as a capsule, a rounded
+rectangle with its arcs and its chamfered corners (`roundrect_pad`), a
+trapezoid as its four corners. A custom pad is its anchor and every
+primitive (polygons, with arcs flattened; lines, arcs, rectangles and
+circles with their stroke widths), exact shapes in one obstacle, never
+a bounding box; the pad editor's number box (`gr_bbox`) is no copper. Whether a
+primitive is filled is the file's `fill` form, and without one KiCad's rule
+for old files (`primitive_filled`): a polygon is filled, a rectangle or a
+circle when its stroke has no width. A library footprint last saved by
+KiCad 5 has no `fill` forms, and until 2026-12-09 its polygons were read
+as no copper: smartknob's SK6812 LEDs (a 1 x 0.55 mm anchor and a
+0.55 x 1.2 mm polygon per end pad) got tracks of other nets across them,
+8 shorts and 8 mask bridges in a layout that the fab gate refused. Of the
+109 task boards and the 7 trial boards, 58 have custom pads (711
+footprints, 2958 pads) and only smartknob had such primitives. An anchor
+drawn as a circle is taken as the rectangle of the pad's size, which
+holds it (27 of those boards, 1288 pads). A track connects to a custom pad
+at its anchor (`Terminal::contact`); the primitives are the pad's copper
+for every other net's clearance. The pad's own clearance, or its
+footprint's, replaces the class's (`local_clearance::pad_clearance`), and
+its `zone_connect`, or its footprint's, decides how a pour joins it. The
+placer takes a custom pad's box from the primitives' points whatever
+their fill (`footprint_bodies::custom_pad_points`).
+
 ### KiCad's connectivity
 
 Terminals are the items KiCad counts, so the router's unconnected count

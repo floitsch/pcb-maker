@@ -5557,10 +5557,17 @@ fn finding_action(
             what.push(format!("first: {}", items.join("; ")));
         }
     }
+    let at_pads = routed_copper_at_pads(findings);
+    let between_nets_step = match &at_pads {
+        Some((at, limit)) if *at >= count => limit.clone(),
+        Some((at, limit)) => format!(
+            "{limit}; the other {}: move those nets' parts apart ({UNKEPT_RULES})",
+            count.saturating_sub(*at)
+        ),
+        None => format!("move those nets' parts apart ({UNKEPT_RULES})"),
+    };
     let step = match kind {
-        "clearance" | "shorting_items" => {
-            "move those nets' parts apart, or check whether the rule is one the router does not keep (rules.unmodelled and rules.custom_rules in board-router.json)"
-        }
+        "clearance" | "shorting_items" => between_nets_step.as_str(),
         "hole_clearance" | "hole_to_hole" => {
             "move the parts apart; the project's min_hole_clearance and min_hole_to_hole (Board Setup) set the rule"
         }
@@ -5617,8 +5624,10 @@ fn finding_action(
             "route mode keeps every part where the input has it, so none is the route's to move: a finding with a track or via of this route is the router's ({}), one between the input's parts alone is the input's (move a part in the input, or lay the board out with layout-kicad-board; the input as --reference, route mode's default, makes it pre-existing)",
             if kind.starts_with("hole") {
                 "the project's min_hole_clearance and min_hole_to_hole (Board Setup) set the rule"
+            } else if let Some((_, limit)) = &at_pads {
+                limit.as_str()
             } else {
-                "check whether the rule is one the router does not keep: rules.unmodelled and rules.custom_rules in board-router.json"
+                UNKEPT_RULES
             }
         ),
         (None, _) if ELECTRICAL_KINDS.contains(&kind) && !board_items_only(findings).is_empty() => {
@@ -5640,6 +5649,77 @@ fn finding_action(
     } else {
         format!("{kind} {count} ({}): {step}", what.join("; "))
     }
+}
+
+/// Where a project's rules that the router does not keep are said: the
+/// keys exist only for a project that has such rules (they were named as
+/// the place to look on a project without any: trial 2026-12-09's
+/// smartknob, whose board-router.json has neither).
+const UNKEPT_RULES: &str = "a project rule the router does not keep is named in a next action of its own, from rules.unmodelled in the result's board-router.json; a project without such a rule has neither";
+
+/// The findings among `findings` that are a track or via against a pad
+/// (KiCad's "Track [+5V] on F.Cu, length 1.6000 mm" and "Pad 1
+/// [Net-(D7-DOUT)] of D8 on F.Cu"): how many, and what is true of them.
+/// The router keeps its own copper clear of every pad, so such a finding
+/// is copper or a rule KiCad reads and the router's model lacks, which no
+/// move of a part cures ("move those nets' parts apart" was the advice
+/// for smartknob's LEDs, parts held in place, whose custom pads' polygons
+/// the router did not read). `None` without any.
+fn routed_copper_at_pads(findings: &[&DrcFinding]) -> Option<(usize, String)> {
+    let mut pads: Vec<String> = Vec::new();
+    let mut at = 0;
+    for finding in findings {
+        let [a, b] = finding.item_descriptions.as_slice() else {
+            continue;
+        };
+        let routed = |item: &str| item.starts_with("Track ") || item.starts_with("Via ");
+        let pad = match (routed(a), routed(b)) {
+            (true, false) => b,
+            (false, true) => a,
+            _ => continue,
+        };
+        let Some(label) = pad_label(pad) else {
+            continue;
+        };
+        at += 1;
+        if !pads.contains(&label) {
+            pads.push(label);
+        }
+    }
+    if at == 0 {
+        return None;
+    }
+    pads.sort_by(|a, b| crate::canonical_order::natural_cmp(a, b));
+    let more = pads.len().saturating_sub(6);
+    pads.truncate(6);
+    let mut named = pads.join(", ");
+    if more > 0 {
+        named.push_str(&format!(", {more} more"));
+    }
+    let which = match (at, findings.len()) {
+        (1, 1) => "it is".to_string(),
+        (at, all) if at == all => "each is".to_string(),
+        (at, _) => format!("{at} of them are"),
+    };
+    Some((
+        at,
+        format!(
+            "{which} a track or via against a pad ({named}): the router keeps its own copper clear of every pad as it reads the pad's shape and of every rule it keeps, so KiCad reads copper or a rule there that the router's model lacks. That is a limit of the tool, not of the placement: no constraint cures it and no part has to move, a held one least of all. Open the pad in KiCad to see what it is made of (a custom pad's primitives, a rule of its footprint) and report the board with its drc.json; {UNKEPT_RULES}"
+        ),
+    ))
+}
+
+/// A pad of KiCad's report as `D8:1`, from "Pad 1 [Net-(D7-DOUT)] of D8 on
+/// F.Cu" or "PTH pad P1 [eth2_ct] of J11"; `None` for any other item.
+fn pad_label(item: &str) -> Option<String> {
+    let reference = footprint_of(item)?;
+    let head = &item[..item.find('[').unwrap_or(item.len())];
+    let mut words = head.split_whitespace();
+    words
+        .by_ref()
+        .find(|word| word.eq_ignore_ascii_case("pad"))?;
+    let number = words.next()?;
+    Some(format!("{reference}:{number}"))
 }
 
 /// The items of findings whose every item is a zone or a copper graphic
@@ -9801,6 +9881,77 @@ mod tests {
         );
     }
 
+    /// A track of the run across a pad is the router's doing, a limit of
+    /// its model: the action names the pads and does not send the user to
+    /// move parts or to fields the report does not have (trial
+    /// 2026-12-09's smartknob: "move those nets' parts apart, or check ...
+    /// rules.unmodelled and rules.custom_rules in board-router.json" for
+    /// held LEDs on a project without custom rules).
+    #[test]
+    fn a_track_across_a_pad_is_said_to_be_the_models_limit() {
+        let short = |pad: &str, pad_net: &str, track_first: bool| {
+            let mut items = vec![
+                format!("Pad {pad} on F.Cu"),
+                "Track [+5V] on F.Cu, length 1.6000 mm".to_string(),
+            ];
+            if track_first {
+                items.reverse();
+            }
+            DrcFinding {
+                kind: "shorting_items".into(),
+                description: format!("Items shorting two nets (nets {pad_net} and +5V)"),
+                nets: if track_first {
+                    vec!["+5V".into(), pad_net.into()]
+                } else {
+                    vec![pad_net.into(), "+5V".into()]
+                },
+                item_descriptions: items,
+                ..Default::default()
+            }
+        };
+        let d8 = short("1 [Net-(D7-DOUT)] of D8", "Net-(D7-DOUT)", false);
+        let d6 = short("1 [Net-(D5-DOUT)] of D6", "Net-(D5-DOUT)", true);
+        let action = finding_action("shorting_items", 2, &[&d8, &d6], KeptParts::Unknown);
+        assert!(
+            action.contains("each is a track or via against a pad (D6:1, D8:1)")
+                && action.contains("a limit of the tool, not of the placement")
+                && action.contains("no part has to move")
+                && !action.contains("parts apart")
+                && !action.contains("custom_rules"),
+            "{action}"
+        );
+        // Beside a finding between two pads, which is the placement's.
+        let pads = DrcFinding {
+            kind: "shorting_items".into(),
+            nets: vec!["GND".into(), "VCC".into()],
+            item_descriptions: vec![
+                "Pad 1 [GND] of C1 on F.Cu".into(),
+                "Pad 2 [VCC] of C2 on F.Cu".into(),
+            ],
+            ..Default::default()
+        };
+        let action = finding_action("shorting_items", 2, &[&d8, &pads], KeptParts::Unknown);
+        assert!(
+            action.contains("1 of them are a track or via against a pad (D8:1)")
+                && action.contains("; the other 1: move those nets' parts apart"),
+            "{action}"
+        );
+        // Route mode: the same words in place of the fields.
+        let action = finding_action("shorting_items", 1, &[&d8], KeptParts::RouteMode);
+        assert!(
+            action.contains("route mode keeps every part")
+                && action.contains("it is a track or via against a pad (D8:1)")
+                && !action.contains("custom_rules"),
+            "{action}"
+        );
+        assert_eq!(
+            pad_label("PTH pad P1 [eth2_ct] of J11").as_deref(),
+            Some("J11:P1")
+        );
+        assert_eq!(pad_label("Track [GND] on F.Cu"), None);
+        assert_eq!(pad_label("Zone [GND] on F.Cu, priority 0"), None);
+    }
+
     /// A `diff_pair_*` finding's action says what became of the pairs:
     /// with `diff_pairs` off (a layout's default) the setting that couples
     /// them; on, the counts and why the links fell back (trial 5's
@@ -10449,7 +10600,7 @@ mod tests {
             "{actions}"
         );
         assert!(
-            actions.contains("clearance 2 (netclass 'Default' clearance 0.2000 mm; actual 0.1500 mm; nets /SDA and GND (2)): route mode keeps every part where the input has it, so none is the route's to move: a finding with a track or via of this route is the router's (check whether the rule is one the router does not keep: rules.unmodelled and rules.custom_rules in board-router.json)"),
+            actions.contains("clearance 2 (netclass 'Default' clearance 0.2000 mm; actual 0.1500 mm; nets /SDA and GND (2)): route mode keeps every part where the input has it, so none is the route's to move: a finding with a track or via of this route is the router's (each is a track or via against a pad (U1:1, U1:2): the router keeps its own copper clear of every pad as it reads the pad's shape and of every rule it keeps, so KiCad reads copper or a rule there that the router's model lacks."),
             "{actions}"
         );
         // The router counted no starved pad: the type's own action says

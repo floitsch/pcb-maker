@@ -45,12 +45,14 @@ pub struct KiCadProjectRulesReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_rules_error: Option<String>,
     /// Every constraint of every custom rule and what the router made of
-    /// it (`dru::KiCadCustomRuleReport::status`).
+    /// it (`dru::KiCadCustomRuleReport::status`). Absent without custom
+    /// rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub custom_rules: Vec<KiCadCustomRuleReport>,
     /// The project's routing rules the router does not keep, one line
     /// each; KiCad still checks them, so their findings are left to the
-    /// designer (the verdict's next_actions name them).
+    /// designer (the verdict's next_actions name them). Absent when the
+    /// project has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmodelled: Vec<String>,
     /// The board's minimum track width and clearance, with where each
