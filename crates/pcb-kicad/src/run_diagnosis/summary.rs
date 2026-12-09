@@ -40,6 +40,39 @@ fn cut_off_by_part(nets: &[KiCadNetDiagnosis]) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The open links a summary lists before it counts the others.
+const LINKS: usize = 10;
+
+/// Each unconnected item KiCad lists on the nets inspected: its net, its
+/// two items as KiCad names them with their places, and the distance
+/// between those places. What a verdict's line does not have: whether a
+/// connection lacks its last millimetre at a pad (a track that ends on
+/// another layer under it) or a whole stretch of the board (trial
+/// 2026-12-09: on a board with one open net the summary repeated the
+/// verdict's net and part).
+fn open_links(nets: &[KiCadNetDiagnosis]) -> Vec<serde_json::Value> {
+    nets.iter()
+        .flat_map(|net| {
+            net.native_pairs
+                .iter()
+                .flatten()
+                .filter(|pair| pair.items.len() == 2)
+                .map(move |pair| {
+                    let (a, b) = (&pair.items[0], &pair.items[1]);
+                    let gap = ((a.at[0] - b.at[0]).powi(2) + (a.at[1] - b.at[1]).powi(2)).sqrt();
+                    serde_json::json!({
+                        "net": net.net,
+                        "from": a.description,
+                        "from_at": a.at,
+                        "to": b.description,
+                        "to_at": b.at,
+                        "apart_mm": (gap * 100.0).round() / 100.0,
+                    })
+                })
+        })
+        .collect()
+}
+
 /// The report's `summary`, in the order it is read.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct KiCadRunSummary {
@@ -52,8 +85,19 @@ pub struct KiCadRunSummary {
     pub open_nets: Vec<String>,
     pub open_nets_not_named: usize,
     pub parts_with_most_pads_cut_off: Vec<serde_json::Value>,
+    /// The first unconnected items KiCad lists (`open_links`): net, the two
+    /// items with their places and `apart_mm` between those places; and
+    /// how many more there are. Empty without KiCad's report.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open_links: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub open_links_not_listed: usize,
     pub attempts: KiCadRunSummaryAttempts,
     pub read_next: Vec<&'static str>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The open counts, each under a name that says its unit (`units` in
@@ -96,6 +140,9 @@ pub(super) fn summarize(
         .map(|net| net.net.as_str())
         .collect();
     let selected = &attempts["selected"];
+    let mut links = open_links(nets);
+    let links_not_listed = links.len().saturating_sub(LINKS);
+    links.truncate(LINKS);
     KiCadRunSummary {
         verdict: run["verdict"].clone(),
         counts: KiCadRunSummaryCounts {
@@ -111,6 +158,8 @@ pub(super) fn summarize(
         open_nets: open.iter().take(NAMED).map(|net| net.to_string()).collect(),
         open_nets_not_named: open.len().saturating_sub(NAMED),
         parts_with_most_pads_cut_off: cut_off_by_part(nets),
+        open_links: links,
+        open_links_not_listed: links_not_listed,
         attempts: KiCadRunSummaryAttempts {
             judged: attempts["ledger"].as_array().map(Vec::len),
             selected: selected["name"].clone(),
@@ -122,6 +171,7 @@ pub(super) fn summarize(
             cut: attempts["cut"].clone(),
         },
         read_next: vec![
+            "open_links[]: each unconnected item KiCad lists, its two items and apart_mm between their places: a small apart_mm at a pad is a connection that lacks only its end there (on another layer, or stopped short of the pad), a large one a stretch of the board without a way through (hot_spots[] between the two places)",
             "nets[]: one entry per net inspected (open_at, components, native_pairs, rules, dead_pads, hot_spots_near); --net <net> or --terminal <REF:PAD> gives one net alone",
             "hot_spots[]: where nets fought for room; nearest_open_item_mm tells whether a connection is missing there",
             "attempts.ledger[]: every attempt the ladder judged",

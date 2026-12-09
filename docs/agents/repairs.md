@@ -4,6 +4,13 @@ Answers: which verified, additive repairs exist for a board that is routed but h
 
 Entry point and cookbook: [../agents.md](../agents.md).
 
+**Which directory.** Every repair command, and `drc-kicad-board`,
+`score-kicad-board` and `fab-kicad-board`, read the routed project: the
+directory that holds `<board-id>.kicad_pcb`, which is a layout's
+`<out-dir>/result` or a route's `<out-dir>`. A layout's `<out-dir>` itself
+is taken as its `result/` (a `note:` on stderr says so).
+`inspect-routing-run` takes either.
+
 ## Retry an open plane pad with protected escapes
 
 When a dense footprint has a surface pad still open to a copper plane,
