@@ -51,7 +51,7 @@ pub use mechanical_parts::{
     KiCadMechanicalMetadataUuid, KiCadMechanicalPlatedDrill,
 };
 pub use parity::KiCadImportParity;
-pub use project_board::KiCadProjectBoardFootprints;
+pub use project_board::{KiCadOutlineCandidate, KiCadProjectBoardFootprints};
 pub use source_findings::{
     KiCadImportFootprintEvidence, KiCadImportFootprintFinding, KiCadImportFootprintItem,
 };
@@ -85,6 +85,11 @@ pub struct KiCadNetlistImport {
     /// parts use the libraries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footprints_from_project_board: Option<KiCadProjectBoardFootprints>,
+    /// Without `--mechanical-from` and `--outline-from`: the project's own
+    /// board has an outline of this extent, and `--outline-from <board>`
+    /// keeps it (also on stderr). The import does not take it by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline_from_candidate: Option<KiCadOutlineCandidate>,
     /// Footprints not in the library the schematic names, taken from
     /// another library, under KiCad 9's name, under KiCad 10's (a vendor
     /// prefix: `Texas_DSG0008A_WSON-8-...`) or from an add-on library under
@@ -123,7 +128,8 @@ pub struct KiCadNetlistImport {
     pub relocated_libraries: Vec<String>,
     /// The board's copper layers and where the count came from: `--layers`,
     /// else `--stackup-from`, the mechanical board, the footprint donor,
-    /// or the default of 2.
+    /// the project's own board (`<schematic>.kicad_pcb` beside the
+    /// schematic), or the default of 2.
     pub copper_layers: usize,
     pub copper_layers_from: String,
     /// Explicit fabrication stack transferred from a source board.
@@ -410,6 +416,16 @@ pub fn import_kicad_netlist_with_options(
     board_id: &str,
     options: KiCadNetlistImportOptions<'_>,
 ) -> Result<KiCadNetlistImport, String> {
+    import_with_options(input, output, board_id, options)
+        .map_err(|error| mechanical::named_for(error, options.outline_from.is_some()))
+}
+
+fn import_with_options(
+    input: &Path,
+    output: &Path,
+    board_id: &str,
+    options: KiCadNetlistImportOptions<'_>,
+) -> Result<KiCadNetlistImport, String> {
     check_board_id(board_id)?;
     let board_path = output.join(format!("{board_id}.kicad_pcb"));
     if options.mechanical_from.is_some() && options.outline_from.is_some() {
@@ -445,6 +461,12 @@ pub fn import_kicad_netlist_with_options(
         .footprints_from
         .map(crate::board_footprints::BoardFootprints::read)
         .transpose()?;
+    // The project's own board, for what the command line leaves open: the
+    // layer count, and the outline to offer.
+    let own = mechanical
+        .is_none()
+        .then(|| project_board::own(input, &board_path))
+        .flatten();
     let (layers, copper_layers_from) = match &stackup {
         Some(stackup) => (
             stackup.report.copper_layers.len(),
@@ -467,7 +489,7 @@ pub fn import_kicad_netlist_with_options(
                 }
                 .into(),
             ),
-            _ => copper_layers(options.layers, designer.as_ref()),
+            _ => copper_layers(options.layers, designer.as_ref(), own.as_ref()),
         },
     };
     let mut board = empty_board(layers)?;
@@ -738,6 +760,10 @@ pub fn import_kicad_netlist_with_options(
             candidate.display()
         );
     }
+    let outline_from_candidate = own.and_then(|own| own.outline);
+    if let Some(candidate) = &outline_from_candidate {
+        candidate.say();
+    }
     Ok(KiCadNetlistImport {
         board: board_path,
         footprints: findings.footprints,
@@ -745,6 +771,7 @@ pub fn import_kicad_netlist_with_options(
         missing_parts: findings.missing.len(),
         footprints_from_candidate,
         footprints_from_project_board: project_board.report,
+        outline_from_candidate,
         missing: fold_missing(&findings.missing),
         substituted: findings.substituted,
         footprint_id_changes: findings.footprint_id_changes,
@@ -815,25 +842,40 @@ fn board_beside(input: &Path, project: &Path, written: &Path) -> Option<PathBuf>
 }
 
 /// The copper layer count and where it came from: `--layers`, else the
-/// `--footprints-from` board's, else 2.
+/// `--footprints-from` board's, else the project's own board's (said on
+/// stderr where it is not the default's two), else 2.
 fn copper_layers(
     layers: Option<usize>,
     designer: Option<&crate::board_footprints::BoardFootprints>,
+    own: Option<&project_board::Own>,
 ) -> (usize, String) {
     let board_layers = designer
         .map(|designer| designer.copper_layers)
         .filter(|count| *count >= 2 && count % 2 == 0);
-    match (layers, board_layers) {
-        (Some(count), Some(board)) if board != count => (
+    let own_layers =
+        own.and_then(|own| own.copper_layers.map(|count| (count, own.board.display())));
+    match (layers, board_layers, own_layers) {
+        (Some(count), Some(board), _) if board != count => (
             count,
             format!("--layers (the --footprints-from board has {board})"),
         ),
-        (Some(count), _) => (count, "--layers".to_string()),
-        (None, Some(board)) => (
+        (Some(count), _, _) => (count, "--layers".to_string()),
+        (None, Some(board), _) => (
             board,
             "the --footprints-from board's (--layers sets another)".to_string(),
         ),
-        (None, None) => (2, "the default (--layers sets another)".to_string()),
+        (None, None, Some((board, file))) => {
+            if board != 2 {
+                eprintln!(
+                    "import: {board} copper layers, as the project's own board {file} has (copper_layers_from): --layers N sets another count, --stackup-from {file} also takes its thickness and layer stack"
+                );
+            }
+            (
+                board,
+                format!("the project's own board's, {file} (--layers sets another)"),
+            )
+        }
+        (None, None, None) => (2, "the default (--layers sets another)".to_string()),
     }
 }
 

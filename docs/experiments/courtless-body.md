@@ -279,3 +279,36 @@ place checks.
 - The judge ran the first rule's binary; the final rule's equality with
   it on the 14 boards and with main on the PolyKybd three rests on place
   checks, not on a second judge.
+
+## A shell around the pins (2026-12-09)
+
+The trial of 2026-12-09 placed five parts inside OpenTendo's RF
+modulator (`NESRE:Mod_RF`: five pins 4 mm apart and four shield tabs of
+one pad number around them, no courtyard, no line on any layer), and
+the layout was complete with a warning. Neither condition above gives
+it a body: its pins are too far apart for a row, and it draws nothing.
+
+The rule (`shell_around_pins`): a footprint without a courtyard that
+draws no part has its pads' box as its body where pads sharing one
+number (two or more, spanning a width and a height) hold every other
+numbered pad's centre inside their centres' box, and there is such a
+pad. Pads of one number are the legs of one piece of metal, which
+covers what lies between them.
+
+The census over the 155 task boards and the trial's 7 (3938 footprints
+without a courtyard on 120 boards, 1225 of them drawing nothing): the
+rule holds for 4 footprints. Three are hackrf-one's SMA sockets, which
+have a body by their pin rows already; the fourth is the RF modulator.
+No task board's footprint newly gets a body, and hackrf-one's place
+check gives the same board file as main's.
+
+A wider rule was counted and not taken: pads on three sides of the
+pads' box, whatever their numbers, would give a body to 10 footprints
+on 3 task boards, among them hackrf-one's shielding can
+(`GSG-SHIELD-BMI-S-230`), whose designer placed the shielded circuit
+inside. A can's frame alone has no pin inside it and stays open under
+the rule taken.
+
+OpenTendo's place check (the trial's import, default budget, complete
+on both sides): main puts C4, C5, FC1, FC2 and R18 on the modulator's
+pads' box, the rule none.
