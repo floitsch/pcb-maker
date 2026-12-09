@@ -178,7 +178,7 @@ fn fit(
             } else {
                 bounds[axis]
             };
-            (at * 1000.0).round() / 1000.0
+            (at * 1.0e6).round() / 1.0e6
         })
     };
     let entry = |size: [f64; 2]| {
@@ -209,10 +209,12 @@ fn fit(
         return Some(fitted);
     }
 
-    // The sizes: the outline's area a quarter larger each time at its
-    // aspect, from the first that covers the room's estimate, up to the
-    // size the tool gives an outline it sizes from the parts at this
-    // aspect (`settle_outline`).
+    // The sizes: first the room's estimate of the smallest outline (the
+    // size the advice named before it was found by placing: it holds the
+    // parts on most boards, and nothing smaller does), then the outline's
+    // area a quarter larger each time at its aspect, beyond the estimate,
+    // up to the size the tool gives an outline it sizes from the parts at
+    // this aspect (`settle_outline`).
     let mut sized = resolved.clone();
     let ceiling = match &mut sized.constraints {
         Some(KiCadConstraintsSource::Inline(constraints)) => {
@@ -228,13 +230,28 @@ fn fit(
         _ => None,
     };
     let smallest = failed.room.smallest_outline_mm;
+    let estimate = [
+        round_up(supplied[0].max(smallest[0])),
+        round_up(supplied[1].max(smallest[1])),
+    ];
+    let below_ceiling =
+        |size: [f64; 2]| ceiling.is_none_or(|ceiling| size[0] * size[1] < ceiling[0] * ceiling[1]);
     let mut sizes: Vec<[f64; 2]> = Vec::new();
+    if (estimate[0] > supplied[0] + 0.25 || estimate[1] > supplied[1] + 0.25)
+        && below_ceiling(estimate)
+    {
+        sizes.push(estimate);
+    }
     for step in 1..=12 {
         let size = supplied.map(|side| round_up(side * AREA_STEP.sqrt().powi(step)));
-        if ceiling.is_some_and(|ceiling| size[0] * size[1] >= ceiling[0] * ceiling[1]) {
+        if !below_ceiling(size) {
             break;
         }
-        if size[0] + 1.0e-6 < smallest[0] || size[1] + 1.0e-6 < smallest[1] {
+        // Beyond the estimate, by a twentieth of its area at least.
+        if size[0] + 1.0e-6 < estimate[0]
+            || size[1] + 1.0e-6 < estimate[1]
+            || size[0] * size[1] < 1.05 * estimate[0] * estimate[1]
+        {
             continue;
         }
         sizes.push(size);
@@ -359,7 +376,7 @@ fn fit(
         }
         fitted.shape_lost = shaped;
         fitted.summary = format!(
-            "a placement on {:.1} x {:.1} mm gave every part a place (now {:.1} x {:.1} mm; the tool placed on larger rectangles of the outline's aspect, a quarter more area each time: {tried}): {} in constraints.json gives that placement; the rectangle keeps the outline's {} and {} edges where they are{}{}",
+            "a placement on {:.1} x {:.1} mm gave every part a place (now {:.1} x {:.1} mm; the tool placed on larger rectangles, the room's estimate first, then the outline's aspect with a quarter more area each time: {tried}): {} in constraints.json gives that placement; the rectangle keeps the outline's {} and {} edges where they are{}{}",
             fitted.size_mm[0],
             fitted.size_mm[1],
             supplied[0],

@@ -1028,11 +1028,13 @@ Where a placement leaves parts without a place on an outline of one
 size (the input's Edge.Cuts, a `width` and `height` of the constraints,
 or the size settled here), the place check and the layout's placement
 (`place_kicad_board_fitting`, `board_placer/place/fit_outline.rs`) go on
-to find the rectangle that holds them, by placing: the outline's area a
-quarter larger each time at its aspect, from the first size that covers
-the room's `smallest_outline_mm`, up to the size `settle_outline` gives
-this project at that aspect (the last size tried; three steps where the
-outline is that size already), at most six placements. Each trial is the
+to find the rectangle that holds them, by placing: first on the room's
+estimate (the outline raised to `smallest_outline_mm` per side, the size
+the advice named before: it holds the parts on most boards), then on the
+outline's area a quarter larger each time at its aspect, beyond the
+estimate, up to the size `settle_outline` gives this project at that
+aspect (the last size tried; three steps where the outline is that size
+already), at most six placements. Each trial is the
 placement the entry `"outline": {"width", "height", "x", "y"}` gives, with
 the run's own settings and work, so the entry reported
 (`room.fitted_outline.entry`, its size in `room.suggested_outline_mm`)
