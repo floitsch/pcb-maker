@@ -169,8 +169,27 @@ pub(super) fn board_parts(pcb: &Expr) -> impl Iterator<Item = &Expr> {
         .filter(|item| matches!(item.head(), Some("footprint" | "module")))
 }
 
+const MECHANICAL_PREFIX: &str = "--mechanical-from: ";
+
 fn mechanical_error(why: impl std::fmt::Display) -> String {
-    exit::input_error(format!("--mechanical-from: {why}"))
+    exit::input_error(format!("{MECHANICAL_PREFIX}{why}"))
+}
+
+/// An import's error under the option the user gave: the donor's errors
+/// are written for `--mechanical-from`, and with `--outline-from` (the
+/// same donor code) they name that option.
+pub(super) fn named_for(error: String, outline_only: bool) -> String {
+    match error.strip_prefix(MECHANICAL_PREFIX) {
+        Some(why) if outline_only => {
+            let renamed = format!("--outline-from: {why}");
+            if exit::is_input_error(&error) {
+                exit::input_error(renamed)
+            } else {
+                renamed
+            }
+        }
+        _ => error,
+    }
 }
 
 fn lock_conflict(
@@ -2097,6 +2116,26 @@ mod tests {
                 .unwrap_err()
                 .contains("not both")
         );
+        // An error names the option given.
+        let missing = directory.join("none.kicad_pcb");
+        for (outline_from, mechanical_from, option) in [
+            (Some(missing.as_path()), None, "--outline-from: "),
+            (None, Some(missing.as_path()), "--mechanical-from: "),
+        ] {
+            let error = import_kicad_netlist_with_options(
+                &netlist,
+                &directory.join("error"),
+                "board",
+                KiCadNetlistImportOptions {
+                    outline_from,
+                    mechanical_from,
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+            assert!(error.starts_with(option), "{error}");
+            assert!(exit::is_input_error(&error));
+        }
 
         // The kept brief decides: a mechanical part it gives no pose is
         // listed, not held, and the import stays complete.

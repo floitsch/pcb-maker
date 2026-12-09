@@ -416,6 +416,16 @@ pub fn import_kicad_netlist_with_options(
     board_id: &str,
     options: KiCadNetlistImportOptions<'_>,
 ) -> Result<KiCadNetlistImport, String> {
+    import_with_options(input, output, board_id, options)
+        .map_err(|error| mechanical::named_for(error, options.outline_from.is_some()))
+}
+
+fn import_with_options(
+    input: &Path,
+    output: &Path,
+    board_id: &str,
+    options: KiCadNetlistImportOptions<'_>,
+) -> Result<KiCadNetlistImport, String> {
     check_board_id(board_id)?;
     let board_path = output.join(format!("{board_id}.kicad_pcb"));
     if options.mechanical_from.is_some() && options.outline_from.is_some() {
