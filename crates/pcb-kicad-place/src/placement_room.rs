@@ -53,10 +53,61 @@ pub struct KiCadRoom {
     /// not what is missing, the current one with a quarter more area.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggested_outline_mm: Option<[f64; 2]>,
+    /// Where parts found no place on an outline of a given size (the
+    /// input's Edge.Cuts, a width and height of the constraints): the
+    /// rectangle found by placing on larger ones
+    /// (`place_kicad_board_fitting`). Where it placed every part,
+    /// `suggested_outline_mm` is its size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fitted_outline: Option<KiCadFittedOutline>,
     /// What bounds the outline from below besides area: rows, edges,
     /// parts larger than the board.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
+}
+
+/// The outline found by placing on larger rectangles, after a placement
+/// that left parts without a place (`KiCadRoom::fitted_outline`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KiCadFittedOutline {
+    /// True where a placement on `size_mm` gave every part a place (and
+    /// broke no constraint the given outline's placement kept). False:
+    /// no size tried did, or none was tried (`summary` says why), and
+    /// `size_mm` is the outline as it is.
+    pub placed: bool,
+    pub size_mm: [f64; 2],
+    /// The rectangle's top-left corner in board coordinates.
+    pub corner_mm: [f64; 2],
+    /// The constraints entry that gives the placement that passed: the
+    /// size and the corner, so that held parts keep their places in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<serde_json::Value>,
+    /// The outline's edges that stay where they are, per axis (`left` or
+    /// `right`, `top` or `bottom`): the one with held parts at it where
+    /// the opposite one has none, else the left and the top one.
+    pub kept_edges: [String; 2],
+    /// Held parts at an edge that moved away: inside the board now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held_off_edge: Vec<String>,
+    /// The outline given was not a rectangle: its shape and cutouts are
+    /// not kept by the entry.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shape_lost: bool,
+    /// The sizes placed on, in order.
+    pub tried: Vec<KiCadOutlineFitTrial>,
+    /// The trial placements' work, beside the placement's own.
+    pub work_seconds: f64,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KiCadOutlineFitTrial {
+    pub size_mm: [f64; 2],
+    /// Parts without a place, with the constraints broken that the given
+    /// outline's placement kept; none where the size was refused.
+    pub unplaced: Option<usize>,
 }
 
 /// The room a pre-check found missing (`note_room`), for the verdict of a
@@ -74,7 +125,7 @@ pub fn noted_room() -> Option<KiCadRoom> {
     NOTED.lock().ok().and_then(|noted| noted.clone())
 }
 
-fn polygon_area(outline: &[core::Point]) -> f64 {
+pub(crate) fn polygon_area(outline: &[core::Point]) -> f64 {
     (0..outline.len())
         .map(|index| {
             let (a, b) = (outline[index], outline[(index + 1) % outline.len()]);
@@ -492,6 +543,7 @@ pub fn room(problem: &core::Problem, references: &[String], wanting: bool) -> Ki
         missing_mm2: missing,
         smallest_outline_mm: smallest,
         suggested_outline_mm: suggested,
+        fitted_outline: None,
         limits,
     }
 }

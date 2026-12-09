@@ -143,7 +143,8 @@ pub use board_placer::{
     KiCadPadExitsReport, KiCadPanelCellClass, KiCadPanelCopiesReport, KiCadPanelCopy,
     KiCadPlacedFootprint, KiCadPlacerTuning, KiCadRearPlacementRecovery,
     KiCadRearRoutingCandidates, KiCadSides, check_sub_board_assignments, front_kicad_footprints,
-    pad_exits_kicad_board, pad_exits_override, place_kicad_board, propose_body_near_reseat,
+    pad_exits_kicad_board, pad_exits_override, place_kicad_board, place_kicad_board_fitting,
+    propose_body_near_reseat,
 };
 pub use board_placer::{
     KiCadDecouplingAtIc, KiCadDecouplingSeat, decoupling_at_ic_line, decoupling_at_ics,

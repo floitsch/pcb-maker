@@ -86,7 +86,10 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
     if let Some(line) = router_seeds_note(ctx.seeds, config, &placer_config) {
         eprintln!("{line}");
     }
-    let mut placement = crate::board_placer::place_kicad_board_with_rear_retry(
+    // Where parts find no place on an outline of a given size, the placer
+    // goes on to find the size that holds them (`room.fitted_outline`):
+    // the layout ends there, and the verdict hands the agent that size.
+    let mut placement = crate::board_placer::place_kicad_board_fitting(
         ctx.source_directory,
         ctx.board_id,
         &ctx.placed_directory,

@@ -21,6 +21,7 @@ use pcb_placer as core;
 
 mod demand;
 mod diagnostics;
+mod fit_outline;
 mod fixed_region_cover;
 mod outline_anchors;
 mod output;
@@ -34,6 +35,7 @@ mod side_assign;
 
 pub use self::body_near_retry::{BodyNearReseat, propose_body_near_reseat};
 use self::demand::add_routing_demand;
+pub use self::fit_outline::place_kicad_board_fitting;
 use self::output::{WrittenPoses, check_written_pads, write_placed_directory, write_poses};
 pub use self::pieces::check_sub_board_assignments;
 use self::pieces::{BoardPieces, place_in_pieces};

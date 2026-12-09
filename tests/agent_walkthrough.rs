@@ -352,6 +352,34 @@ fn the_documented_flow_lays_out_a_keyboard_from_its_schematic() {
         "{room}"
     );
     assert_eq!(read(&small.join("board-placer.json"))["overfull"], true);
+    // The check went on to place on larger rectangles: the size it
+    // suggests is one a placement gave every part a place on, and its
+    // entry, pasted, passes in one round.
+    let fitted = &room["fitted_outline"];
+    assert_eq!(fitted["placed"], true, "{room}");
+    assert_eq!(room["suggested_outline_mm"], fitted["size_mm"], "{room}");
+    assert!(
+        verdict["next_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action.as_str().unwrap().contains("room.fitted_outline")),
+        "{}",
+        verdict["next_actions"]
+    );
+    let mut pasted = json!({"version": 1, "move_all": true});
+    pasted["outline"] = fitted["entry"]["outline"].clone();
+    assert!(pasted["outline"]["x"].is_number(), "{fitted}");
+    fs::write(project.join("constraints.json"), pasted.to_string()).unwrap();
+    let fitting = root.join("fitted");
+    let output = run(&[
+        Path::new("place-kicad-board"),
+        &project,
+        Path::new("main"),
+        &fitting,
+        &project.join("layout.json"),
+    ]);
+    assert_eq!(code(&output), 0, "the fitted outline, pasted: {room}");
 
     // Room enough: the placement keeps every constraint, in seconds, and
     // lists the constraints it keeps by construction (a side, the turns a

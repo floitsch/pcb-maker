@@ -2194,8 +2194,9 @@ fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         config.work_seconds,
     );
     pcb_kicad::run_status::phase("placing", None);
-    let result = pcb_kicad::place_kicad_board(Path::new(source), board_id, output, &config)
-        .map_err(classify)?;
+    let result =
+        pcb_kicad::place_kicad_board_fitting(Path::new(source), board_id, output, &config, None)
+            .map_err(classify)?;
     pcb_kicad::run_status::phase("checks and report", None);
     // Parts are the board's footprints; the placer's other objects are the
     // board's own marks (texts, graphics) and rule areas it keeps clear of
@@ -3912,7 +3913,10 @@ than it has. Parts that need more area than a side has, or more than strips of t
 a no in seconds (exit 1, overfull). A board merely crowded (a side over 90 % full) tries looser
 placement levels first, up to the work budget, before it reports unplaced parts: minutes on 80
 parts. verdict.json's room gives the numbers: utilization per side, the area missing, the smallest
-outline and, when parts did not fit, an outline to try (suggested_outline_mm).
+outline and, when parts did not fit on an outline of a given size, the larger rectangle a placement
+gave every part a place on, with its constraints entry (fitted_outline; suggested_outline_mm is its
+size). The check places on up to six larger rectangles for it, so a failed check takes several
+times a passing one's time.
 
 Environment: PCB_PLACER_WORK_SECONDS sets the placement's work budget in seconds of work (default
 the layout's placement share of its budget: 600 of the default 1500; 60 gives a quicker no).

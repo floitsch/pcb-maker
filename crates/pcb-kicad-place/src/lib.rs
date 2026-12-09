@@ -59,7 +59,7 @@ pub use board_placer::{
     KiCadBoardPlacerConfig, KiCadBoardPlacerResult, KiCadClosedPad, KiCadExitMove, KiCadPadExits,
     KiCadPadExitsCensus, KiCadPadExitsReport, KiCadPanelCellClass, KiCadPanelCopiesReport,
     KiCadPanelCopy, KiCadPlacedFootprint, KiCadPlacerTuning, footprint_pads_in_pin_rows,
-    pad_exits_kicad_board, pad_exits_override, place_kicad_board,
+    pad_exits_kicad_board, pad_exits_override, place_kicad_board, place_kicad_board_fitting,
 };
 pub use labels::KiCadLabelReport;
 pub use modules::describe_modules;
