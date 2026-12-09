@@ -64,6 +64,10 @@ pub struct KiCadImportedMechanics {
     /// pose, one that is not in the schematic.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_held: Vec<KiCadMechanicalNotHeld>,
+    /// `--outline-from`: only the outline and the mounting holes were
+    /// taken.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outline_only: bool,
     /// The brief in words: one line per held part with its pose and why,
     /// and how to release one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -120,6 +124,8 @@ pub(super) struct Mechanical {
     selected_footprints: BTreeMap<String, Option<String>>,
     /// References named with `--mechanical-hold`.
     held_references: BTreeSet<String>,
+    /// `--outline-from`: the outline and the mounting holes alone.
+    outline_only: bool,
     /// Each schematic reference's symbol library.
     symbol_libraries: BTreeMap<String, String>,
     pub copper_layers: usize,
@@ -302,6 +308,7 @@ impl Mechanical {
             conflicting_locks: Vec::new(),
             held_by_lock_alone: Vec::new(),
             not_held: Vec::new(),
+            outline_only: false,
             brief: Vec::new(),
         };
         Ok(Self {
@@ -311,10 +318,28 @@ impl Mechanical {
             retained_placer: retained_placer(directory)?,
             selected_footprints: BTreeMap::new(),
             held_references: BTreeSet::new(),
+            outline_only: false,
             symbol_libraries: BTreeMap::new(),
             copper_layers,
             report,
         })
+    }
+
+    /// `--outline-from`: of the donor only its Edge.Cuts (the board's and
+    /// those of a footprint that carries the outline) and its mounting
+    /// holes. No rule areas and texts, and no schematic part is held for
+    /// being a connector, a switch, an indicator, over the edge or locked:
+    /// what an agent asks for who wants the designer's outline and its
+    /// own placement (trial 2026-12-09). The output board's own geometry,
+    /// kept on a second import, stays whole.
+    pub fn outline_only(&mut self) {
+        self.outline_only = true;
+        self.report.outline_only = true;
+        if !self.report.preserved_existing_geometry {
+            self.objects.retain(edge);
+            self.report.rule_areas = 0;
+            self.report.board_texts = 0;
+        }
     }
 
     pub fn select_footprints(&mut self, requested: &[String]) -> Result<(), String> {
@@ -607,6 +632,15 @@ impl Mechanical {
             let library = footprint_reference(part)
                 .and_then(|reference| self.symbol_libraries.get(&reference));
             super::mechanical_brief::reason(part, donor_contour, library.map(String::as_str))
+                .filter(|why| !self.outline_only || why.starts_with("a mounting"))
+        };
+        // The donor's lock holds a part, unless only the outline is asked
+        // for: then it still brings a board-only hole or cutout.
+        let lock_holds = |part: &Expr| {
+            footprint_locked(part)
+                && !(self.outline_only
+                    && footprint_reference(part)
+                        .is_some_and(|reference| schematic_references.contains(reference.as_str())))
         };
         // An existing brief decides the poses; a part it gives none stays
         // free.
@@ -629,7 +663,8 @@ impl Mechanical {
         // A connector by its reference that nothing above holds: listed,
         // so that it is not first found mid-board after the layout.
         for part in donor.iter().copied().filter(|part| {
-            !(footprint_locked(part) || selected(part) || named(part) || shape(part).is_some())
+            !self.outline_only
+                && !(lock_holds(part) || selected(part) || named(part) || shape(part).is_some())
                 && footprint_reference(part).is_some_and(|reference| {
                     schematic_references.contains(reference.as_str())
                         && !outline_references.contains(&reference)
@@ -647,7 +682,7 @@ impl Mechanical {
             }
         }
         let locked = donor.iter().copied().filter(|part| {
-            (footprint_locked(part) || selected(part) || named(part) || shape(part).is_some())
+            (lock_holds(part) || selected(part) || named(part) || shape(part).is_some())
                 && footprint_reference(part)
                     .is_none_or(|reference| !outline_references.contains(&reference))
                 && footprint_uuid(part).is_none_or(|uuid| !outline_uuids.contains(&uuid))
@@ -671,7 +706,7 @@ impl Mechanical {
             };
             // Held for what it is alone: where it cannot be held it is
             // listed, and the import stays complete.
-            let by_shape = !outline_owner && !explicit && !named(part) && !footprint_locked(part);
+            let by_shape = !outline_owner && !explicit && !named(part) && !lock_holds(part);
             let mut leave = |reason: String| {
                 let (at, layer) = pose_of(part);
                 not_held.push(KiCadMechanicalNotHeld {
@@ -2025,6 +2060,43 @@ mod tests {
             .filter_map(footprint_reference)
             .collect();
         assert_eq!(locked, ["K1", "SP1", "U1", "U2", "U3", "H1"]);
+
+        // The outline alone: the spacer and the board-only hole come with
+        // it, no part is held for its place, its kind or the donor's lock,
+        // and both donors together are refused.
+        let alone = KiCadNetlistImportOptions {
+            outline_from: Some(&donor),
+            ..Default::default()
+        };
+        let outline =
+            import_kicad_netlist_with_options(&netlist, &directory.join("outline"), "board", alone)
+                .unwrap();
+        let taken = outline.mechanical_from.unwrap();
+        assert!(taken.outline_only && taken.edge_cuts_items == 1);
+        assert!(taken.conflicting_locks.is_empty() && taken.unmatched_locks.is_empty());
+        assert!(taken.not_held.is_empty() && taken.held_by_lock_alone.is_empty());
+        let held: Vec<_> = taken
+            .locks
+            .iter()
+            .map(|lock| lock.reference.as_str())
+            .collect();
+        assert_eq!(held, ["SP1"]);
+        assert_eq!(taken.retained_board_objects[0].reference, "H1");
+        let pcb = parse(&fs::read_to_string(&outline.board).unwrap()).unwrap();
+        let locked: Vec<_> = board_parts(&pcb)
+            .filter(|part| footprint_locked(part))
+            .filter_map(footprint_reference)
+            .collect();
+        assert_eq!(locked, ["SP1", "H1"]);
+        let both = KiCadNetlistImportOptions {
+            outline_from: Some(&donor),
+            ..options
+        };
+        assert!(
+            import_kicad_netlist_with_options(&netlist, &directory.join("both"), "board", both)
+                .unwrap_err()
+                .contains("not both")
+        );
 
         // The kept brief decides: a mechanical part it gives no pose is
         // listed, not held, and the import stays complete.

@@ -394,6 +394,9 @@ pub struct KiCadNetlistImportOptions<'a> {
     pub footprints_from: Option<&'a Path>,
     pub stackup_from: Option<&'a Path>,
     pub mechanical_from: Option<&'a Path>,
+    /// `--outline-from`: a board to take the outline and the mounting
+    /// holes from, and nothing else (not with `mechanical_from`).
+    pub outline_from: Option<&'a Path>,
     pub mechanical_footprints: &'a [String],
     /// `--mechanical-hold`: references to hold at the donor's pose.
     pub mechanical_holds: &'a [String],
@@ -409,20 +412,29 @@ pub fn import_kicad_netlist_with_options(
 ) -> Result<KiCadNetlistImport, String> {
     check_board_id(board_id)?;
     let board_path = output.join(format!("{board_id}.kicad_pcb"));
+    if options.mechanical_from.is_some() && options.outline_from.is_some() {
+        return Err(exit::input_error(
+            "give --mechanical-from (the outline and the mechanical parts at their poses) or --outline-from (the outline and the mounting holes alone), not both",
+        ));
+    }
     let mut mechanical = options
         .mechanical_from
+        .or(options.outline_from)
         .map(|source| mechanical::Mechanical::read(source, &board_path))
         .transpose()?;
     if let Some(mechanical) = &mut mechanical {
+        if options.outline_from.is_some() {
+            mechanical.outline_only();
+        }
         mechanical.select_footprints(options.mechanical_footprints)?;
         mechanical.hold_references(options.mechanical_holds)?;
     } else if !options.mechanical_footprints.is_empty() {
         return Err(exit::input_error(
-            "--mechanical-footprint requires --mechanical-from",
+            "--mechanical-footprint requires --mechanical-from or --outline-from",
         ));
     } else if !options.mechanical_holds.is_empty() {
         return Err(exit::input_error(
-            "--mechanical-hold requires --mechanical-from",
+            "--mechanical-hold requires --mechanical-from or --outline-from",
         ));
     }
     let stackup = options
@@ -448,6 +460,8 @@ pub fn import_kicad_netlist_with_options(
                 mechanical.copper_layers,
                 if mechanical.report.preserved_existing_geometry {
                     "existing mechanical board"
+                } else if options.outline_from.is_some() {
+                    "--outline-from"
                 } else {
                     "--mechanical-from"
                 }
@@ -660,6 +674,22 @@ pub fn import_kicad_netlist_with_options(
             .expect("starter object")
             .remove("outline");
         mechanical.constrain(&mut starter);
+        // With the outline alone the connectors are free: they get the
+        // starter's edge entries, as without a donor.
+        if options.outline_from.is_some() {
+            let held = starter["place"].clone();
+            let free: Vec<_> = edges
+                .into_iter()
+                .filter(|entry| {
+                    !held
+                        .as_array()
+                        .is_some_and(|held| held.iter().any(|place| place["part"] == entry["part"]))
+                })
+                .collect();
+            if !free.is_empty() {
+                starter["edge"] = free.into();
+            }
+        }
     } else if !edges.is_empty() {
         starter["edge"] = edges.into();
     }

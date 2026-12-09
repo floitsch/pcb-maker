@@ -20,9 +20,12 @@ what works today and what does not.
 
 - **Schematic to board.** `import-kicad-netlist` makes the board KiCad's
   "Update PCB from Schematic" would, with starter `constraints.json` and
-  `layout.json`. `--footprints-from <board>` takes footprints no library
-  has from an existing board, `--mechanical-from <board>` its outline,
-  mounting holes and connectors at their poses. The import exits 1 where
+  `layout.json`. Where the libraries lack a part's footprint, or have one
+  without a pad for a symbol pin, the project's own board beside the
+  schematic supplies it. `--footprints-from <board>` takes every
+  footprint from a board, `--outline-from <board>` its outline and
+  mounting holes, `--mechanical-from <board>` also its connectors,
+  switches and indicators at their poses. The import exits 1 where
   no layout of the board can be complete (footprints missing, symbol
   pins on named nets without a pad) and says what will block a later
   change request (schematic parity findings).
