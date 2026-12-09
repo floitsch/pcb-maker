@@ -1,0 +1,168 @@
+diff --git a/crates/pcb-kicad-place/src/board_placer/place/side_assign.rs b/crates/pcb-kicad-place/src/board_placer/place/side_assign.rs
+index a1a1fc92..8d4c1c56 100644
+--- a/crates/pcb-kicad-place/src/board_placer/place/side_assign.rs
++++ b/crates/pcb-kicad-place/src/board_placer/place/side_assign.rs
+@@ -5,15 +5,22 @@
+ //!
+ //! The tool acts when the room says the front lacks area for its parts
+ //! (`room.utilization` over `room.target_utilization`, the level the room
+-//! sizes outlines to and reports missing area by). The choice has no
+-//! level of its own, so a board the tool sized for one side stays on one.
++//! sizes outlines to); it has no level of its own.
++//!
++//! The choice is a two-way partition of the parts that may change sides,
++//! by three aims in this order:
++//!
++//! 1. the front holds its parts at the room's target (or, where both sides
++//!    together cannot, both are equally full): that much area must move;
++//! 2. the fewest small nets end with pads on both sides: a part stays with
++//!    the parts it shares small nets with, and what must move goes as
++//!    whole groups where it can;
++//! 3. among choices that leave equally many such nets, the sides are as
++//!    equally full as they get: a part whose move costs no net goes on.
+ //!
+-//! The choice is a two-way partition of the parts that may change sides.
+-//! Enough of them move for both sides to end equally full, and among the
+-//! sets of that area the one that leaves the fewest small nets with pads
+-//! on both sides: a part moves with the parts it shares small nets with.
+ //! Rails, pours and buses (`SMALL_NET_PARTS`) do not count: a capacitor
+-//! between two rails costs nothing on either side.
++//! between two rails costs nothing on either side, so the decoupling goes
++//! to the back first.
+ 
+ use super::alternate_side::{permitted, rear_candidates, side_smd, unheld};
+ use super::*;
+@@ -228,12 +235,13 @@ pub(super) fn assign_sides(
+             "placer.allow_back names no front-side surface-mount part that is free to change sides"
+         });
+     }
+-    // Both sides equally full: (front - t) / usable_front = (back + t) / usable_back.
++    // `level`, the area that leaves both sides equally full:
++    // (front - t) / usable_front = (back + t) / usable_back.
+     // The back's share includes the pin fields of the front's through-hole
+     // parts (`pin_fields`): no part and no escape fits among them.
+     let [usable_front, usable_back] = room.usable_mm2;
+     let [pins_front, pins_back] = pin_fields(problem);
+-    let wanted = if usable_front + usable_back > 0.0 {
++    let level = if usable_front + usable_back > 0.0 {
+         (((room.parts_mm2[0] + pins_front) * usable_back
+             - (room.parts_mm2[1] + pins_back) * usable_front)
+             / (usable_front + usable_back))
+@@ -241,6 +249,10 @@ pub(super) fn assign_sides(
+     } else {
+         0.0
+     };
++    // `needed`, the area that brings the front to the room's target; no
++    // more than `level` where both sides together are over it.
++    let needed =
++        (room.parts_mm2[0] + pins_front - room.target_utilization * usable_front).clamp(0.0, level);
+     let mut partition = Partition::new(lowered, &candidates);
+     let mut transferred = 0.0;
+     if let Some(pair) = pair {
+@@ -258,9 +270,9 @@ pub(super) fn assign_sides(
+         partition.locked[slot] = true;
+         transferred += candidates[slot].2;
+     }
+-    if over && wanted > transferred {
+-        partition.grow(&candidates, wanted, &mut transferred);
+-        partition.refine(&candidates, wanted, &mut transferred);
++    if over && level > transferred {
++        partition.grow(&candidates, needed, level, &mut transferred);
++        partition.refine(&candidates, needed, level, &mut transferred);
+     }
+     let selected: Vec<_> = (0..candidates.len())
+         .filter(|&slot| partition.back[slot])
+@@ -576,15 +588,22 @@ impl Partition {
+     /// The first choice: one part after the other goes to the back, each
+     /// time the one that leaves the fewest nets spanning (a part whose
+     /// neighbours went before it goes with them), small parts first among
+-    /// equals, until `wanted` area has moved.
+-    fn grow(&mut self, candidates: &[(usize, usize, f64)], wanted: f64, transferred: &mut f64) {
+-        while *transferred < wanted {
++    /// equals. Until `needed` area has moved whatever the part costs;
++    /// from there to `level` only parts that cost no net.
++    fn grow(
++        &mut self,
++        candidates: &[(usize, usize, f64)],
++        needed: f64,
++        level: f64,
++        transferred: &mut f64,
++    ) {
++        while *transferred < level {
+             let best = (0..candidates.len())
+                 .filter(|&slot| {
+                     !self.back[slot]
+                         && !self.locked[slot]
+-                        // A part may pass the wanted area by half its own.
+-                        && *transferred + candidates[slot].2 / 2.0 <= wanted
++                        // A part may pass the level by half its own area.
++                        && *transferred + candidates[slot].2 / 2.0 <= level
+                 })
+                 .max_by_key(|&slot| {
+                     (
+@@ -594,24 +613,36 @@ impl Partition {
+                     )
+                 });
+             let Some(slot) = best else { break };
++            if *transferred >= needed && self.gain(slot) < 0 {
++                break;
++            }
+             self.flip(slot);
+             *transferred += candidates[slot].2;
+         }
+     }
+ 
+     /// Fiduccia-Mattheyses passes: every free candidate changes sides once,
+-    /// best gain first, while the moved area stays within a twentieth of
+-    /// `wanted` (or as near as the first choice came); the pass keeps the
+-    /// prefix of its moves with the fewest spanning nets.
+-    fn refine(&mut self, candidates: &[(usize, usize, f64)], wanted: f64, transferred: &mut f64) {
+-        let slack = 0.05 * wanted;
+-        let low = (wanted - slack).min(*transferred);
+-        let high = (wanted + slack).max(*transferred);
++    /// best gain first, while the moved area stays between `needed` and a
++    /// twentieth over `level` (or as near as the first choice came); the
++    /// pass keeps the prefix of its moves with the fewest spanning nets
++    /// and, among equals, the one nearest `level`: a group that hangs
++    /// together goes over whole when that costs no more than the parts
++    /// already there.
++    fn refine(
++        &mut self,
++        candidates: &[(usize, usize, f64)],
++        needed: f64,
++        level: f64,
++        transferred: &mut f64,
++    ) {
++        let low = needed.min(*transferred);
++        let high = (1.05 * level).max(*transferred);
+         let pinned = self.locked.clone();
+         for _ in 0..REFINE_PASSES {
+             let mut moves = Vec::new();
+             let (mut total, mut best, mut best_len) = (0i64, 0i64, 0usize);
+             let mut area = *transferred;
++            let mut best_off = (area - level).abs();
+             loop {
+                 let next = (0..candidates.len())
+                     .filter(|&slot| {
+@@ -639,9 +670,11 @@ impl Partition {
+                 self.flip(slot);
+                 self.locked[slot] = true;
+                 moves.push(slot);
+-                if total > best {
++                let off = (area - level).abs();
++                if total > best || (total == best && off < best_off) {
+                     best = total;
+                     best_len = moves.len();
++                    best_off = off;
+                 }
+                 // A pass that has lost this much does not come back.
+                 if total < best - 64 {
+@@ -656,7 +689,7 @@ impl Partition {
+                 .map(|slot| candidates[slot].2)
+                 .sum();
+             self.locked.clone_from(&pinned);
+-            if best == 0 {
++            if best_len == 0 {
+                 break;
+             }
+         }

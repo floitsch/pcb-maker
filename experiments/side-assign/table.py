@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import measure  # noqa: E402
 
 ROOT = Path("/home/flo/programming/pcb-maker")
-NIGHT = ROOT / "build/nightly/2026-12-08/sweep"
+NIGHT = ROOT / "build/nightly/2026-12-09/sweep"
 SEEDS = (1, 101, 201)
 
 
@@ -106,7 +106,7 @@ def free(out):
     tasks = [task["name"] for task in load(Path(__file__).resolve().parent / "free-sides.json")["tasks"]]
     night = {row["name"]: row for row in load(NIGHT / "results.json") or []}
     lines = ["## Free sides: KiCad's unconnected items (and strict passes) per task and placer seed", "",
-             "| Task | Fixed sides (nightly 2026-12-08) | " + " | ".join(f"main s{seed}" for seed in SEEDS) + " | "
+             "| Task | Fixed sides (nightly 2026-12-09) | " + " | ".join(f"main s{seed}" for seed in SEEDS) + " | "
              + " | ".join(f"branch s{seed}" for seed in SEEDS) + " |",
              "| --- | --- | " + " | ".join("---" for _ in range(2 * len(SEEDS))) + " |"]
     rows = {}
@@ -153,6 +153,69 @@ def free(out):
                       if rows[(task, name, seed)]), "-")
         lines.append(f"| {task} | {freed} | " + " | ".join(f'{over("main", key)} / {over("mine", key)}'
                                                           for key in ("back", "both", "length", "vias", "work")) + " |")
+    lines.append("")
+    return lines
+
+
+def alt(out):
+    """The third binary (the branch with least-move.patch) beside the branch, where it ran."""
+    if not glob.glob(f"{out}/free/alt-s*"):
+        return []
+    tasks = [task["name"] for task in load(Path(__file__).resolve().parent / "free-sides.json")["tasks"]]
+    lines = ["## Free sides: the branch against the least-move variant (least-move.patch)", "",
+             "| Task | " + " | ".join(f"branch s{seed}" for seed in SEEDS) + " | " + " | ".join(f"least-move s{seed}" for seed in SEEDS)
+             + " | Nets on both sides branch / least-move | Work s branch / least-move |",
+             "| --- | " + " | ".join("---" for _ in range(2 * len(SEEDS) + 2)) + " |"]
+    pooled = {"cells": 0, "mine": 0, "alt": 0, "main": 0, "strict_mine": 0, "strict_alt": 0, "strict_main": 0}
+    for task in tasks:
+        rows = {(name, seed): row_of(f"{out}/free/{name}-s{seed}/{task}") for name in ("main", "mine", "alt") for seed in SEEDS}
+        if not any(rows[("alt", seed)] for seed in SEEDS):
+            continue
+        def over(name, key):
+            return mean([(rows[(name, seed)] or {}).get(key) for seed in SEEDS])
+        lines.append(f"| {task} | " + " | ".join(cell(rows[(name, seed)]) for name in ("mine", "alt") for seed in SEEDS)
+                     + f' | {over("mine", "both")} / {over("alt", "both")} | {over("mine", "work")} / {over("alt", "work")} |')
+        for seed in SEEDS:
+            three = [rows[(name, seed)] for name in ("main", "mine", "alt")]
+            if all(numbers and numbers["unconnected"] is not None for numbers in three):
+                pooled["cells"] += 1
+                for name, numbers in zip(("main", "mine", "alt"), three):
+                    pooled[name] += numbers["unconnected"]
+                    pooled[f"strict_{name}"] += bool(numbers["strict"])
+    lines += ["", f'Pooled over the {pooled["cells"]} task-seed cells all three binaries finished with a result: unconnected main '
+              f'{pooled["main"]}, branch {pooled["mine"]}, least-move {pooled["alt"]}; strict passes main {pooled["strict_main"]}, '
+              f'branch {pooled["strict_mine"]}, least-move {pooled["strict_alt"]}.', ""]
+    return lines
+
+
+def placer_report(directory):
+    for stage in ("result", "placed", "initial-placement"):
+        report = load(f"{directory}/{stage}/board-placer.json")
+        if report:
+            return report
+    return load(f"{directory}/board-placer.json") or {}
+
+
+def choice(out):
+    """What the branch's choice of sides did, per board (the placer's `sides` and `room`, seed 1)."""
+    tasks = [task["name"] for task in load(Path(__file__).resolve().parent / "free-sides.json")["tasks"]]
+    boards = [line.split(" ", 1)[0] for line in (ROOT / "build/scratch/sized-outline/boards.txt").read_text().splitlines() if line]
+    lines = ["## The branch's choice of sides per board (seed 1)", "",
+             "| Set | Board | Front before | Parts put on the back | Front / back after | Pins of the front's parts on the back | Nets on both sides |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    entries = [("free", task, f"{out}/free/mine-s1/{task}/{task}/layout") for task in tasks]
+    entries += [("from schematic", board, f"{out}/sized/mine-s1/{board}") for board in boards]
+    entries.append(("from schematic", "cynthion (trial project)", f"{out}/schematic/mine"))
+    for kind, name, directory in entries:
+        report = placer_report(directory)
+        if not report:
+            continue
+        sides, room = report.get("sides") or {}, report.get("room") or {}
+        before = (sides.get("given") or room.get("utilization") or [None])[0]
+        after = room.get("utilization") or [None, None]
+        share = lambda value: "-" if value is None else f"{value * 100:.0f} %"
+        lines.append(f'| {kind} | {name} | {share(before)} | {sides.get("moved_to_back", 0)} | {share(after[0])} / {share(after[1])} | '
+                     f'{share((sides.get("pin_fields") or [0, 0])[1])} | {sides.get("nets_on_both_sides", "-")} |')
     lines.append("")
     return lines
 
@@ -224,10 +287,10 @@ def sized(out):
 def main():
     out = sys.argv[1]
     lines = [f"# side-assign judge ({'finished' if os.path.exists(f'{out}/.done') else 'running'})", "",
-             f"main: {os.environ.get('SIDE_ASSIGN_MAIN', 'build/bin/pcb-maker-main-bb916640')}; "
-             f"branch: {os.environ.get('SIDE_ASSIGN_BINARY', 'build/scratch/side-assign-2/bin/pcb-maker-side-assign')}; "
+             f"main: {os.environ.get('SIDE_ASSIGN_MAIN', 'build/bin/pcb-maker-main-9e43def3')}; "
+             f"branch: {os.environ.get('SIDE_ASSIGN_BINARY', 'build/scratch/side-assign-3/bin/pcb-maker-side-assign')}; "
              "the binaries' own work rates.", ""]
-    lines += identity(out) + schematic(out) + free(out) + sized(out)
+    lines += identity(out) + schematic(out) + free(out) + alt(out) + sized(out) + choice(out)
     print("\n".join(lines))
 
 

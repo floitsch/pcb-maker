@@ -12,25 +12,29 @@
 #      by the tool);
 #   3. free: the 14 free-sides tasks (free-sides.json, run.py --free-sides)
 #      at the placer seeds 1, 101 and 201;
-#   4. sized: the from-schematic projects whose outline the tool sizes
+#   4. alt (with SIDE_ASSIGN_ALT, a third binary: the branch with
+#      least-move.patch): the free-sides tasks on which the tool moves
+#      parts, at the same seeds;
+#   5. sized: the from-schematic projects whose outline the tool sizes
 #      (build/scratch/sized-outline/boards.txt and proj/): a place check
 #      and layouts at the placer seeds 1, 101 and 201 per binary.
 #
 # Writes table.md after every unit (table.py) and touches .done at the end.
-# Nothing starts from 00:45 until the night's summary.md exists, nor while
+# Nothing starts from 22:15 until the night's summary.md exists, nor while
 # the nightly runs; whatever still runs at 01:30 is killed and its unit
-# runs again afterwards (the watch at the end). At most 12 threads.
+# runs again afterwards (the watch at the end). At most 10 threads.
 #
 #   judge.sh                     the whole queue
 #   judge.sh one <kind> <args>   one unit (the queue calls itself)
 set -u
 ROOT=/home/flo/programming/pcb-maker
-S=$ROOT/build/scratch/side-assign-2
+S=${SIDE_ASSIGN_SCRATCH:-$ROOT/build/scratch/side-assign-3}
 OUT=${SIDE_ASSIGN_OUT:-$S/judge}
-MAIN=${SIDE_ASSIGN_MAIN:-$ROOT/build/bin/pcb-maker-main-bb916640}
+MAIN=${SIDE_ASSIGN_MAIN:-$ROOT/build/bin/pcb-maker-main-9e43def3}
 MINE=${SIDE_ASSIGN_BINARY:-$S/bin/pcb-maker-side-assign}
 SIZED=$ROOT/build/scratch/sized-outline
-export SIDE_ASSIGN_MAIN=$MAIN SIDE_ASSIGN_BINARY=$MINE
+ALT=${SIDE_ASSIGN_ALT:-}
+export SIDE_ASSIGN_MAIN=$MAIN SIDE_ASSIGN_BINARY=$MINE SIDE_ASSIGN_ALT=$ALT
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 TASKS=$REPO/benchmarks/agent-tasks/tasks/v7/tasks.json
@@ -40,18 +44,19 @@ quiet() {
   while :; do
     now=$((10#$(date +%H%M)))
     if pgrep -f 'scripts/nightly\.sh' > /dev/null; then sleep 120; continue; fi
-    if [ "$now" -ge 45 ] && [ "$now" -lt 1000 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then
+    if [ "$now" -ge 2215 ]; then sleep 120; continue; fi
+    if [ "$now" -lt 1000 ] && [ ! -e "$ROOT/build/nightly/$(date +%F)/summary.md" ]; then
       sleep 120; continue
     fi
     # The package rules' memory floor and load ceiling (this judge's own
-    # 12 threads are below it).
+    # 10 threads are below it).
     if [ "$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)" -lt 16 ]; then sleep 60; continue; fi
     if [ "$(awk '{print int($1)}' /proc/loadavg)" -gt "${SIDE_ASSIGN_MAX_LOAD:-24}" ]; then sleep 60; continue; fi
     break
   done
 }
 
-binary() { if [ "$1" = main ]; then echo "$MAIN"; else echo "$MINE"; fi; }
+binary() { case $1 in main) echo "$MAIN" ;; alt) echo "$ALT" ;; *) echo "$MINE" ;; esac; }
 
 one() {
   kind=$1; shift
@@ -76,11 +81,11 @@ one() {
       quiet
       rm -rf "$dir" "$dir-project"; mkdir -p "$OUT/schematic"
       cp -r "$ROOT/build/scratch/trial-1203/t1/work" "$dir-project"
-      RAYON_NUM_THREADS=6 "$(binary "$1")" layout-kicad-board "$dir-project" cynthion "$dir" auto "$dir-project/layout.json" \
+      RAYON_NUM_THREADS=5 "$(binary "$1")" layout-kicad-board "$dir-project" cynthion "$dir" auto "$dir-project/layout.json" \
         > "$dir.log" 2> "$dir.err"
       echo "exit $?" > "$dir.done"
       ;;
-    free) # <main|mine> <seed> <task>
+    free) # <main|mine|alt> <seed> <task>
       dir=$OUT/free/$1-s$2/$3
       [ -e "$dir/results.json" ] && return
       quiet
@@ -138,7 +143,7 @@ print('\n'.join(json.load(open('$REPO/benchmarks/agent-tasks/short.json'))['boar
       echo "sized-place mine $directory $board"
       echo "sized-place main $directory $board"
     done < "$SIZED/boards.txt"
-  } | xargs -P 6 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
+  } | xargs -P 5 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
   "$0" one schematic mine &
   "$0" one schematic main &
   wait
@@ -150,13 +155,20 @@ print('\n'.join(json.load(open('$REPO/benchmarks/agent-tasks/short.json'))['boar
         echo "free main $seed $task"
       done
     done
+    if [ -n "$ALT" ]; then
+      for seed in 1 101 201; do
+        for task in $(names "$HERE/free-sides.json" | grep -v -e jetson-nano -e Sisu_SSE -e poly_kb_molecule); do
+          echo "free alt $seed $task"
+        done
+      done
+    fi
     for seed in 1 101 201; do
       while read -r directory board; do
         echo "sized mine $seed $directory $board"
         echo "sized main $seed $directory $board"
       done < "$SIZED/boards.txt"
     done
-  } | xargs -P 6 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
+  } | xargs -P 5 -d '\n' -n 1 sh -c 'exec "$0" one $1' "$0"
 }
 if [ "${1:-}" = queue ]; then queue; exit; fi
 # The watch: the queue runs as a process group of its own; at 01:30 the
