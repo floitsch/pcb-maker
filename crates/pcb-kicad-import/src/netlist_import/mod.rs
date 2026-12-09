@@ -25,6 +25,7 @@ mod mechanical_perimeter;
 mod netlist;
 mod parity;
 mod parts;
+mod project_board;
 mod project_copy;
 mod report;
 mod schematic_links;
@@ -50,6 +51,7 @@ pub use mechanical_parts::{
     KiCadMechanicalMetadataUuid, KiCadMechanicalPlatedDrill,
 };
 pub use parity::KiCadImportParity;
+pub use project_board::KiCadProjectBoardFootprints;
 pub use source_findings::{
     KiCadImportFootprintEvidence, KiCadImportFootprintFinding, KiCadImportFootprintItem,
 };
@@ -69,11 +71,20 @@ pub struct KiCadNetlistImport {
     /// The parts `missing` leaves out of the board (its lines fold parts
     /// of one footprint).
     pub missing_parts: usize,
-    /// With parts missing and no `--footprints-from`: the board beside the
-    /// schematic (under its name, else the folder's only board), which has
-    /// the designer's footprints: `--footprints-from <this>`.
+    /// With parts missing and no `--footprints-from`: a board beside the
+    /// schematic under another name (the folder's only board), which may
+    /// have the designer's footprints: `--footprints-from <this>`. The
+    /// board of the schematic's own name is used without asking
+    /// (`footprints_from_project_board`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footprints_from_candidate: Option<PathBuf>,
+    /// Without `--footprints-from`: the parts that took their footprint
+    /// from the project's own board (`<schematic>.kicad_pcb` beside the
+    /// schematic), because no library has the schematic's footprint or the
+    /// library's has no pad for a symbol pin on a named net. The other
+    /// parts use the libraries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footprints_from_project_board: Option<KiCadProjectBoardFootprints>,
     /// Footprints not in the library the schematic names, taken from
     /// another library, under KiCad 9's name, under KiCad 10's (a vendor
     /// prefix: `Texas_DSG0008A_WSON-8-...`) or from an add-on library under
@@ -494,6 +505,7 @@ pub fn import_kicad_netlist_with_options(
         libraries: &libraries,
         notes: &library_notes,
         designer: designer.as_ref(),
+        donor_only: None,
         pins: &pins,
         library_parts: netlist
             .child("libparts")
@@ -502,7 +514,29 @@ pub fn import_kicad_netlist_with_options(
         verified_fields: None,
     };
     let mut findings = Findings::default();
+    let blank = board.clone();
     place_symbols(&mut board, components, &lookup, &mut findings, is_schematic)?;
+    // The project's own board supplies the footprints the libraries
+    // cannot (trial 2026-12-09: 4 of 7 unseen projects stopped here).
+    let project_board = if designer.is_none() {
+        project_board::supply(
+            project_board::ProjectBoard {
+                input,
+                written: &board_path,
+                blank: &blank,
+                components,
+                from_schematic: is_schematic,
+            },
+            &lookup,
+            &mut board,
+            &mut findings,
+        )
+    } else {
+        project_board::Supplied::default()
+    };
+    // The board the footprints come from: the one named, else the project's.
+    let designer_named = designer.is_some();
+    let donor = designer.as_ref().or(project_board.donor.as_ref());
     // Parts the schematic does not have (`add` in an existing
     // constraints.json).
     let added = add_parts(
@@ -519,7 +553,7 @@ pub fn import_kicad_netlist_with_options(
             &findings.local_footprints,
             &libraries,
             &library_notes,
-            designer.as_ref().map(|designer| designer.file.as_path()),
+            donor.map(|donor| donor.file.as_path()),
         )?;
     }
     fill_pad_uuids(&mut board);
@@ -577,10 +611,19 @@ pub fn import_kicad_netlist_with_options(
             if introduced.len() > 5 { "; ..." } else { "" }
         );
     }
+    let other_board = (!designer_named)
+        .then(|| board_beside(input, project, &board_path))
+        .flatten()
+        .filter(|board| Some(board) != project_board.tried.as_ref());
     let blocking = blocking::find(
         &board,
         &findings.unmatched_pin_details,
         schematic_parity.as_ref(),
+        &project_board::completion_hint(
+            designer_named,
+            project_board.tried.as_deref(),
+            other_board.as_deref(),
+        ),
     );
     if let Some(blocking) = &blocking {
         blocking.say();
@@ -588,7 +631,12 @@ pub fn import_kicad_netlist_with_options(
     if !findings.overridden.is_empty() {
         let shown = &findings.overridden[..findings.overridden.len().min(5)];
         eprintln!(
-            "import: --footprints-from replaced the footprint the schematic names for {} part{} with the board's, because no library has the schematic's (schematic_footprints_overridden): {}{}. To get the schematic's footprint, add its library to the project and import again",
+            "import: {} replaced the footprint the schematic names for {} part{} with the board's, because no library has the schematic's (schematic_footprints_overridden): {}{}. To get the schematic's footprint, add its library to the project and import again",
+            if designer_named {
+                "--footprints-from"
+            } else {
+                "the project's own board"
+            },
             findings.overridden.len(),
             if findings.overridden.len() == 1 {
                 ""
@@ -651,9 +699,7 @@ pub fn import_kicad_netlist_with_options(
             }
         );
     }
-    let footprints_from_candidate = (!findings.missing.is_empty() && designer.is_none())
-        .then(|| board_beside(input, project, &board_path))
-        .flatten();
+    let footprints_from_candidate = other_board.filter(|_| !findings.missing.is_empty());
     if let Some(candidate) = &footprints_from_candidate {
         eprintln!(
             "import: {} parts have no footprint in the libraries; {} is beside the schematic: import again with --footprints-from {} to take them from it",
@@ -668,6 +714,7 @@ pub fn import_kicad_netlist_with_options(
         nets,
         missing_parts: findings.missing.len(),
         footprints_from_candidate,
+        footprints_from_project_board: project_board.report,
         missing: fold_missing(&findings.missing),
         substituted: findings.substituted,
         footprint_id_changes: findings.footprint_id_changes,
@@ -693,9 +740,9 @@ pub fn import_kicad_netlist_with_options(
         clearance_conflicts: footprint_checks.clearance_conflicts,
         footprint_findings: footprint_checks.footprint_findings,
         edge_connectors,
-        footprints_from_board: designer.is_some().then_some(findings.from_board),
-        board_versions: designer.is_some().then_some(findings.board_versions),
-        drifted_footprints: designer.is_some().then(|| drifted_lines(findings.drift)),
+        footprints_from_board: donor.is_some().then_some(findings.from_board),
+        board_versions: donor.is_some().then_some(findings.board_versions),
+        drifted_footprints: donor.is_some().then(|| drifted_lines(findings.drift)),
         schematic_footprints_kept: findings.schematic_kept,
         schematic_footprints_overridden: findings.overridden,
         donor_connectivity,
