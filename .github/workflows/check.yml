@@ -4,10 +4,11 @@ name: check
 # The gate on every push and pull request: scripts/check.sh --fast (the
 # unit tests of every crate, the CLI tests, the fixture tests on
 # tests/fixtures, the Python tests, workspace clippy, a release build) and
-# rustfmt. Every night (and on demand): scripts/check.sh --full with KiCad
-# 10 installed, so that the tests that need kicad-cli run (the agent
-# walkthrough, the fixture tests of KiCad's connectivity and pours, the
-# CLI test's KiCad case) and the slow placer tests.
+# rustfmt, and the Rust tests on Windows (without KiCad). Every night (and
+# on demand): scripts/check.sh --full with KiCad 10 installed, so that the
+# tests that need kicad-cli run (the agent walkthrough, the fixture tests
+# of KiCad's connectivity and pours, the CLI test's KiCad case) and the
+# slow placer tests.
 
 on:
   push:
@@ -48,6 +49,43 @@ jobs:
         # No kicad-cli on GitHub's runners: the KiCad tests say so and
         # pass; the nightly job runs them.
         run: bash scripts/check.sh --fast
+
+  windows:
+    name: tests and build (Windows)
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+      # The Rust tests of scripts/check.sh --fast (the Python tests are the
+      # benchmark harnesses', which run on Linux only). No KiCad here: the
+      # tests that run kicad-cli say so and pass, and the ones that stand a
+      # shell script in for kicad-cli are Unix-only, so nothing on Windows
+      # checks a run of kicad-cli.
+      - name: Unit tests of the placer
+        run: cargo test --release --no-fail-fast -p pcb-placer --lib --test orientation
+      - name: Unit tests of the other crates
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --release --no-fail-fast -p pcb-router -p pcb-kicad-file -p pcb-kicad-check \
+            -p pcb-kicad-route -p pcb-kicad-place -p pcb-kicad -p pcb-kicad-import -p pcb-kicad-lab \
+            -p pcb-global -p pcb-topo -p config-reference
+      - name: The binary's tests
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --release --no-fail-fast -p pcb-maker --bins --test cli_exit_codes \
+            --test native_verification --test router_fingerprint --test config_reference \
+            --test hostile_inputs --test fixtures
+      - name: Build
+        run: cargo build --release --locked --bin pcb-maker
+      - name: The binary runs
+        run: target/release/pcb-maker.exe --version
 
   lint:
     name: rustfmt

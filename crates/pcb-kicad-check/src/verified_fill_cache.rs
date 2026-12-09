@@ -318,11 +318,16 @@ fn native_engine(program: &OsStr) -> Option<Vec<String>> {
 }
 
 fn engine_files(executable: &Path) -> Option<Vec<String>> {
+    // KiCad's modules are `.kiface` files; on Windows they are DLLs.
+    let module = |name: &str| {
+        let suffix = if cfg!(windows) { "dll" } else { "kiface" };
+        native_file_sha256(&executable.with_file_name(format!("{name}.{suffix}")))
+    };
     Some(vec![
         executable.to_str()?.to_string(),
         native_file_sha256(executable)?,
-        native_file_sha256(&executable.with_file_name("_pcbnew.kiface"))?,
-        native_file_sha256(&executable.with_file_name("_eeschema.kiface"))?,
+        module("_pcbnew")?,
+        module("_eeschema")?,
     ])
 }
 
@@ -380,9 +385,15 @@ fn resolve_program(program: &OsStr) -> Option<PathBuf> {
     if program.components().count() != 1 {
         return program.canonicalize().ok();
     }
+    // Windows runs `kicad-cli` as `kicad-cli.exe`.
+    let program = if cfg!(windows) && program.extension().is_none() {
+        program.with_extension("exe")
+    } else {
+        program.to_path_buf()
+    };
     let path = env::var_os("PATH")?;
     env::split_paths(&path)
-        .map(|directory| directory.join(program))
+        .map(|directory| directory.join(&program))
         .find(|entry| {
             let Ok(metadata) = entry.metadata() else {
                 return false;

@@ -1,0 +1,6 @@
+# Copyright (C) 2026 Florian Loitsch.
+#
+# No line-ending conversion on any system: the boards, reports and
+# expected outputs under tests/ are compared and hashed byte by byte, and
+# a Windows checkout would otherwise turn their LF into CRLF.
+* -text

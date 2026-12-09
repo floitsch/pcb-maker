@@ -170,7 +170,7 @@ pub fn repair_kicad_silkscreen(
     let result_board = output.join(format!("{board_id}.kicad_pcb"));
     let proposal = output.join("silkscreen-proposal.json");
     remove_if_present(&proposal)?;
-    let process = Command::new("python3")
+    let process = Command::new(crate::native_report::kicad_python())
         .arg("-c")
         .arg(include_str!("silkscreen.py"))
         .arg(&source_board)
@@ -339,7 +339,7 @@ mod tests {
             include_str!("silkscreen.py"),
         )
         .unwrap();
-        let output = Command::new("python3")
+        let output = Command::new(crate::native_report::kicad_python())
             .arg("-c")
             .arg(format!(
                 "import sys, json; sys.path.insert(0, sys.argv[1]); import silkscreen; \

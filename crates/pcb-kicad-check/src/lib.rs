@@ -31,6 +31,7 @@ use pcb_kicad_file::{fs_util::*, kicad_nets::*, kicad_sexpr::*};
 
 pub mod drc_cache;
 pub mod kicad_config;
+mod kicad_locate;
 pub mod ledger;
 pub mod native_report;
 pub mod net_witness;

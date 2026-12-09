@@ -436,16 +436,43 @@ fn old_kicad_warning(version: &str) -> Option<String> {
 /// The kicad-cli program pcb-maker runs: `PCB_KICAD_CLI` (a path, for a
 /// KiCad that is not on the PATH, such as macOS's
 /// `/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli`), else
-/// `kicad-cli` on the PATH.
+/// `kicad-cli` on the PATH. On Windows, where KiCad's installer leaves the
+/// PATH alone, after the PATH the standard install directories
+/// (`kicad_locate`: `C:\Program Files\KiCad\10.0\bin\kicad-cli.exe`).
 pub fn kicad_cli() -> std::ffi::OsString {
-    std::env::var_os("PCB_KICAD_CLI")
-        .filter(|program| !program.is_empty())
-        .unwrap_or_else(|| "kicad-cli".into())
+    if let Some(named) = std::env::var_os("PCB_KICAD_CLI").filter(|program| !program.is_empty()) {
+        return named;
+    }
+    if cfg!(windows)
+        && let Some(found) = crate::kicad_locate::kicad_cli_of_this_windows(KICAD_MAJOR)
+    {
+        return found.into_os_string();
+    }
+    "kicad-cli".into()
+}
+
+/// The Python that runs the checks written against KiCad's `pcbnew`
+/// module and the small scripts beside them: `python3` on the PATH; on
+/// Windows, which has no `python3` and whose KiCad brings its own
+/// interpreter with `pcbnew`, the `python.exe` beside [`kicad_cli`], else
+/// `python` on the PATH.
+pub fn kicad_python() -> std::ffi::OsString {
+    if cfg!(windows) {
+        crate::kicad_locate::python_on_windows(Path::new(&kicad_cli()), &|path| path.is_file())
+    } else {
+        "python3".into()
+    }
 }
 
 /// What pcb-maker needs of KiCad and how to point it at kicad-cli: the
 /// next action of a run that found none (`check_kicad_cli`).
+#[cfg(not(windows))]
 pub const KICAD_REQUIREMENT: &str = "pcb-maker needs KiCad 10's kicad-cli: install KiCad 10 and put kicad-cli on the PATH, or set PCB_KICAD_CLI to the program (on macOS /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli)";
+
+/// What pcb-maker needs of KiCad and how to point it at kicad-cli: the
+/// next action of a run that found none (`check_kicad_cli`).
+#[cfg(windows)]
+pub const KICAD_REQUIREMENT: &str = "pcb-maker needs KiCad 10's kicad-cli: install KiCad 10 (kicad-cli.exe is looked for on the PATH, then under C:\\Program Files\\KiCad\\<version>\\bin and %LOCALAPPDATA%\\Programs\\KiCad\\<version>\\bin), or set PCB_KICAD_CLI to the program";
 
 /// The agent commands' check of kicad-cli before any work: `kicad-cli
 /// version` (asked once per process and cached) must run and give KiCad
@@ -588,7 +615,7 @@ fn run_kicad_report_untimed(arguments: &[&str], output: &Path, input: &Path) -> 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn run_report_command(
     program: &OsStr,
     arguments: &[&str],
@@ -942,7 +969,7 @@ fn connectivity_evidence(
     } else {
         (board, refill)
     };
-    let mut command = Command::new("python3");
+    let mut command = Command::new(kicad_python());
     command
         .args(["-I", "-c", include_str!("connectivity_partition.py")])
         .arg(board)
@@ -1093,7 +1120,7 @@ fn bounded_native_board_probe(
         serde_json::to_vec(input_data).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    let mut command = Command::new("python3");
+    let mut command = Command::new(kicad_python());
     command
         .args(["-I", "-c", script])
         .arg(&input)
