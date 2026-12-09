@@ -2210,6 +2210,15 @@ def scaled_timeout(arguments, budget=None, guard=None):
     return round(max(DEFAULT_TIMEOUT_SECONDS, stretched + FIXED_TIMEOUT_SECONDS))
 
 
+def sides_kept(constraints):
+    """The reference patterns of the parts that keep their side when a
+    task's sides are freed (--free-sides): the parts the constraints hold,
+    keep at an edge, place or give a side."""
+    named = [entry["part"] for key in ("edge", "place") for entry in constraints.get(key, []) if entry.get("part")]
+    return (constraints.get("fixed", []) + constraints.get("back", []) + constraints.get("front", [])
+            + [re.sub(r"([*?\\])", r"\\\1", reference) for reference in named])
+
+
 def run_admitted(task, arguments, token):
     if arguments.schematic:
         return schematic_admitted(task, arguments, token)
@@ -2249,6 +2258,16 @@ def run_admitted(task, arguments, token):
         # escaped to match only themselves.
         escaped = [re.sub(r"([*?\\])", r"\\\1", r) for r in netless]
         constraints["fixed"] = constraints.get("fixed", []) + [r for r in escaped if r not in constraints.get("fixed", [])]
+    sides_freed = None
+    if arguments.free_sides:
+        # Sides left to the tool, as after a schematic import: every free
+        # surface-mount part on the back goes to the front (sides_kept).
+        keep = sides_kept(constraints)
+        binary = arguments.binary if arguments.free_sides is True else arguments.free_sides
+        fronted = harness_common.run_group(
+            [str(binary), "front-kicad-footprints", str(board), str(board)] + (["--keep", ",".join(keep)] if keep else []),
+            capture_output=True, text=True, check=True)
+        sides_freed = len(json.loads(fronted.stdout)["flipped"])
     (source / "constraints.json").write_text(json.dumps(constraints))
     # What the layout got: compare.py marks a board whose prepared
     # constraints differ between two runs (another task list, or run.py's
@@ -2304,6 +2323,8 @@ def run_admitted(task, arguments, token):
     if labels_dropped is not None:
         # The labels of movable parts unplace took off the board (LABELS).
         row.update(labels=LABELS, labels_dropped=labels_dropped)
+    if sides_freed is not None:
+        row["sides_freed"] = sides_freed
     if arguments.budget_scale != 1:
         row["budget_scale"] = arguments.budget_scale
     if code == "reused":
@@ -3420,6 +3441,10 @@ def main():
     parser.add_argument("--estimates", type=Path, default=tier_estimates.DEFAULT_ESTIMATES,
                         help="the per-board estimates (default %(default)s; tier_estimates.py --refresh "
                              "writes it; scripts/nightly.sh passes its own, build/nightly/estimates.json)")
+    parser.add_argument("--free-sides", nargs="?", const=True, default=False, metavar="BINARY",
+                        help="layout tasks: flip every free back-side surface-mount part to the front before the "
+                             "layout, so that the tool chooses the sides (the row's sides_freed counts them); "
+                             "BINARY is the pcb-maker with front-kicad-footprints when --binary lacks it")
     parser.add_argument("--import-near", action="store_true",
                         help="schematic tier: import with --near-decoupling and add the import's near entries "
                              "(the decoupling capacitors at their pins) to the task's constraints (row field "

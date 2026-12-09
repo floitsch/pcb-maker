@@ -39,7 +39,7 @@ The environment variables are indexed in the hand-over
 | [Router report: rules from the project](#router-report-rules-from-the-project) | 22 | - | 10 | 22 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
-| [Placer settings](#placer-settings) | 40 | 29 | 11 | 40 | 23 |
+| [Placer settings](#placer-settings) | 40 | 29 | 11 | 40 | 24 |
 | [Placer settings: tuning](#placer-settings-tuning) | 24 | 24 | 0 | 24 | 22 |
 | [Layout settings](#layout-settings) | 19 | 13 | 6 | 19 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
@@ -404,7 +404,7 @@ The placer config file of `place-kicad-board`, and the `placer` object of the la
 | `kept_poses` (internal) | `Vec<String>` | `[]` (internal) | - | References a layout continuing a previous board (`--reuse-routes`) keeps at the poses the input has them: placed already, by the previous run. Held like `fixed` ones, but not the request's holds: the warnings about fixed parts on each other or on the board's marks leave them out, and the reports count them apart. |
 | `kept_copper` (internal) | `Vec<KiCadKeptCopper>` | `[]` (internal) | - | The copper a layout continuing a previous board keeps (tracks and vias of the nets that keep theirs), each as the outline no pad of a part placed anew may enter: the copper grown by the board's clearance. The placer does not see tracks otherwise; these are lowered as pad keepouts on their sides (`add_kept_copper`). |
 | `free` | `Vec<String>` | `[]` | placer.md | References that may move even though a default rule would fix them. |
-| `allow_back` | `Vec<String>` | unset | - | Reference patterns of movable front-side SMD footprints the placer may put on the back to relieve overcrowding, a same-side region conflict, or a single unplaced part. Defaults to empty. Explicit sides and held poses still apply. |
+| `allow_back` | `Vec<String>` | unset | placer.md | Reference patterns of the front-side SMD footprints the placer may put on the back when the front is over its area target (also for a same-side region conflict or a single unplaced part). Empty (the default): the tool chooses among all free SMD parts but connectors and switches, on a board whose free parts are all on the front. Explicit sides (`front`, `back`) and held poses still apply. |
 | `signal_anchor_seed` | `bool` | unset | - | Try one placement seed with the initial pose of a movable, signal-dense footprint estimated from the held interfaces. |
 | `deadline` (internal) | `Option<std::time::Instant>` | unset (internal) | - | Wall-clock time by which placement returns its best result (set by the layout from its budget; placement of a 404-part panel ran past 25 minutes). |
 | `work_seconds` (internal) | `Option<f64>` | unset (internal) | - | Placement work each seed may do, in seconds of an idle machine (see `core::work_per_second`): set by the layout from its budget, so that a busy or a slower machine places the same way. |

@@ -141,8 +141,11 @@ change the board before it is lowered.
   hole-to-copper clearance keeps the additional space clear on both
   sides. Slotted drills use their length, diameter and angle.
 - **Angles.** A movable part may take any quarter turn (`tuning.keep_rotation`
-  false) unless a `rotation` constraint restricts it. Only `front` and
-  `back` constraints change a part's side.
+  false) unless a `rotation` constraint restricts it.
+- **Sides.** No stage of the placement changes a part's side. `front` and
+  `back` constraints set it, and before the placement the tool chooses
+  the side of the free surface-mount parts when the front is over the
+  room's target ("Sides chosen by the tool").
 - **Held parts.** A part is held when it is locked, has no net, or sits
   where the designer put it on purpose: its body leaves the outline, it
   reaches within `tuning.edge_keep_mm` (3 mm) of a rule area that forbids
@@ -924,6 +927,76 @@ drops one, and ranks by the probe's open terminals, then unfinished nets,
 then nets in conflict. With `repair` each probe is a whole first route.
 Off because the dense medians stayed flat.
 
+## Sides chosen by the tool
+
+`place/side_assign.rs::assign_sides`, in `prepare` after the first
+lowering (`lower_with_sides`); the board is lowered again with the choice.
+
+- **When:** the room says the front lacks area for its parts
+  (`room.utilization` over `room.target_utilization`, 0.7: the level the
+  room sizes outlines to and above which it reports `missing_mm2`) and no
+  free surface-mount part is on the back (a schematic import's state; a
+  free part on the back says the sides were chosen and they stand; a
+  connector or a panel's repeated reference there says nothing). With
+  `placer.allow_back` set the parts it names are the candidates and the
+  second condition falls away. The choice has no level of its own. An
+  outline the tool sizes for one side is under the target (1 / 1.5 of
+  the board for the parts on more than two layers, a half on two, before
+  the edge band), so such a board stays on one side. Measured with a
+  level of 0.65 (`experiments/side-assign.md`): every board the choice
+  helped had its front at 70 % and more; the three from-schematic
+  projects at 68 % went to both sides and two of them lost (eis from
+  complete at three seeds to 8, 10 and 3 open, cynthion from 4 open to
+  67).
+- **Candidates:** front-side parts with surface-mount pads on the front
+  only, not fixed, with no constraint of the brief, no slot and no mark
+  attached; connectors and switches stay (`reached_by_hand`), and parts
+  of 32 pads and more (`LARGE_IC_PADS`): on the designers' boards that use
+  both sides 46 of 54 such ICs are on the front.
+- **How much:** the area that leaves both sides equally full,
+  `(front * usable_back - back * usable_front) / (usable_front + usable_back)`.
+  A side's share here includes the pin fields of the other side's
+  movable through-hole parts (`pin_fields`: the box around a part's holes
+  and plated pads, at most its body): `room.utilization` counts a
+  through-hole part on its own side only, but its pins cross every layer
+  and no part escapes among them. On a board of sockets (ecad-viewer
+  video: 45 through-hole parts, the front at 70.3 %, the back at 0 by the
+  room) the equal level by the room alone sent every surface-mount part
+  to the back, five QFPs among them, and left 196 to 269 connections open
+  against 0 to 75. Moving less was measured and not kept: with only the
+  area that brings the front to the room's target, and beyond it only
+  parts whose move costs no net, half as many nets have pads on both
+  sides, but at placer seed 1 three of the four boards that balancing
+  completes strictly kept open connections (OpenFC 3, eurorack-pmod 4,
+  MIDAS-MK2.1 1), at three times the work; the two boards no choice
+  completes had fewer open (glasgow 61 against 98, cynthion 85 against
+  125). A front at the room's target can be placed; it is not yet easy
+  to route.
+- **Which:** a two-way partition by the netlist. The count is the nets of
+  2 to 8 parts, not poured, with surface-mount parts on both sides
+  (drilled pads are on both and count for neither). The first choice
+  grows the back's set one part at a time, each time the part whose move
+  leaves the fewest such nets (fewest pads first among equals), so a part
+  whose neighbours have gone follows them; then up to four
+  Fiduccia-Mattheyses passes move single parts either way within a
+  twentieth of the wanted area and keep the best prefix. No seed: the
+  choice is a function of the board and its constraints.
+- **Reported:** `sides` in `board-placer.json` (utilization as given and
+  after, pooled, parts moved, nets with pads on both sides, the `front`
+  entries for one-sided assembly, or why no part moved) and one `next:` line whenever a side is over the target,
+  also when every part found a place.
+
+The placement's wirelength stays planar: a net with pads on both sides
+costs what it costs on one. A term for the via was not added: no stage
+moves a part between sides, so the term could not keep a cluster on one
+side, and within a side the planar pull already holds a part at its
+net's other pads (a capacitor on the back lies under its IC).
+
+The choice by area that this replaced (`move_to_back`: the permitted
+parts largest first until the front reached the target) read no net: on
+cynthion it left 203 nets with pads on both sides against the designer's
+127; this one leaves 100.
+
 ## Outline sizing and the free dimension
 
 The placer places within a given outline. An outline the tool sizes
@@ -939,7 +1012,12 @@ settled size is kept in the resolved constraints (`settled`, not an
 input), so every later application of the outline gives it, and reported
 as `sized_outline` (`KiCadSizedOutline`). It costs one lowering, and a
 second where the size was raised: no placement and no route, so the place
-check and the layout agree and the placement keeps its budget. Where a
+check and the layout agree and the placement keeps its budget. The room
+is asked after the sides are chosen at the area's size ("Sides chosen by
+the tool"): a board whose parts would fill the front beyond the target
+there is sized for two sides and stays at the designers' size instead of
+being raised to the one-sided one. With the `front` entries the tool
+prints (`sides.front_only`) it is one-sided and sized so. Where a
 placement leaves parts without a place, `place_kicad_board` places again
 on `room.suggested_outline_mm` (at most three times), the step the
 verdict would otherwise hand the agent; that size depends on the

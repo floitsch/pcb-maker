@@ -74,8 +74,10 @@ pub struct LoweredPlacement {
     pub(crate) confirmed_sub_boards: Option<crate::sub_boards::Confirmed>,
     pub(crate) placement_courtyard: Vec<crate::placement_constraints::KiCadPlacementCourtyard>,
     pub constraint_warnings: Vec<String>,
-    /// References moved to the rear by the optional side assignment.
+    /// References moved to the rear by the side assignment.
     pub back_side_assignments: Vec<String>,
+    /// The sides before and after it, when a side was over the target.
+    pub sides: Option<crate::board_placer::KiCadSides>,
     /// Copper layers signals can use (the board's layers less the planes
     /// a multilayer stack keeps): what the routing demand spreads over.
     pub routing_layers: f64,
@@ -443,6 +445,7 @@ pub fn lower_placement(
             .map_or_else(Vec::new, |brief| brief.placement_courtyard.clone()),
         constraint_warnings,
         back_side_assignments: Vec::new(),
+        sides: None,
         routing_layers: context.routing_layers,
         poured,
         attached_marks: attached,
