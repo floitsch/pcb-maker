@@ -38,7 +38,10 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
      library or fix the pin as the message says ("A board to take
      footprints from", below).
    - To keep an existing board's outline and mounting holes, add
-     `--outline-from <that board.kicad_pcb>`; to also keep its
+     `--outline-from <that board.kicad_pcb>` (where the project's own
+     board has an outline, a stderr line gives its size and this
+     option with the path; the import does not take it by itself); to
+     also keep its
      connectors and other mechanical parts where they are,
      `--mechanical-from <that board.kicad_pcb>` instead (delete a
      part's `place` entry in `constraints.json` to release it).
@@ -99,7 +102,13 @@ footprint and clearance checks.
   `--mechanical-from <board>` also holds its connectors, switches,
   indicators, parts over the edge and locked parts where they are (both
   below). Without either, `"outline": {}` in `constraints.json` sizes
-  the board from the parts.
+  the board from the parts. The outline of the project's own board is
+  not taken without asking (it would bind a board of your own, and a
+  dense board need not fit the designer's outline with this placement):
+  where that board has one, `outline_from_candidate` (`board`,
+  `width_mm`, `height_mm`) and one stderr line name the option ("the
+  project's board P/B.kicad_pcb has an outline of 32 x 16 mm: add
+  --outline-from P/B.kicad_pcb to keep it").
 
 ## One command: `layout-kicad-schematic`
 

@@ -1587,16 +1587,24 @@ fn the_copper_layers_come_from_layers_else_the_projects_board_else_the_default()
     let written = directory.join("out").join("p.kicad_pcb");
     // No board beside the schematic.
     assert!(project_board::own(&input, &written).is_none());
+    let edge = std::cell::Cell::new("");
     let board = |layers: &str| {
+        let edge = edge.get();
         fs::write(
             directory.join("p.kicad_pcb"),
-            format!("(kicad_pcb (layers (0 \"F.Cu\" signal) {layers} (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)))"),
+            format!("(kicad_pcb (layers (0 \"F.Cu\" signal) {layers} (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) {edge})"),
         )
         .unwrap();
         project_board::own(&input, &written)
     };
     let four = board("(4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal)").unwrap();
     assert_eq!(four.copper_layers, Some(4));
+    // Without an outline there is none to offer; with one, its extent.
+    assert!(four.outline.is_none());
+    edge.set("(gr_rect (start 10 20) (end 42.5 36) (layer \"Edge.Cuts\"))");
+    let outline = board("").unwrap().outline.unwrap();
+    assert_eq!((outline.width_mm, outline.height_mm), (32.5, 16.0));
+    edge.set("");
     let (count, from) = copper_layers(None, None, Some(&four));
     assert_eq!(count, 4);
     assert!(from.starts_with("the project's own board's, "), "{from}");

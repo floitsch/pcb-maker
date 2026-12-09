@@ -51,7 +51,7 @@ pub use mechanical_parts::{
     KiCadMechanicalMetadataUuid, KiCadMechanicalPlatedDrill,
 };
 pub use parity::KiCadImportParity;
-pub use project_board::KiCadProjectBoardFootprints;
+pub use project_board::{KiCadOutlineCandidate, KiCadProjectBoardFootprints};
 pub use source_findings::{
     KiCadImportFootprintEvidence, KiCadImportFootprintFinding, KiCadImportFootprintItem,
 };
@@ -85,6 +85,11 @@ pub struct KiCadNetlistImport {
     /// parts use the libraries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footprints_from_project_board: Option<KiCadProjectBoardFootprints>,
+    /// Without `--mechanical-from` and `--outline-from`: the project's own
+    /// board has an outline of this extent, and `--outline-from <board>`
+    /// keeps it (also on stderr). The import does not take it by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline_from_candidate: Option<KiCadOutlineCandidate>,
     /// Footprints not in the library the schematic names, taken from
     /// another library, under KiCad 9's name, under KiCad 10's (a vendor
     /// prefix: `Texas_DSG0008A_WSON-8-...`) or from an add-on library under
@@ -446,6 +451,12 @@ pub fn import_kicad_netlist_with_options(
         .footprints_from
         .map(crate::board_footprints::BoardFootprints::read)
         .transpose()?;
+    // The project's own board, for what the command line leaves open: the
+    // layer count, and the outline to offer.
+    let own = mechanical
+        .is_none()
+        .then(|| project_board::own(input, &board_path))
+        .flatten();
     let (layers, copper_layers_from) = match &stackup {
         Some(stackup) => (
             stackup.report.copper_layers.len(),
@@ -468,15 +479,7 @@ pub fn import_kicad_netlist_with_options(
                 }
                 .into(),
             ),
-            _ => copper_layers(
-                options.layers,
-                designer.as_ref(),
-                // Read only where it decides.
-                (options.layers.is_none() && designer.is_none())
-                    .then(|| project_board::own(input, &board_path))
-                    .flatten()
-                    .as_ref(),
-            ),
+            _ => copper_layers(options.layers, designer.as_ref(), own.as_ref()),
         },
     };
     let mut board = empty_board(layers)?;
@@ -747,6 +750,10 @@ pub fn import_kicad_netlist_with_options(
             candidate.display()
         );
     }
+    let outline_from_candidate = own.and_then(|own| own.outline);
+    if let Some(candidate) = &outline_from_candidate {
+        candidate.say();
+    }
     Ok(KiCadNetlistImport {
         board: board_path,
         footprints: findings.footprints,
@@ -754,6 +761,7 @@ pub fn import_kicad_netlist_with_options(
         missing_parts: findings.missing.len(),
         footprints_from_candidate,
         footprints_from_project_board: project_board.report,
+        outline_from_candidate,
         missing: fold_missing(&findings.missing),
         substituted: findings.substituted,
         footprint_id_changes: findings.footprint_id_changes,

@@ -21,7 +21,10 @@
 //!
 //! By the same reasoning the board gives the copper layer count where the
 //! command line gives none (`own`): a four-layer design imported on two
-//! layers fails for no reason its user can see.
+//! layers fails for no reason its user can see. Its outline is not taken
+//! without asking (it would bind a user who wants a board of their own,
+//! and a dense board need not fit it with this placement): the import
+//! names the option that takes it (`KiCadOutlineCandidate`).
 
 use super::*;
 use crate::board_footprints::BoardFootprints;
@@ -33,6 +36,28 @@ pub struct KiCadProjectBoardFootprints {
     pub board: PathBuf,
     /// One line per part: `J8: <footprint> (<why the library's was not used>)`.
     pub parts: Vec<String>,
+}
+
+/// Without `--mechanical-from` and `--outline-from`: the project's own
+/// board has an outline, which `--outline-from <board>` keeps.
+#[derive(Clone, Debug, Serialize)]
+pub struct KiCadOutlineCandidate {
+    pub board: PathBuf,
+    /// The outline's extent.
+    pub width_mm: f64,
+    pub height_mm: f64,
+}
+
+impl KiCadOutlineCandidate {
+    pub(super) fn say(&self) {
+        eprintln!(
+            "import: the project's board {} has an outline of {} x {} mm: add --outline-from {} to keep it (outline_from_candidate); without it the board is sized from the parts",
+            self.board.display(),
+            self.width_mm,
+            self.height_mm,
+            self.board.display()
+        );
+    }
 }
 
 pub(super) struct ProjectBoard<'a> {
@@ -68,6 +93,8 @@ pub(super) struct Own {
     /// Its copper layers, where their count is one a board can have (even,
     /// two or more).
     pub copper_layers: Option<usize>,
+    /// Its outline's extent, where it has an outline the tool reads.
+    pub outline: Option<KiCadOutlineCandidate>,
 }
 
 /// The project's own board, read for what it says of the board to make;
@@ -90,9 +117,28 @@ pub(super) fn own(input: &Path, written: &Path) -> Option<Own> {
                 .count()
         })
         .filter(|count| *count >= 2 && count % 2 == 0);
+    let round = |value: f64| (value * 100.0).round() / 100.0;
+    let outline = pcb_kicad_file::outline::board_loops(&pcb)
+        .ok()
+        .and_then(|loops| {
+            let extent = |axis: usize| {
+                let along = loops.outline.iter().map(|point| point[axis]);
+                along.clone().fold(f64::NEG_INFINITY, f64::max)
+                    - along.fold(f64::INFINITY, f64::min)
+            };
+            let (width, height) = (extent(0), extent(1));
+            (width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()).then(|| {
+                KiCadOutlineCandidate {
+                    board: board.clone(),
+                    width_mm: round(width),
+                    height_mm: round(height),
+                }
+            })
+        });
     Some(Own {
         board,
         copper_layers,
+        outline,
     })
 }
 
