@@ -1015,6 +1015,21 @@ pairs (`CROSSOVERS_BY_DEFAULT`). Where the router routes the stubs it
 crosses them itself, and the launch keeps `CROSSING_ROOM` (via + 2c + w)
 beyond the stubs. A failed link leaves no crossover copper.
 
+**Pads in opposite orders.** Two lines side by side on one layer keep
+their order, so whether a pair can run coupled from one part to the other
+without a crossing is told by the pads alone: the positive pad on the
+left of the way out of one part has to be on the right of the way out of
+the other, wherever the parts stand and however they are turned (a
+pair's series parts side by side pass the order on). With the pairs on,
+the verdict names the pairs between two parts whose pads ask for a
+crossing, with the pins to exchange (`verdict/pair_order.rs`; the next
+action starts with "differential pairs reach their two parts in opposite
+orders"): surface pads at an edge of their part's pads, side by side
+across their way out; plated holes, a part of the two pads alone, pads
+inside a grid and pads one behind the other tell no order. The tester's
+FPGA board has it on all four TMDS pairs
+(docs/experiments/pair-source.md).
+
 **A pair's stubs in the plan.** A crossover goes only where the link
 carries the stubs: one whose stubs the router routed walled in a pad
 (ch32v003's D+). With that rule and the crossing room, jetson's designer
