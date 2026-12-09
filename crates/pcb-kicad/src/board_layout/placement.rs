@@ -284,14 +284,7 @@ pub(super) fn prepare_placed_board(
     let planned = planned_pours(&pcb, router_config)?;
     if !planned.is_empty() {
         if router_config.add_pours.is_empty() {
-            eprintln!(
-                "automatic planes: {}",
-                planned
-                    .iter()
-                    .map(|pour| format!("{} on {}", pour.net, pour.layers.join(", ")))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            );
+            eprintln!("automatic planes: {}", planned_pours_line(&planned));
         }
         add_pour_zones(&mut pcb, &planned)?;
         fs::write(placed_board, format!("{}\n", encode(&pcb)))

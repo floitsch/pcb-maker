@@ -393,7 +393,8 @@ history) and (1 + present price × occupancy). On top come
 (3) on another net's pour (impassable on an exclusive plane) and
 `layer_preference_cost` (10) off a net's preferred layers; plus
 `pin_row_cost` (2 mm) in another net's pin-row gap and `bend_cost` (0.1 mm
-per 45°; setting `tuning.bend_cost`). A via costs `via_cost` (8) with the same factors, `plane_via_cost`
+per 45°; setting `tuning.bend_cost`). A via costs `via_cost` (8) with the same factors
+(of the plane cut only the outer layers': its hole does not cut an inner plane, [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
 (2) toward a pour. The heuristic is an octile bound aware of layer
 directions for up to 12 targets and an exact distance transform for larger
 trees. In *hard* mode (the repairs) any occupied cell is a wall.
@@ -554,10 +555,22 @@ their pours or route as tracks. Connected, a pad inside its pour joins it;
 a pour-net pad off its pour gets a stub and a via to the nearest free pour
 node. `PourMap::build` (`pcb-router/src/pour.rs`) labels the pieces where
 the pour's brush fits; `router/pour_analysis/` names the main piece.
-Other nets pay `plane_cut_cost` on a pour, scaled by the layer's coverage
-relative to the least covered layer. An *exclusive* rung (`exclusive_planes`) keeps one
+Other nets' tracks pay `plane_cut_cost` on a pour, scaled by the layer's coverage
+relative to the least covered layer; their vias pay it for the pours of the two outer layers
+only (`via_cut`; until 2026-12-04 a via paid the product over all the pours it pierced, nine
+times its cost through two planes, and the connect rungs of a six-layer board lost their
+probes to `pours=tracks`; free on every layer, the two-layer boards of the expansion tier
+lost two passes to vias among the signal tracks). An *exclusive* rung (`exclusive_planes`) keeps one
 inner plane (two from six layers) free of other nets' tracks. `add_pours` adds
-zones (`pour_plan.rs`; entries name `net` and `layers`). Set
+zones (`pour_plan.rs`; entries name `net` and `layers`). Without it and without a pour
+on the board, `planned_pours` plans a multilayer board's planes (`automatic_planes`):
+the ground of the most pads on the first inner layer, the supply of the most pads
+(`supply_widths::supply`: a rail's name or a power-input pin) on the last, and on that
+layer a pad region of priority 1 for each further supply of `SPLIT_PADS` (8) pads whose
+box, or whose largest cluster's (`SPLIT_LINK_MM` 4), holds no pad of the supplies
+planned before it, meets none of their regions and covers at most a third of the board
+(`split_region`). Zones of several nets on one layer are within the pour model: the
+lowering cuts a higher-priority zone out of the plane (`lower/planes.rs`). Set
 `thermal_bridge_width_mm` per generated pour to set its thermal relief
 spoke width. The default is 0.30 mm and the minimum is the generated
 zone's minimum width of 0.25 mm.
@@ -583,7 +596,8 @@ In2.Cu around three pads of `rail` with a 2 mm margin.
 Pads must belong to uniquely named footprints and to the requested net.
 Where one logical pad number names several physical pads, the box includes
 each centre. The router recomputes its generated outline when an anchor
-moves. Bounded pours use `plane: false`. Distinct anchor sets can add
+moves. Bounded pours use `plane: false` and are written with priority 1, above a
+whole-board zone of another net on their layer. Distinct anchor sets can add
 separate regions on the same net and layer, alongside existing authored
 zones. The native checks after fill still verify that the copper connects
 the terminals.
