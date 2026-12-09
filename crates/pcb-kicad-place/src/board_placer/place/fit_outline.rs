@@ -25,8 +25,9 @@ fn round_up(value: f64) -> f64 {
     (value * 2.0 - 1.0e-9).ceil() / 2.0
 }
 
+/// The parts without a place (a part both unplaced and illegal is one).
 fn missed(result: &KiCadBoardPlacerResult) -> usize {
-    result.unplaced.len() + result.illegal.len()
+    without_place(result).len()
 }
 
 fn broken(result: &KiCadBoardPlacerResult) -> usize {

@@ -1049,10 +1049,17 @@ leaves parts (area is not what they lack: CM5_MINIMA_3's J101 in
 docs/experiments/sized-outline.md); then, and where no size tried holds
 the parts, `placed` is false and the summary says so. The board written
 is the one on the outline given: the search changes the report alone. It
-costs its placements: kolibri's failed place check went from 79 s to
-188 s (two trials, 6 threads). The room's estimate alone, which the
-advice gave before 2026-12-09, crept: kolibri's 32 x 16 mm got 34 x 17,
-then 35 x 17.5, and places at 40 x 20. Not run for an outline in pieces,
+costs a placement per size tried, on top of the failed one (one size on
+seven of the nine failing boards tried; kolibri three: 34 x 17 and 36 x
+18 without a place for all, 40 x 20 with, 79 s for the check before and
+188 s with two sizes, at 6 threads). The room's
+estimate alone, which the advice gave before 2026-12-09, holds the parts
+on most boards and is the first size tried; where it does not, following
+it crept: kolibri's 32 x 16 mm got 34 x 17, 35 x 17.5, 35.5 x 18 and
+then 40 x 20.5, five place checks; smartknob's default import (J2
+without a place at any size) got a board an eighth larger every round
+without end, where the search now stops at the second size, 32 % full,
+and says that the size is not what the part lacks. Not run for an outline in pieces,
 a panel, `shrink`, or a layout continuing a board.
 
 Until 2026-12-03 the layout sized by trial: a full placement and a
