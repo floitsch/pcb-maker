@@ -22,7 +22,8 @@ what works today and what does not.
   "Update PCB from Schematic" would, with starter `constraints.json` and
   `layout.json`. Where the libraries lack a part's footprint, or have one
   without a pad for a symbol pin, the project's own board beside the
-  schematic supplies it. `--footprints-from <board>` takes every
+  schematic supplies it; that board also gives the copper layer count
+  (`--layers N` sets another). `--footprints-from <board>` takes every
   footprint from a board, `--outline-from <board>` its outline and
   mounting holes, `--mechanical-from <board>` also its connectors,
   switches and indicators at their poses. The import exits 1 where
