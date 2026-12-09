@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::footprint_bodies::{connector_mouth, local_body};
+use crate::kicad_nets::footprint_value;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Serialize)]
@@ -651,21 +652,12 @@ fn parts_of(pcb: &Expr, names: &NetNames) -> Result<Vec<Part>, String> {
                 },
             });
         }
-        let property = |name: &str| {
-            footprint
-                .children()
-                .iter()
-                .find(|item| {
-                    item.head() == Some("property")
-                        && item.children().get(1).and_then(Expr::atom) == Some(name)
-                })
-                .and_then(|item| item.children().get(2).and_then(Expr::atom))
-                .unwrap_or("")
-                .to_string()
-        };
         parts.push(Part {
             reference: footprint_reference(footprint).unwrap_or_default(),
-            value: property("Value"),
+            // A board of KiCad 6 or 7 spells the value as `fp_text`: read
+            // as a property alone, every part of a designer's older board
+            // had the empty value and `unique_parts` counted footprints.
+            value: footprint_value(footprint).unwrap_or_default(),
             footprint: footprint
                 .children()
                 .get(1)

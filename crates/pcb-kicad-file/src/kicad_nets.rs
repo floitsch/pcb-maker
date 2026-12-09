@@ -273,6 +273,22 @@ pub fn footprint_reference(node: &Expr) -> Option<String> {
     })
 }
 
+/// A footprint's value, spelled as its reference is: a `Value` property
+/// from KiCad 8 on, `(fp_text value "100n" ...)` in KiCad 6 and 7.
+pub fn footprint_value(node: &Expr) -> Option<String> {
+    node.children().iter().find_map(|item| {
+        let kind = item.children().get(1)?.atom()?;
+        match item.head()? {
+            "property" if kind == "Value" => Some(item.children().get(2)?.atom()?.to_string()),
+            "fp_text" if kind == "value" => {
+                let fields = item.children();
+                Some(fields.get(fp_text_value_index(fields))?.atom()?.to_string())
+            }
+            _ => None,
+        }
+    })
+}
+
 /// A footprint's own identity: its `uuid` (KiCad 8 on) or `tstamp` (KiCad
 /// 5 to 7), which stays with it when it moves and tells apart footprints
 /// that share a reference (a panel's copies).
@@ -406,6 +422,19 @@ mod tests {
         ] {
             let node = parse(&format!("(footprint X {source})")).unwrap();
             assert_eq!(footprint_reference(&node).as_deref(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_value_reads_as_a_property_and_as_legacy_text() {
+        for (source, expected) in [
+            (r#"(property "Value" "100n")"#, Some("100n")),
+            (r#"(fp_text value "4.7K" (at 0 1.43))"#, Some("4.7K")),
+            (r#"(fp_text value locked "FB" (at 0 2))"#, Some("FB")),
+            (r#"(fp_text reference "R1" (at 0 0))"#, None),
+        ] {
+            let node = parse(&format!("(footprint X {source})")).unwrap();
+            assert_eq!(footprint_value(&node).as_deref(), expected, "{source}");
         }
     }
 
