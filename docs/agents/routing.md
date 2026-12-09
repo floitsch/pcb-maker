@@ -193,14 +193,21 @@ Entry point and cookbook: [../agents.md](../agents.md).
     copper layers and no pour of its own gets the ground net with the
     most pads (a name with `GND`, `VSS...` or `0V`; at least three pads)
     as a plane on the first inner layer, and the supply net with the
-    most pads on the last inner layer. A supply net is known by its name
-    alone, without its sheet path: it starts with `+`, with a voltage
-    (`3V3`, `5V`, `3.3V`, `12V_IN`) or with `VCC`, `VDD`, `VBUS`, `VIN`,
-    `VBAT`, `VSYS`, `VIO`, `VREF`, `AVCC`, `AVDD`, `DVDD` or `V+`, and
-    has at least three pads. A board whose rails have other names
-    (`PWR3V3`, `P5V`) gets the ground plane only: name the rail's plane
-    with `add_pours`. The log says what was planned: `automatic planes:
-    GND on In1.Cu; +3V3 on In2.Cu`. `add_pours` replaces this.
+    most pads on the last inner layer. A supply net has at least three
+    pads and is known by its name or by its pins: its own name, without
+    the sheet path, starts with `+`, with a voltage (`3V3`, `5V`, `3.3V`,
+    `12V_IN`) or with `VCC`, `VDD`, `VBUS`, `VIN`, `VBAT`, `VSYS`, `VIO`,
+    `VREF`, `AVCC`, `AVDD`, `DVDD` or `V+`, or one of its pads is a
+    power input in the schematic (so `/PWR3V3` on a regulator's and an
+    IC's supply pins is one). A further supply of eight pads or more
+    gets a region of the same layer around its pads, or around its
+    largest cluster of pads, where no pad of the plane's supply or of
+    an earlier region lies inside and the region is at most a third of
+    the board; the other supplies route as tracks. The log says what
+    was planned: `automatic planes: GND on In1.Cu; +3V3 on In2.Cu; +1V2
+    on In2.Cu (a region around 12 pads)`. A rail the board's pins do
+    not mark and whose name is none of these gets no plane: name it
+    with `add_pours`, which replaces the whole plan.
   - `exclusive_planes`: an inner-layer pour over the whole board is a
     plane. Left unset, the router first keeps other nets' tracks out of it
     (it stays whole) and, if connections stay open, then lets them cut it

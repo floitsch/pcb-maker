@@ -28,7 +28,7 @@ The environment variables are indexed in the hand-over
 
 | Table | Fields | File keys | Internal | With a doc comment | Named in router.md or placer.md |
 |---|---|---|---|---|---|
-| [Router settings](#router-settings) | 82 | 53 | 29 | 82 | 46 |
+| [Router settings](#router-settings) | 82 | 53 | 29 | 82 | 47 |
 | [Router settings: tuning](#router-settings-tuning) | 45 | 45 | 0 | 45 | 34 |
 | [Router settings: tuning.topological](#router-settings-tuningtopological) | 8 | 8 | 0 | 8 | 1 |
 | [Router settings: tuning.pin_swap](#router-settings-tuningpin_swap) | 5 | 5 | 0 | 5 | 1 |
@@ -39,7 +39,7 @@ The environment variables are indexed in the hand-over
 | [Router report: rules from the project](#router-report-rules-from-the-project) | 22 | - | 10 | 22 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
-| [Placer settings](#placer-settings) | 40 | 29 | 11 | 40 | 23 |
+| [Placer settings](#placer-settings) | 40 | 29 | 11 | 40 | 24 |
 | [Placer settings: tuning](#placer-settings-tuning) | 24 | 24 | 0 | 24 | 22 |
 | [Layout settings](#layout-settings) | 19 | 13 | 6 | 19 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
@@ -72,9 +72,9 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
 | `hole_clearance_mm` | `f64` | `0.25` | router.md | Clearance between copper and a hole. |
 | `hole_to_hole_clearance_mm` | `f64` | `0.25` | - | Clearance between two holes. |
 | `maximum_iterations` | `Option<usize>` | unset | - | Router `max_iterations`: negotiation iterations at most (default 80). |
-| `automatic_planes` | `Option<bool>` | unset | - | On a board with four or more copper layers and no copper pours, ground becomes a plane on the first inner layer and the supply rail with the most pads one on the last (default true; ignored when `add_pours` is given). |
+| `automatic_planes` | `Option<bool>` | unset | router.md | On a board with four or more copper layers and no copper pours, ground becomes a plane on the first inner layer and the supply with the most pads one on the last; further supplies of eight pads or more whose pads lie apart get a region of that layer. A supply is a net with a rail's name or a power-input pin (default true; ignored when `add_pours` is given). |
 | `exclusive_planes` | `Option<bool>` | unset | router.md | Keep other nets' tracks off inner-layer planes entirely. |
-| `plane_cut_cost` | `Option<f64>` | unset | router.md | Cost factor of a track (or via) cutting a plane (default 3). |
+| `plane_cut_cost` | `Option<f64>` | unset | router.md | Cost factor of a track cutting a plane, and of a via through a pour on an outer layer (default 3; a via through an inner plane pays nothing for it). |
 | `neck_width_mm` | `Option<f64>` | unset | router.md | Narrowest track the board allows (neck-downs out of small pads). |
 | `min_connection_mm` | `Option<f64>` | unset | router.md | The board setup's minimum connection width (`rules.min_connection`) as a floor on every track width the router chooses: class widths, the narrow-signal width, neck-downs, stubs and spokes. Set from the project when KiCad's connection_width check reports at error or warning severity (error only with `PCB_MIN_CONNECTION_FLOOR=errors`; `project_rules::connection_width_floor`, `apply_width_floor`); `None`: no floor. |
 | `connection_width_severity` | `Option<String>` | unset | - | The project's severity of connection_width findings (`error`, `warning`, `ignore`), for the rules summary. |
@@ -360,7 +360,7 @@ One constraint of one rule of the project's `.kicad_dru`. Source: `KiCadCustomRu
 | `plane_via_cost` | `f64` | `2.0` | - | Via cost when connecting to a copper pour: a short stub and a via is the preferred connection, not a long track to another pad. |
 | `corridors` | `bool` | `true` | - | Plan every connection on a coarse tile graph first and search the lattice only inside that corridor (widening it on failure). |
 | `give_up` | `super::give_up::GiveUpRule` | `GiveUpRule {min_rounds: 8, stall_rounds: 4, pathless_rounds: 1, max_rounds: 16, min_present: 100.0}` | - | When the negotiation gives up a net that stands in for others (`Board::attachment`'s `give_up`: a differential pair's link): docs/router.md, "Giving up on a link". `PCB_ROUTER_GIVE_UP` sets it as `min,stall,pathless,max[,present]` (an experiment's). |
-| `plane_cut_cost` | `f64` | `3.0` | `plane_cut_cost` | Cost factor for a trace step on a node covered by another net's pour, and for a via through one: cutting a plane is expensive. |
+| `plane_cut_cost` | `f64` | `3.0` | `plane_cut_cost` | Cost factor for a trace step on a node covered by another net's pour: cutting a plane is expensive. A via pays it for the pours of the outer layers only: its hole does not cut an inner plane. |
 | `pour_integrity` | `f64` | `0.0` | `tuning.pour_integrity` | Weight of what a cut severs (default 0: off; two-layer boards only; 1 on the fence lost the 46 mm board's completeness): a step or via on a node of another net's pour fill where the fill is a narrow corridor that joins its pieces pays `plane_cut_cost` times `1 + 20 * weight * severed`, `severed` being the share of the pour the corridor's cut would split off from its largest part (`Router::refresh_sever`, recomputed from the fill model before every batch). It also lets the pour of a net routed as tracks price the cut (its fill, as KiCad would pour it, is `covered`). |
 | `plane_skeleton` | `bool` | `false` | `tuning.plane_skeleton` | Route every pour net first as a tree on its best-covered layer and keep that tree fixed: the pour then only adds copper, and signal routing cannot strand a pad on an island. |
 | `skeleton_bias` | `f64` | `6.0` | `tuning.skeleton_bias` | Cost multiplier for skeleton steps off the plane layer. |
@@ -404,7 +404,7 @@ The placer config file of `place-kicad-board`, and the `placer` object of the la
 | `kept_poses` (internal) | `Vec<String>` | `[]` (internal) | - | References a layout continuing a previous board (`--reuse-routes`) keeps at the poses the input has them: placed already, by the previous run. Held like `fixed` ones, but not the request's holds: the warnings about fixed parts on each other or on the board's marks leave them out, and the reports count them apart. |
 | `kept_copper` (internal) | `Vec<KiCadKeptCopper>` | `[]` (internal) | - | The copper a layout continuing a previous board keeps (tracks and vias of the nets that keep theirs), each as the outline no pad of a part placed anew may enter: the copper grown by the board's clearance. The placer does not see tracks otherwise; these are lowered as pad keepouts on their sides (`add_kept_copper`). |
 | `free` | `Vec<String>` | `[]` | placer.md | References that may move even though a default rule would fix them. |
-| `allow_back` | `Vec<String>` | unset | - | Reference patterns of movable front-side SMD footprints the placer may put on the back to relieve overcrowding, a same-side region conflict, or a single unplaced part. Defaults to empty. Explicit sides and held poses still apply. |
+| `allow_back` | `Vec<String>` | unset | placer.md | Reference patterns of the front-side SMD footprints the placer may put on the back when the front is over its area target (also for a same-side region conflict or a single unplaced part). Empty (the default): the tool chooses among all free SMD parts but connectors and switches, on a board whose free parts are all on the front. Explicit sides (`front`, `back`) and held poses still apply. |
 | `signal_anchor_seed` | `bool` | unset | - | Try one placement seed with the initial pose of a movable, signal-dense footprint estimated from the held interfaces. |
 | `deadline` (internal) | `Option<std::time::Instant>` | unset (internal) | - | Wall-clock time by which placement returns its best result (set by the layout from its budget; placement of a 404-part panel ran past 25 minutes). |
 | `work_seconds` (internal) | `Option<f64>` | unset (internal) | - | Placement work each seed may do, in seconds of an idle machine (see `core::work_per_second`): set by the layout from its budget, so that a busy or a slower machine places the same way. |

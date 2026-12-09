@@ -86,14 +86,7 @@ pub fn route_kicad_board(
         )
     };
     if config.add_pours.is_empty() && !planned.is_empty() {
-        eprintln!(
-            "automatic planes: {}",
-            planned
-                .iter()
-                .map(|pour| format!("{} on {}", pour.net, pour.layers.join(", ")))
-                .collect::<Vec<_>>()
-                .join("; ")
-        );
+        eprintln!("automatic planes: {}", planned_pours_line(&planned));
     }
     let prepared = !planned.is_empty() || !config.net_classes.is_empty() || strip || row_escape;
     let mut prepared_escape_work = 0.0;

@@ -9,7 +9,21 @@ use crate::kicad_nets::glob_matches;
 /// only an access pad needs its existing side. Ordinary front-side SMD
 /// pad stacks have an unambiguous KiCad mirror.
 fn front_smd(footprint: &Expr) -> bool {
-    if form_atom(footprint, "layer", 1) != Some("F.Cu") || footprint.child("zone").is_some() {
+    side_smd(footprint, 'F')
+}
+
+/// `front_smd` for the side `side` names (`'F'` or `'B'`): a back-side
+/// part of this kind is one the side assignment could have put there.
+pub(super) fn side_smd(footprint: &Expr, side: char) -> bool {
+    let on = |layer: &str, name: &str| {
+        layer
+            .strip_prefix(side)
+            .and_then(|rest| rest.strip_prefix('.'))
+            == Some(name)
+    };
+    if !form_atom(footprint, "layer", 1).is_some_and(|layer| on(layer, "Cu"))
+        || footprint.child("zone").is_some()
+    {
         return false;
     }
     let mut pad_numbers = BTreeSet::new();
@@ -25,14 +39,19 @@ fn front_smd(footprint: &Expr) -> bool {
             || pad.child("drill").is_some()
             || pad.child("padstack").is_some()
             || layers.is_empty()
-            || layers
-                .iter()
-                .any(|layer| !matches!(layer.atom(), Some("F.Cu" | "F.Paste" | "F.Mask")))
+            || layers.iter().any(|layer| {
+                !layer
+                    .atom()
+                    .is_some_and(|layer| ["Cu", "Paste", "Mask"].iter().any(|name| on(layer, name)))
+            })
         {
             return false;
         }
         let number = fields.get(1).and_then(Expr::atom).unwrap_or_default();
-        if layers.iter().any(|layer| layer.atom() == Some("F.Cu")) {
+        if layers
+            .iter()
+            .any(|layer| layer.atom().is_some_and(|layer| on(layer, "Cu")))
+        {
             if !number.is_empty() {
                 pad_numbers.insert(number);
             }
@@ -44,10 +63,15 @@ fn front_smd(footprint: &Expr) -> bool {
 }
 
 fn movable(problem: &core::Problem, index: usize) -> bool {
+    problem.components[index].side == core::Side::Front && unheld(problem, index)
+}
+
+/// Whether nothing holds the part's place or side: no hold, no far-side
+/// body, no constraint of the brief.
+pub(super) fn unheld(problem: &core::Problem, index: usize) -> bool {
     let part = &problem.components[index];
     let constraints = &problem.constraints;
     !part.fixed
-        && part.side == core::Side::Front
         && part.far_courtyard.is_empty()
         && part.far_side.is_empty()
         && part.far_copper.is_empty()
@@ -221,72 +245,7 @@ pub(super) fn fit_stranded_part(
     None
 }
 
-pub(super) fn move_to_back(
-    pcb: &mut Expr,
-    lowered: &LoweredPlacement,
-    allowed: &[String],
-    exclude_from_automatic_back: Option<&str>,
-) -> Result<Vec<String>, String> {
-    if allowed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let problem = &lowered.problem;
-    let room = crate::placement_room::room(problem, &lowered.references, false);
-    let pair = core::legal::region_pair_conflict(problem);
-    if room.utilization[0] <= room.target_utilization && pair.is_none() {
-        return Ok(Vec::new());
-    }
-    let mut candidates: Vec<_> = rear_candidates(pcb, lowered)
-        .filter(|(index, _, _)| {
-            let reference = lowered.references[*index].as_str();
-            Some(reference) != exclude_from_automatic_back && permitted(allowed, reference)
-        })
-        .collect();
-    let front_target = room.usable_mm2[0] * room.target_utilization;
-    let back_target = room.usable_mm2[1] * room.target_utilization;
-    let mut selected = Vec::new();
-    let mut transferred = 0.0;
-    if let Some(pair) = pair {
-        let Some(position) = [pair.region_part, pair.other_part]
-            .into_iter()
-            .find_map(|wanted| {
-                candidates.iter().position(|(index, _, area)| {
-                    *index == wanted && room.parts_mm2[1] + area <= back_target
-                })
-            })
-        else {
-            // Moving unrelated parts cannot resolve the proven pair conflict.
-            return Ok(Vec::new());
-        };
-        let candidate = candidates.swap_remove(position);
-        transferred += candidate.2;
-        selected.push(candidate);
-    }
-    // Move the fewest permitted bodies that cover the estimated spill.
-    // Placement and routing still check the resulting geometry normally.
-    candidates.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
-    for candidate @ (_, _, area) in candidates {
-        if room.parts_mm2[0] - transferred <= front_target {
-            break;
-        }
-        if room.parts_mm2[1] + transferred + area <= back_target {
-            transferred += area;
-            selected.push(candidate);
-        }
-    }
-    let mut moved = Vec::new();
-    let Expr::List(items) = pcb else {
-        return Err("PCB root is not a list".into());
-    };
-    for (index, item_index, _) in selected {
-        pcb_kicad_file::flip::flip_footprint(&mut items[item_index])?;
-        moved.push(lowered.references[index].clone());
-    }
-    moved.sort();
-    Ok(moved)
-}
-
-fn permitted(patterns: &[String], reference: &str) -> bool {
+pub(super) fn permitted(patterns: &[String], reference: &str) -> bool {
     patterns
         .iter()
         .any(|pattern| glob_matches(pattern, reference))
@@ -294,7 +253,7 @@ fn permitted(patterns: &[String], reference: &str) -> bool {
 
 /// Footprint and PCB-form indices and the modeled area of each movable
 /// front-side SMD footprint, prior to checking rear-placement permission.
-fn rear_candidates<'a>(
+pub(super) fn rear_candidates<'a>(
     pcb: &'a Expr,
     lowered: &'a LoweredPlacement,
 ) -> impl Iterator<Item = (usize, usize, f64)> + 'a {
@@ -451,6 +410,16 @@ pub(super) fn rear_routing_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn move_to_back(
+        pcb: &mut Expr,
+        lowered: &LoweredPlacement,
+        allowed: &[String],
+        exclude: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        super::super::side_assign::assign_sides(pcb, lowered, allowed, exclude)
+            .map(|choice| choice.moved)
+    }
 
     const BOARD: &str = r#"(kicad_pcb (version 20240108)
         (layers (0 "F.Cu" signal) (31 "B.Cu" signal))

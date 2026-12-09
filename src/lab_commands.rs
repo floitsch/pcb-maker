@@ -389,6 +389,32 @@ pub(crate) fn cmd_ablate_kicad_placement(mut arguments: Arguments) -> Result<(),
     Ok(())
 }
 
+/// `front-kicad-footprints`: writes a board with its free back-side
+/// surface-mount footprints flipped to the front (the free-sides tasks of
+/// benchmarks/agent-tasks: a board as a schematic import leaves it).
+/// `--keep` takes the references (glob patterns) that keep their side.
+pub(crate) fn cmd_front_kicad_footprints(mut arguments: Arguments) -> Result<(), String> {
+    let usage = research_usage("front-kicad-footprints").unwrap_or_default();
+    let source = arguments.next().ok_or_else(|| usage.clone())?;
+    let output = arguments.next().ok_or_else(|| usage.clone())?;
+    let keep: Vec<String> = match (arguments.next().as_deref(), arguments.next()) {
+        (None, _) => Vec::new(),
+        (Some("--keep"), Some(list)) => list
+            .split(',')
+            .filter(|reference| !reference.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => return Err(usage),
+    };
+    let flipped = pcb_kicad::front_kicad_footprints(Path::new(&source), Path::new(&output), &keep)?;
+    println!(
+        "{}",
+        serde_json::to_string(&serde_json::json!({"flipped": flipped}))
+            .map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
 /// `sub-boards-kicad-board`: reports the board's sub-boards.
 pub(crate) fn cmd_sub_boards_kicad_board(mut arguments: Arguments) -> Result<(), String> {
     let usage = research_usage("sub-boards-kicad-board").unwrap_or_default();

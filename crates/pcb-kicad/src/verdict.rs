@@ -1689,6 +1689,9 @@ pub struct KiCadRunFacts {
     pub rear_placement_recovery: Option<crate::KiCadRearPlacementRecovery>,
     pub rear_routing_candidates: Option<crate::KiCadRearRoutingCandidates>,
     pub automatic_rear_retry: Option<crate::KiCadAutoRearRetry>,
+    /// The sides as given and after the tool's choice (the placer's
+    /// `sides`): said in one line when a side was over the target.
+    pub sides: Option<crate::KiCadSides>,
     pub outline_from_input: bool,
     /// Pads without a way out at the placement (`pad_exits` in
     /// board-placer.json; empty with the switch off).
@@ -2896,6 +2899,7 @@ impl KiCadRunFacts {
             rear_placement_recovery: None,
             rear_routing_candidates: None,
             automatic_rear_retry: None,
+            sides: None,
             outline_from_input: false,
             closed_pads: Vec::new(),
             walled_pads: Vec::new(),
@@ -3807,7 +3811,7 @@ fn next_actions(
         if let Some(retry) = &facts.automatic_rear_retry {
             let edit = serde_json::json!({ "front": [&retry.front_part] });
             actions.push(format!(
-                "{} was assigned to the rear by placer.allow_back and lacks a legal pose. Add its reference to front in the placement constraints (merge {edit}) and retry with the existing placer.allow_back permissions if front mounting is permitted.",
+                "{} was put on the back by the tool's choice of sides and lacks a legal pose. Add its reference to front in the placement constraints (merge {edit}) and retry, with placer.allow_back as it is, if front mounting is permitted.",
                 retry.front_part,
             ));
         }
@@ -3857,6 +3861,9 @@ fn next_actions(
         && let Some(action) = placement_rates_action(&facts.command, rate)
     {
         actions.push(action);
+    }
+    if let Some(sides) = &facts.sides {
+        actions.push(sides.line());
     }
     if !facts.cut.is_empty() && status != KiCadRunStatus::Complete {
         actions.push(format!(

@@ -15,7 +15,7 @@ use crate::board_placer::{PLACEMENT_SHARE, lower_placement};
 use crate::board_router::largest_clearance;
 use crate::board_router::{
     LayerTable, add_pour_zones, core_config, emit_routes, finish_routed_board, lower_for_route,
-    planned_pours, pours,
+    planned_pours, planned_pours_line, pours,
 };
 use crate::canonical_order::footprint_items;
 use crate::labels::without_copper_texts;

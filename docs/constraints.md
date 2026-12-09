@@ -661,26 +661,79 @@ part the board does not have (an input error that says to import again).
 
 ## Allow additional parts on the back
 
-Set `placer.allow_back` in the layout settings to name front-side SMD
-parts that may go on the back. The list accepts references and glob
-patterns, for example `"allow_back": ["U2", "C*", "R*"]` inside the
-`placer` object. When the front exceeds the reported packing target
-(70% of estimated usable area), the placer can move permitted bodies to
-the rear until both sides fit the target or it exhausts the candidates.
-It can also use the rear when two same-side bodies cannot fit around a
-region. If only one eligible front-side part is unplaced after the
-normal search, the placer also checks
-for a rear fit with the other poses held. If it finds a fit without
-permission to use it, the verdict names the part to add to `allow_back`.
-A region constrains position on either face, so an eligible region part
-can change sides.
-The remaining placement and routing steps check the resulting board
-under the original constraints and project rules.
+The tool chooses the side of the surface-mount parts no one gave a side.
+When the front lacks room for its parts (parts with spacing over 70 % of
+its usable area: `room.utilization` over `room.target_utilization`, the
+level at which the room reports missing area) and every free part is on
+the front (a board as `import-kicad-netlist` leaves it), the placer puts
+parts on the back before it places, without a setting:
+
+- **Who may move:** a front-side surface-mount part nothing holds: not
+  fixed or locked, in no `front`, `edge`, `place`, `near` or row entry,
+  with no drilled pad and no copper on other layers. Connectors and
+  switches stay (by reference, `J*`, `P*`, `CN*`, `CON*`, `X*`, `USB*`,
+  `SW*`, `S*`, `BTN*`, `BT*`, `KEY*`, or a footprint name that says so),
+  and so do large ICs (32 pads and more): the passives and the small ICs
+  go to the back, as on designers' boards.
+- **How many:** enough for both sides to end equally full; the pins of
+  the front's through-hole parts count as the back's.
+- **An outline the tool sizes** (`"outline": {}`) is sized for one side
+  (1.5 times the parts' area on more than two copper layers, twice on
+  two), which leaves the front below that level: such a board stays on
+  one side. Where the edge band or held parts take so much of a small
+  board that the front passes the level all the same, the sides are
+  chosen before the size is settled.
+- **Which:** the set that leaves the fewest small nets with pads on both
+  sides (each needs a via). A part moves with the parts it shares small
+  nets with: a resistor on an IC's pin stays on the IC's side, and an IC
+  that moves takes its resistors along. Nets of more than 8 parts and
+  poured nets (rails, ground, buses) do not count: a decoupling capacitor
+  is free to go to either side.
+
+The place check and the layout say what was done in one `next:` line
+("the tool put 219 surface-mount parts on the back: the front alone was
+121 % full (the room's target is 70 %), now front 49 % and back 44 %, 105 nets have
+pads on both sides"); `sides` in `board-placer.json` has the numbers and
+`back_side_assignments` the references.
+
+**One-sided assembly:** add the entries of `sides.front_only`
+(`board-placer.json`; the line prints them) to the constraints' `front`
+list. They are the patterns and references that match the parts that
+were free to move and no other part (`["C*", "R*", "U*"]` on a simple
+board). Then no part moves, the line says the front is over its target,
+and an outline the tool sizes grows instead. `"front": ["*"]` is not the
+same: it also names held parts and parts of the `back` list.
+
+**Restricting the choice:** `placer.allow_back` in the layout settings
+names the front-side surface-mount parts that may move (references and
+glob patterns, `"allow_back": ["U2", "C*", "R*"]`). With it set, only
+these parts are candidates (a connector it names included), and they
+move also on a board that already has free parts on the back.
+
+**A board with free parts on the back** (a designer's board, a board the
+tool laid out before) keeps its sides: someone chose them. When a side of
+it is over the target the line says so and names `placer.allow_back`.
+
+The placer also uses the rear when two same-side bodies cannot fit around
+a region. If only one eligible front-side part is unplaced after the
+normal search, the placer checks for a rear fit with the other poses
+held; without `allow_back` naming the part, the verdict names the part
+to add. A region constrains position on either face, so an eligible
+region part can change sides. The remaining placement and routing steps
+check the resulting board under the original constraints and project
+rules.
+
+Measured on cynthion (348 parts, the designer's 56 x 56 mm outline, 33
+parts held, every other part on the front after the import): the choice
+by area that this replaced (`allow_back` for the passives, largest
+first, until the front reached 70 %) left 203 nets with pads on both
+sides; the tool's choice leaves 100 with 225 parts on the back (the
+designer: 127 with 251). [experiments/side-assign.md](experiments/side-assign.md)
+has the judge.
 
 Use `front` or `back` in the mechanical brief to require a particular
-side. `allow_back` leaves explicit sides and held poses in force, and
-skips through-hole and mixed-side footprints. The placement report
-lists the references selected for the rear side in `back_side_assignments`.
+side. The tool's choice leaves explicit sides and held poses in force,
+and skips through-hole and mixed-side footprints.
 
 When a single automatically selected rear footprint has no legal pose,
 layout can retry with that footprint on the front. It starts from the
@@ -692,7 +745,7 @@ additional work, which the layout charges in full. The
 `automatic_rear_retry` result records the outcome, work, and exact
 footprint. If the layout remains
 blocked, the verdict gives the corresponding edit to the brief's
-`front` list. The existing `allow_back` permissions still apply.
+`front` list.
 
 On the 80 × 49 mm Glasgow holdout, the mechanical brief holds 14 poses.
 Permitting rear placement of `C*`, `R*` and `FB*` lets the placer
