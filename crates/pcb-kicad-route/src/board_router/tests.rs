@@ -43,15 +43,13 @@ mod pour_request_tests {
                 ("+3V3".into(), vec!["In2.Cu".into()])
             ]
         );
-        // Two layers, an existing pour, or switched off: none.
-        assert!(
-            planned_pours(
-                &board(r#"(0 "F.Cu" signal) (2 "B.Cu" signal)"#, ""),
-                &config
-            )
-            .unwrap()
-            .is_empty()
+        // Two layers: the ground on both.
+        let two = r#"(0 "F.Cu" signal) (2 "B.Cu" signal)"#;
+        assert_eq!(
+            planned_pours_line(&planned_pours(&board(two, ""), &config).unwrap()),
+            "GND on F.Cu, B.Cu"
         );
+        // An existing pour, or switched off: none.
         let zone =
             r#"(zone (net "GND") (layer "In1.Cu") (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10))))"#;
         assert!(
@@ -64,6 +62,7 @@ mod pour_request_tests {
             ..KiCadBoardRouterConfig::default()
         };
         assert!(planned_pours(&board(four, ""), &off).unwrap().is_empty());
+        assert!(planned_pours(&board(two, ""), &off).unwrap().is_empty());
     }
 
     /// A rail without a rail's name is a supply by its power-input pins,

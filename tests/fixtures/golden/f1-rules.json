@@ -31,6 +31,7 @@
   "supply_widths": [
     {
       "class_width_mm": 0.2,
+      "least_mm": 0.4,
       "median_pad_mm": 0.7,
       "net": "GND",
       "pads": 13,

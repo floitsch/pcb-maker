@@ -212,6 +212,29 @@ pub(crate) fn counts(report: &Value) -> FillDrcCounts {
     }
 }
 
+/// Whether a finding's item is a footprint's drawing or field as KiCad
+/// describes it (`Segment of J2 on F.Silkscreen`, `Reference field of R1`).
+/// A footprint taken from a library has no identifiers on these, KiCad
+/// makes one up at every load, and two checks of one board then name the
+/// same item by two identifiers (the trial of 2026-12-09: aioc and
+/// opentendo, a silkscreen line at the board's edge, and no fill was
+/// saved). Its description and position are its identity.
+fn footprint_drawing(description: &str) -> bool {
+    [
+        "Segment of ",
+        "Arc of ",
+        "Circle of ",
+        "Rectangle of ",
+        "Polygon of ",
+        "Bezier of ",
+        "Text ",
+        "Footprint text ",
+    ]
+    .iter()
+    .any(|shape| description.starts_with(shape))
+        || description.contains(" field of ")
+}
+
 pub(crate) fn keys(report: &Value, field: &str) -> FindingCounts {
     let mut counts = BTreeMap::new();
     for mut finding in report[field]
@@ -219,10 +242,17 @@ pub(crate) fn keys(report: &Value, field: &str) -> FindingCounts {
         .expect("validated findings")
         .clone()
     {
-        finding["items"]
+        let items = finding["items"]
             .as_array_mut()
-            .expect("validated finding items")
-            .sort_by_cached_key(Value::to_string);
+            .expect("validated finding items");
+        for item in items.iter_mut() {
+            if item["description"].as_str().is_some_and(footprint_drawing)
+                && let Some(fields) = item.as_object_mut()
+            {
+                fields.remove("uuid");
+            }
+        }
+        items.sort_by_cached_key(Value::to_string);
         let kind = finding["type"]
             .as_str()
             .expect("validated rule type")
@@ -926,5 +956,36 @@ mod tests {
         assert!(error.contains("Segment on Edge.Cuts"));
         assert!(error.contains("Pad 1 [Net-(D21-K)] of SW21 on B.Cu"));
         assert!(compare_reports(&refilled, &refilled, &refilled).is_ok());
+    }
+
+    #[test]
+    fn a_footprint_drawing_without_a_stored_identifier_is_told_by_its_place() {
+        let report = |drawing: &str, pad: &str, x: f64| {
+            json!({
+                "violations": [{
+                    "type": "silk_edge_clearance",
+                    "severity": "warning",
+                    "items": [
+                        {"description": "Arc on Edge.Cuts", "uuid": "edge"},
+                        {"description": "Segment of J2 on F.Silkscreen", "uuid": drawing,
+                         "pos": {"x": x, "y": 80.385}}
+                    ]
+                }, {
+                    "type": "clearance",
+                    "severity": "error",
+                    "items": [{"description": "Pad 1 [GND] of J2 on F.Cu", "uuid": pad}]
+                }],
+                "unconnected_items": [], "schematic_parity": []
+            })
+        };
+        // KiCad made the line's identifier up at each load.
+        let refilled = report("b14e8708", "pad", 104.6);
+        let stored = report("d47f107d", "pad", 104.6);
+        assert!(compare_reports(&refilled, &refilled, &stored).is_ok());
+        // Another place is another finding; a pad keeps its identifier.
+        assert!(compare_reports(&refilled, &refilled, &report("d47f107d", "pad", 104.7)).is_err());
+        assert!(
+            compare_reports(&refilled, &refilled, &report("b14e8708", "other", 104.6)).is_err()
+        );
     }
 }

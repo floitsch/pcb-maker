@@ -9,6 +9,15 @@
 //! a power-input pin on it (`power_pin`); a ground (`quality::ground`) is
 //! one too. The factor is the designers' on the 109 harvested boards
 //! (docs/experiments/supply-widths.md).
+//!
+//! A net on a power path is told by its parts, whatever its name
+//! (`power_path`): a power-output pin on it, or an inductor, a ferrite or a
+//! fuse of two pads in series with it (a converter's switch node, a motor
+//! driver's filtered output, the input before its fuse). Such a net is
+//! widened as far as its median pad, in steps (`KiCadSupplyWidth::steps`):
+//! the designers draw these at 1.8 times the signal width at the median
+//! and pour a part of them, where a supply without such a part is drawn at
+//! the signal width (docs/experiments/power-copper.md).
 
 use super::*;
 use crate::quality::{ground, rail_name};
@@ -29,6 +38,12 @@ pub(crate) struct NetFacts {
     pub sides: Vec<f64>,
     /// Whether a zone of the board is on the net.
     pub poured: bool,
+    /// Pads on the net that are power outputs by their pin type.
+    pub power_outputs: usize,
+    /// Whether a part of two pads that passes the net's current (an
+    /// inductor, a ferrite or a fuse by its reference: `L`, `FB`, `F`) has
+    /// a pad on the net.
+    pub series: bool,
 }
 
 impl NetFacts {
@@ -36,6 +51,14 @@ impl NetFacts {
     pub fn median_pad_mm(&self) -> f64 {
         self.sides.get(self.sides.len() / 2).copied().unwrap_or(0.0)
     }
+}
+
+/// Whether a part with this reference passes a supply's current from one
+/// pad to the other: an inductor (`L`), a ferrite (`FB`) or a fuse (`F`),
+/// the letters before the reference's number.
+fn series_reference(reference: &str) -> bool {
+    let letters = reference.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+    matches!(letters, "L" | "FB" | "F")
 }
 
 /// Per net of `pcb` (as the rules key it) its `NetFacts`.
@@ -47,17 +70,28 @@ pub(crate) fn net_facts(pcb: &Expr) -> BTreeMap<String, NetFacts> {
         .iter()
         .filter(|item| item.head() == Some("footprint"))
     {
-        for pad in footprint
-            .children()
-            .iter()
-            .filter(|child| child.head() == Some("pad"))
-        {
+        let pads = || {
+            footprint
+                .children()
+                .iter()
+                .filter(|child| child.head() == Some("pad"))
+        };
+        // A series part: two pad numbers, each on a net.
+        let numbers: BTreeSet<&str> = pads()
+            .filter(|pad| node_net(pad).is_some_and(|net| names.routable(net)))
+            .filter_map(|pad| pad.children().get(1).and_then(Expr::atom))
+            .collect();
+        let series = numbers.len() == 2
+            && footprint_reference(footprint).is_some_and(|name| series_reference(&name));
+        for pad in pads() {
             let Some(net) = node_net(pad).filter(|net| names.routable(net)) else {
                 continue;
             };
             let entry = facts.entry(names.normalize(net).to_string()).or_default();
             entry.pads += 1;
             entry.power_pins += power_pin(pad) as usize;
+            entry.power_outputs += (form_atom(pad, "pintype", 1) == Some("power_out")) as usize;
+            entry.series |= series;
             if let Some(size) = pad.child("size") {
                 let side = |index: usize| {
                     size.children()
@@ -97,17 +131,65 @@ pub(crate) fn net_facts(pcb: &Expr) -> BTreeMap<String, NetFacts> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KiCadSupplyWidth {
     pub net: String,
-    /// The width its track is widened to where it has the room.
+    /// The width its track is widened to where it has the room; a net on
+    /// a power path takes the narrower `steps` where it has not.
     pub width_mm: f64,
+    /// The narrowest width it is widened to (`steps`); 0 (an older report)
+    /// reads as `width_mm`.
+    #[serde(default)]
+    pub least_mm: f64,
     /// The width its class gives it (no class of the project with a width
     /// of its own names it).
     pub class_width_mm: f64,
-    /// Why it is a supply: `ground`, `name`, `power pins`, or the last two.
+    /// Why it is a supply: `ground`, `name`, `power pins`, `power output
+    /// pin`, `inductor or fuse`, joined by commas.
     pub why: String,
     pub pads: usize,
     /// The narrower side of the net's median pad: the width's bound.
     pub median_pad_mm: f64,
 }
+
+impl KiCadSupplyWidth {
+    /// The widths its track is tried at, widest first: `width_mm`, then
+    /// half of the one before while that stays a fifth over `least_mm`,
+    /// then `least_mm`; on 0.05 mm steps down.
+    pub fn steps(&self) -> Vec<f64> {
+        let least = if self.least_mm > 0.0 {
+            self.least_mm.min(self.width_mm)
+        } else {
+            self.width_mm
+        };
+        let mut steps = vec![self.width_mm];
+        let mut width = self.width_mm;
+        loop {
+            width = ((width / 2.0) * 20.0 + 1.0e-6).floor() / 20.0;
+            if width < least * 1.2 - 1.0e-9 {
+                break;
+            }
+            steps.push(width);
+        }
+        if least < steps[steps.len() - 1] - 1.0e-9 {
+            steps.push(least);
+        }
+        steps
+    }
+
+    /// Whether a track `width` wide has one of its widths.
+    pub fn has_width(&self, width: f64) -> bool {
+        self.steps()
+            .iter()
+            .any(|step| (width - step).abs() < 1.0e-4)
+    }
+
+    /// Whether the net is on a power path (`power_path`), not only a
+    /// supply by its name or its power-input pins.
+    pub fn power_path(&self) -> bool {
+        self.why.contains(POWER_OUTPUT) || self.why.contains(SERIES_PART)
+    }
+}
+
+const POWER_OUTPUT: &str = "power output pin";
+const SERIES_PART: &str = "inductor or fuse";
 
 /// A supply's width over its class's.
 pub(crate) const SUPPLY_FACTOR: f64 = 2.0;
@@ -137,6 +219,29 @@ pub(crate) fn supply(net: &str, facts: &NetFacts) -> Option<&'static str> {
     }
 }
 
+/// Why `net` is on a power path, if its parts say so: a power-output pin,
+/// an inductor, ferrite or fuse in series; never a ground.
+pub(crate) fn power_path(net: &str, facts: &NetFacts) -> Option<&'static str> {
+    if ground(net) {
+        return None;
+    }
+    match (facts.power_outputs > 0, facts.series) {
+        (true, true) => Some("power output pin, inductor or fuse"),
+        (true, false) => Some(POWER_OUTPUT),
+        (false, true) => Some(SERIES_PART),
+        (false, false) => None,
+    }
+}
+
+/// The width a net on a power path is widened to at most: the narrower
+/// side of its median pad (the designers' tracks stay under it on nine
+/// supplies in ten), on 0.05 mm steps down; `None` where that is not a
+/// fifth and 0.05 mm over the class.
+pub(crate) fn power_width(class_width: f64, median_pad: f64) -> Option<f64> {
+    let width = (median_pad * 20.0 + 1.0e-6).floor() / 20.0;
+    (width >= class_width * 1.2 - 1.0e-9 && width >= class_width + 0.05 - 1.0e-9).then_some(width)
+}
+
 /// The supply nets of `pcb` that no class of the project gives a width
 /// and no custom rule sizes (`ruled`, per-layer widths), each with its
 /// `supply_width` (under a custom rule's maximum for the net).
@@ -148,11 +253,15 @@ pub(crate) fn supply_widths(
 ) -> Vec<KiCadSupplyWidth> {
     let mut widths = Vec::new();
     for (net, facts) in net_facts(pcb) {
-        let Some(why) = supply(&net, &facts) else {
-            continue;
+        let supply = supply(&net, &facts).filter(|_| facts.pads >= SUPPLY_PADS);
+        // A net on a power path is one from two pads on.
+        let power = power_path(&net, &facts).filter(|_| facts.pads >= 2);
+        let why = match (supply, power) {
+            (Some(supply), Some(power)) => format!("{supply}, {power}"),
+            (Some(why), None) | (None, Some(why)) => why.to_string(),
+            (None, None) => continue,
         };
-        if facts.pads < SUPPLY_PADS
-            || ruled.contains(&net)
+        if ruled.contains(&net)
             || report.layer_track_widths.contains_key(&net)
             || project_rules::width_class(report.net_classes.get(&net), &report.class_values)
                 != "Default"
@@ -169,12 +278,19 @@ pub(crate) fn supply_widths(
             .track_width_max
             .get(&net)
             .map_or(median_pad, |max| max.min(median_pad));
-        if let Some(width) = supply_width(class_width, bound) {
+        let least = supply_width(class_width, bound);
+        let width = if power.is_some() {
+            power_width(class_width, bound)
+        } else {
+            least
+        };
+        if let Some(width) = width {
             widths.push(KiCadSupplyWidth {
                 net,
                 width_mm: width,
+                least_mm: least.unwrap_or(width).min(width),
                 class_width_mm: class_width,
-                why: why.to_string(),
+                why,
                 pads: facts.pads,
                 median_pad_mm: median_pad,
             });
@@ -348,6 +464,64 @@ mod tests {
         .unwrap();
         assert!(listed(&own).is_empty());
         fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_power_path_is_told_by_its_parts_and_widened_in_steps() {
+        // A converter: its switch node between the IC and the inductor,
+        // its output behind the inductor (a power output by its pin too),
+        // the input before a fuse; a signal through a resistor.
+        let pcb = parse(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+              (footprint "ic" (property "Reference" "U1")
+                (pad "1" smd rect (at 0 0) (size 0.3 1) (layers "F.Cu") (net "SW") (pintype "output"))
+                (pad "2" smd rect (at 1 0) (size 0.3 1) (layers "F.Cu") (net "FB") (pintype "power_out"))
+                (pad "3" smd rect (at 2 0) (size 0.3 1) (layers "F.Cu") (net "SIG") (pintype "output")))
+              (footprint "l" (property "Reference" "L1")
+                (pad "1" smd rect (at 0 3) (size 2 3) (layers "F.Cu") (net "SW"))
+                (pad "2" smd rect (at 4 3) (size 2 3) (layers "F.Cu") (net "OUT")))
+              (footprint "c" (property "Reference" "C1")
+                (pad "1" smd rect (at 0 6) (size 1 1.4) (layers "F.Cu") (net "OUT"))
+                (pad "2" smd rect (at 2 6) (size 1 1.4) (layers "F.Cu") (net "GND")))
+              (footprint "f" (property "Reference" "F1")
+                (pad "1" smd rect (at 0 9) (size 2 2) (layers "F.Cu") (net "RAW"))
+                (pad "2" smd rect (at 4 9) (size 2 2) (layers "F.Cu") (net "FB")))
+              (footprint "j" (property "Reference" "J1")
+                (pad "1" thru_hole circle (at 0 12) (size 1.7 1.7) (layers "*.Cu") (net "RAW"))
+                (pad "2" thru_hole circle (at 3 12) (size 1.7 1.7) (layers "*.Cu") (net "SIG")))
+              (footprint "r" (property "Reference" "R1")
+                (pad "1" smd rect (at 0 15) (size 1 1.4) (layers "F.Cu") (net "SIG"))
+                (pad "2" smd rect (at 2 15) (size 1 1.4) (layers "F.Cu") (net "OUT"))))"#,
+        )
+        .unwrap();
+        let facts = net_facts(&pcb);
+        let why = |net: &str| power_path(net, &facts[net]);
+        assert_eq!(why("SW"), Some("inductor or fuse"));
+        assert_eq!(why("OUT"), Some("inductor or fuse"));
+        assert_eq!(why("FB"), Some("power output pin, inductor or fuse"));
+        assert_eq!(why("RAW"), Some("inductor or fuse"));
+        assert_eq!(why("SIG"), None);
+        assert_eq!(why("GND"), None);
+        // As wide as the median pad, then by halves down to twice the
+        // class.
+        let supply = |width_mm: f64, least_mm: f64| KiCadSupplyWidth {
+            net: "SW".into(),
+            width_mm,
+            least_mm,
+            class_width_mm: least_mm / 2.0,
+            why: "inductor or fuse".into(),
+            pads: 2,
+            median_pad_mm: width_mm,
+        };
+        assert_eq!(power_width(0.25, 1.0), Some(1.0));
+        assert_eq!(power_width(0.25, 0.27), None);
+        assert_eq!(supply(1.0, 0.5).steps(), vec![1.0, 0.5]);
+        assert_eq!(supply(2.0, 0.5).steps(), vec![2.0, 1.0, 0.5]);
+        assert_eq!(supply(1.0, 0.2).steps(), vec![1.0, 0.5, 0.25, 0.2]);
+        assert_eq!(supply(0.4, 0.4).steps(), vec![0.4]);
+        assert!(supply(2.0, 0.5).has_width(1.0));
+        assert!(!supply(2.0, 0.5).has_width(0.25));
+        assert!(supply(2.0, 0.5).power_path());
     }
 
     /// The census behind the rule (docs/experiments/supply-widths.md): a

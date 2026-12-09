@@ -591,8 +591,12 @@ probes to `pours=tracks`; free on every layer, the two-layer boards of the expan
 lost two passes to vias among the signal tracks). An *exclusive* rung (`exclusive_planes`) keeps one
 inner plane (two from six layers) free of other nets' tracks. `add_pours` adds
 zones (`pour_plan.rs`; entries name `net` and `layers`). Without it and without a pour
-on the board, `planned_pours` plans a multilayer board's planes (`automatic_planes`):
-the ground of the most pads on the first inner layer, the supply of the most pads
+on the board, `planned_pours` plans the board's pours (`automatic_planes`): on two
+layers the ground of the most pads on both (52 of 58 designers' two-layer boards have a
+ground pour, [power-copper](experiments/power-copper.md)); on a multilayer board its
+planes and no outer pour (41 of 55 designers' boards have one, but with it the trial's
+bitaxe lost a connection that it keeps without): the ground of the most pads on the
+first inner layer, the supply of the most pads
 (`supply_widths::supply`: a rail's name or a power-input pin) on the last, and on that
 layer a pad region of priority 1 for each further supply of `SPLIT_PADS` (8) pads whose
 box, or whose largest cluster's (`SPLIT_LINK_MM` 4), holds no pad of the supplies
@@ -1468,6 +1472,27 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   pad and a custom `track_width` rule's maximum for the net, on 0.05 mm
   steps down; no width where that is not a fifth and 0.05 mm over the
   class.
+- **Power paths** (`supply_widths::power_path`,
+  [experiments/power-copper.md](experiments/power-copper.md)): a net with a
+  power-output pin (the pads' `pintype`) or with a pad of a two-pad part
+  whose reference says inductor, ferrite or fuse (`L`, `FB`, `F`), never a
+  ground, from two pads on and whatever its name: a converter's switch
+  node, a driver's output behind its filter, the input before a fuse. The
+  designers draw the nets an inductor or fuse marks at twice the signal
+  width at the median (61 % at 1.5 times or more, against 5 % of the
+  nets nothing marks). Such a net's widths are steps
+  (`KiCadSupplyWidth::steps`): the narrower side of its median pad, then
+  half of the step before while that stays a fifth over the least, then
+  the least, which is the supply width above. A piece takes the first step
+  that the pads at its ends, the corridors and the spokes admit, and the
+  next narrower one whenever the check names it.
+- **Over another net's pour** that connects its pads (`pour_passage`), a
+  step above the least is checked with the pour's room on each side: its
+  clearance to the track and to the copper beyond plus its minimum
+  width, less the track's own clearance. The pour model counted the
+  pour's pieces with the track at its class's width; a passage open then
+  stays open, so the wider track cuts no pad off its pour. The least
+  width is tried without that room, as before.
 - **Where**: each track at the class's width is cut into pieces of 1 mm
   and every piece set to the supply width plus a margin of 0.01 mm a side;
   the final model check (`check_copper`, true distances between all
@@ -1503,9 +1528,15 @@ twice the width did (the expansion tier 569 to 744 unconnected,
 - Copper reuse takes a supply's track at its supply width as it takes
   one at the class's (`route_reuse.rs`).
 
-The verdict's `supply_widths` has per net the width, its class's, the
-track length and how much of it stayed narrower; one `next:` line says
-how many nets, at which width and what share of their track took it.
+The verdict's `supply_widths` has per net the widths, its class's, the
+track length, how much of it stayed narrower than the least width and the
+longest run of connected track at the class's width or narrower; one
+`next:` line says how many nets, at which width and what share of their
+track took it. A net on a power path with such a run of 10 mm or more is
+named in a line of its own, ranked with the lines that decide the verdict
+(`class_view/wide_tracks.rs`, `power_widths_action`): the nets with the
+run's length and width and the `net_classes` entry that routes them at a
+width.
 
 ## The router inside a layout
 

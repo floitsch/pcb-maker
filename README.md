@@ -52,8 +52,12 @@ what works today and what does not.
   will take there.
 - **Defaults a designer would expect.** Ground and supply nets without a
   class width are widened to twice their class's width where the track
-  has room. A board with four or more copper layers and no pours gets a
-  ground plane on an inner layer. The verdict says per IC how far its
+  has room, and nets on a power path (a regulator's output, a switch
+  node, a motor phase behind its filter, the input before its fuse) as
+  far as their pads allow; the verdict names a power net that stays at a
+  signal's width over a long run. A two-layer board with no pours gets
+  its ground poured on both layers, one with four or more copper layers
+  a ground plane and a supply plane on inner layers. The verdict says per IC how far its
   decoupling capacitors ended from its supply pins, and which ICs got
   none.
 - **On request.** Differential pairs (`"diff_pairs": true` in the router

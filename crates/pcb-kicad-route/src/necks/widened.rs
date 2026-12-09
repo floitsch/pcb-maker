@@ -74,9 +74,10 @@ fn wide_tracks(pcb: &Expr, supplies: &[KiCadSupplyWidth], names: &NetNames) -> V
         else {
             continue;
         };
-        let Some(supply) = supplies.iter().find(|supply| {
-            net_matches(names, net, &supply.net) && (width - supply.width_mm).abs() < 1.0e-4
-        }) else {
+        let Some(supply) = supplies
+            .iter()
+            .find(|supply| net_matches(names, net, &supply.net) && supply.has_width(width))
+        else {
             continue;
         };
         tracks.push(WideTrack {
@@ -301,6 +302,7 @@ mod tests {
         vec![KiCadSupplyWidth {
             net: "GND".into(),
             width_mm: 0.25,
+            least_mm: 0.25,
             class_width_mm: 0.127,
             why: "ground".into(),
             pads: 4,

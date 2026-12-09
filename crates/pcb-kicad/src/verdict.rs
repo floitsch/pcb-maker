@@ -4367,6 +4367,7 @@ fn next_actions(
     actions.extend(crate::class_view::wide_track_actions(
         &facts.class_track_widths,
     ));
+    actions.extend(crate::class_view::power_widths_action(&facts.supply_widths));
     actions.extend(crate::class_view::supply_widths_action(
         &facts.supply_widths,
     ));
