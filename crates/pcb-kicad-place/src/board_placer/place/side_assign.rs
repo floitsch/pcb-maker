@@ -3,6 +3,11 @@
 //! Which surface-mount parts go on the back when the front cannot hold
 //! them all: chosen before the placement, from the netlist.
 //!
+//! The tool acts when the room says the front lacks area for its parts
+//! (`room.utilization` over `room.target_utilization`, the level the room
+//! sizes outlines to and reports missing area by). The choice has no
+//! level of its own, so a board the tool sized for one side stays on one.
+//!
 //! The choice is a two-way partition of the parts that may change sides.
 //! Enough of them move for both sides to end equally full, and among the
 //! sets of that area the one that leaves the fewest small nets with pads
@@ -17,16 +22,6 @@ use crate::kicad_nets::glob_matches;
 /// A net with more parts than this is a rail or a bus: it reaches both
 /// sides whatever the choice.
 const SMALL_NET_PARTS: usize = 8;
-
-/// The front's `room.utilization` above which the tool uses both sides.
-/// Of the designers' boards whose parts would fill one side of their
-/// outline beyond it, 23 of 26 use both sides; of those below, 19 of 77
-/// (22 of 24 and 20 of 79 at the room's target of 0.7). It is below the
-/// level an outline the tool sizes on more than two copper layers gives by
-/// construction (1 / 1.5 of the board for the parts, before the margin):
-/// at 0.7 such a board fell on either side of the line by its margin
-/// (cynthion: 68 %, one-sided, 276 connections open).
-pub(crate) const TWO_SIDES_ABOVE: f64 = 0.65;
 
 /// A part with this many pads is a large IC and stays on the front, the
 /// side of the main parts, as connectors do: on the designers' boards that
@@ -77,7 +72,7 @@ impl KiCadSides {
         let percent = |share: f64| (share * 100.0).round();
         if self.moved_to_back > 0 {
             format!(
-                "the tool put {} surface-mount parts on the back: the front alone was {:.0} % full (the tool uses both sides above {:.0} %), now front {:.0} % and back {:.0} %{}, {} nets have pads on both sides (board-placer.json: sides, back_side_assignments). For one-sided assembly add sides.front_only of board-placer.json to the constraints' front list ({}); to restrict the choice name the parts that may move in placer.allow_back",
+                "the tool put {} surface-mount parts on the back: the front alone was {:.0} % full (the room's target is {:.0} %), now front {:.0} % and back {:.0} %{}, {} nets have pads on both sides (board-placer.json: sides, back_side_assignments). For one-sided assembly add sides.front_only of board-placer.json to the constraints' front list ({}); to restrict the choice name the parts that may move in placer.allow_back",
                 self.moved_to_back,
                 percent(self.given[0]),
                 percent(self.target),
@@ -160,7 +155,8 @@ pub(super) fn assign_sides(
     let problem = &lowered.problem;
     let room = crate::placement_room::room(problem, &lowered.references, false);
     let pair = core::legal::region_pair_conflict(problem);
-    if room.utilization[0] <= TWO_SIDES_ABOVE && pair.is_none() {
+    let over = room.utilization[0] > room.target_utilization;
+    if !over && pair.is_none() {
         return Ok(SideChoice {
             moved: Vec::new(),
             left_because: None,
@@ -262,7 +258,7 @@ pub(super) fn assign_sides(
         partition.locked[slot] = true;
         transferred += candidates[slot].2;
     }
-    if room.utilization[0] > TWO_SIDES_ABOVE && wanted > transferred {
+    if over && wanted > transferred {
         partition.grow(&candidates, wanted, &mut transferred);
         partition.refine(&candidates, wanted, &mut transferred);
     }
@@ -452,11 +448,7 @@ pub(super) fn sides_report(lowered: &LoweredPlacement, choice: &SideChoice) -> O
         utilization: room.utilization,
         pooled,
         pin_fields: pin_share,
-        target: if choice.moved.is_empty() {
-            target
-        } else {
-            TWO_SIDES_ABOVE
-        },
+        target,
         moved_to_back: choice.moved.len(),
         nets_on_both_sides: nets_on_both_sides(&lowered.problem),
         left_because,
@@ -730,7 +722,7 @@ mod tests {
         let mut pcb = board();
         let lowered = lower_placement(&pcb, &config()).unwrap();
         let choice = assign_sides(&mut pcb, &lowered, &[], None).unwrap();
-        assert!(choice.given.utilization[0] > TWO_SIDES_ABOVE);
+        assert!(choice.given.utilization[0] > choice.given.target_utilization);
         // One whole cluster: only the net between the ICs spans the sides
         // (and the ground, which every choice splits). The connector stays.
         assert_eq!(choice.moved, ["R1", "R2", "R3", "U1"]);

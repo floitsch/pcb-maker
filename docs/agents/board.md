@@ -197,7 +197,7 @@ Full reference: [constraints.md](../constraints.md).
   **`back`/`front`** on which side. Parts neither list names: on a board
   whose free parts are all on the front (an import from a schematic),
   the tool puts surface-mount parts on the back by itself when the front
-  is more than 65 % full, connectors, switches and large ICs excepted, and says so
+  lacks room for them (more than 70 % full), connectors, switches and large ICs excepted, and says so
   in a `next:` line (how many, how full each side is now). For one-sided
   assembly add the `front` entries that line prints; to restrict which parts may move, name
   them in `placer.allow_back`

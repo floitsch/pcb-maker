@@ -932,19 +932,22 @@ Off because the dense medians stayed flat.
 `place/side_assign.rs::assign_sides`, in `prepare` after the first
 lowering (`lower_with_sides`); the board is lowered again with the choice.
 
-- **When:** the front's `room.utilization` is over 0.65 (`TWO_SIDES_ABOVE`) and no
+- **When:** the room says the front lacks area for its parts
+  (`room.utilization` over `room.target_utilization`, 0.7: the level the
+  room sizes outlines to and above which it reports `missing_mm2`) and no
   free surface-mount part is on the back (a schematic import's state; a
   free part on the back says the sides were chosen and they stand; a
   connector or a panel's repeated reference there says nothing). With
   `placer.allow_back` set the parts it names are the candidates and the
-  second condition falls away. The census of 109 designers' boards
-  (`experiments/two-sided.md` on the branch of that name) is the reason
-  for the trigger: of 26 boards whose parts would fill one side beyond 65 %
-  of the designer's outline, 23 use both sides; of 77 below, 19 (beyond
-  70 %: 22 of 24, and 20 of 79). The level is below what an outline the
-  tool sizes on more than two layers gives one side by construction
-  (1 / 1.5, 67 %, before the margin): at 0.7 such a board fell on either
-  side of the line (cynthion: 68 %).
+  second condition falls away. The choice has no level of its own. An
+  outline the tool sizes for one side is under the target (1 / 1.5 of
+  the board for the parts on more than two layers, a half on two, before
+  the edge band), so such a board stays on one side. Measured with a
+  level of 0.65 (`experiments/side-assign.md`): every board the choice
+  helped had its front at 70 % and more; the three from-schematic
+  projects at 68 % went to both sides and two of them lost (eis from
+  complete at three seeds to 8, 10 and 3 open, cynthion from 4 open to
+  67).
 - **Candidates:** front-side parts with surface-mount pads on the front
   only, not fixed, with no constraint of the brief, no slot and no mark
   attached; connectors and switches stay (`reached_by_hand`), and parts
@@ -960,7 +963,15 @@ lowering (`lower_with_sides`); the board is lowered again with the choice.
   video: 45 through-hole parts, the front at 70.3 %, the back at 0 by the
   room) the equal level by the room alone sent every surface-mount part
   to the back, five QFPs among them, and left 196 to 269 connections open
-  against 0 to 75.
+  against 0 to 75. Moving less was measured and not kept: with only the
+  area that brings the front to the room's target, and beyond it only
+  parts whose move costs no net, half as many nets have pads on both
+  sides, but at placer seed 1 three of the four boards that balancing
+  completes strictly kept open connections (OpenFC 3, eurorack-pmod 4,
+  MIDAS-MK2.1 1), at three times the work; the two boards no choice
+  completes had fewer open (glasgow 61 against 98, cynthion 85 against
+  125). A front at the room's target can be placed; it is not yet easy
+  to route.
 - **Which:** a two-way partition by the netlist. The count is the nets of
   2 to 8 parts, not poured, with surface-mount parts on both sides
   (drilled pads are on both and count for neither). The first choice
