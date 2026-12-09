@@ -638,13 +638,25 @@ fn item_footprint(description: &str) -> Option<&str> {
     (!reference.is_empty() && !reference.contains(char::is_whitespace)).then_some(reference)
 }
 
+/// The finding types that judge the board as a whole and not the items
+/// KiCad lists with them: an outline that is no closed shape
+/// (`invalid_outline`) names two of its segments, and where a footprint
+/// draws them (a castellated module whose footprint carries Edge.Cuts,
+/// inside a second outline of the board) both are that footprint's. No
+/// board with such an outline can be made, so it always counts.
+pub const BOARD_KINDS: [&str; 1] = ["invalid_outline"];
+
 /// Whether a finding is between items of one footprint only (its pads and
 /// graphics: a mounting hole's ring of overlapping pads, an antenna's
 /// copper at its feed pad): the footprint's geometry and its pads' nets,
 /// which neither a placement nor a route changes, so the reference has it
 /// too, whether KiCad's capped report names it or not. run.py's
-/// `footprint_own` (strict rule 4).
+/// `footprint_own` (strict rule 4). A finding about the board as a whole
+/// (`BOARD_KINDS`) is never a footprint's own, whatever its items.
 pub fn footprint_own(finding: &DrcFinding) -> bool {
+    if BOARD_KINDS.contains(&finding.kind.as_str()) {
+        return false;
+    }
     if finding.items.len() < 2 || finding.item_descriptions.len() != finding.items.len() {
         return false;
     }
@@ -5577,12 +5589,16 @@ fn finding_action(
         "diff_pair_uncoupled_length_too_long" => {
             "KiCad measured more uncoupled track than the rule allows. Inspect where the two tracks separate, including pad escapes and layer changes"
         }
+        "invalid_outline" => {
+            "the board's Edge.Cuts is not one closed shape, and no fab makes such a board. Where the named items are a footprint's, that footprint draws board edge of its own beside the board's outline: a board has one outline, so either the footprint's is the outline (import with the board that has it as --mechanical-from, which takes the outline and the footprint's place from it) or it is not (remove the Edge.Cuts graphics from the footprint); items of no footprint are the input's outline: close it in KiCad"
+        }
         _ => "see drc.json",
     };
     // A finding between items of one footprint (a USB receptacle's pad
     // and its own locating hole) is the library's geometry: moving parts
     // does not change it.
     let step = match (own_footprints(findings), kept) {
+        (Some(_), _) if BOARD_KINDS.contains(&kind) => step.to_string(),
         (Some(references), _) => format!(
             "each finding lies between items of one footprint ({}): its library geometry, which no placement or route changes; the designer's board as --reference makes it pre-existing where it has the same footprint, a custom rule for the footprint (.kicad_dru) or a KiCad exclusion accepts it, and fab-kicad-board --allow-findings releases with it",
             references.join(", ")
@@ -8094,6 +8110,37 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_a_footprint_draws_open_fails_a_layout_without_a_reference() {
+        // Trial 2026-12-09, helios: J2 carries the designer's Edge.Cuts and
+        // lies inside the board's own rectangle.
+        let outline = json!({"type": "invalid_outline", "severity": "error",
+            "description": "Board has malformed outline (not a closed shape)",
+            "items": [{"description": "Arc of J2 on Edge.Cuts", "uuid": "a", "pos": {"x": 29.4, "y": -12.98}},
+                      {"description": "Segment of J2 on Edge.Cuts", "uuid": "b", "pos": {"x": 30.4, "y": 18.35}}]});
+        let verdict = judge(&routed(tally_drc(&report(vec![outline]))));
+        assert_eq!(
+            verdict.status,
+            KiCadRunStatus::Incomplete,
+            "{}",
+            verdict.reason
+        );
+        assert_eq!(verdict.new_findings_strict, map(&[("invalid_outline", 1)]));
+        assert!(verdict.footprint_findings.is_empty());
+        let action = verdict
+            .next_actions
+            .iter()
+            .find(|action| action.contains("not one closed shape"))
+            .expect("a line for the outline");
+        assert!(
+            action.contains("invalid_outline 1")
+                && action.contains("--mechanical-from")
+                && !action.contains("library geometry")
+                && !action.contains("nothing to do"),
+            "{action}"
+        );
+    }
+
+    #[test]
     fn a_footprints_own_findings_do_not_fail_a_layout_without_a_reference() {
         // The schematic trial's USB-C receptacle: its GND pads 0.19 mm from
         // its own locating holes (rule 0.25 mm), no reference board.
@@ -9101,6 +9148,16 @@ mod tests {
         .findings;
         assert!(footprint_own(&ours[0]) && footprint_own(&ours[1]));
         assert!(!footprint_own(&ours[2]) && !footprint_own(&ours[3]));
+        // An outline that is no closed shape is the board's, also where a
+        // footprint draws both segments (trial 2026-12-09, helios J2).
+        let outline = tally_drc(&report(vec![between(
+            "invalid_outline",
+            "Arc of J2 on Edge.Cuts",
+            "Segment of J2 on Edge.Cuts",
+        )]))
+        .findings;
+        assert!(!footprint_own(&outline[0]) && !footprint_own_unreferenced(&outline[0]));
+        assert_eq!(unreferenced_apart(&outline[0], None), None);
         let capped: Vec<DrcFinding> = tally_drc(&report(
             (0..KICAD_FINDING_CAP)
                 .map(|index| finding("clearance", &[("z", index as f64, 40.0)]))
