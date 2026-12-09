@@ -183,13 +183,17 @@ const SPLIT_LINK_MM: f64 = 4.0;
 const SPLIT_SHARE: f64 = 1.0 / 3.0;
 
 /// The pours to add to `pcb`: the requested ones, or else the automatic
-/// planes of a multilayer board (see `automatic_planes`): the ground of
-/// the most pads on the first inner layer, the supply of the most pads on
-/// the last one, and a region for every further supply of `SPLIT_PADS`
-/// pads whose pads lie apart from the other planned supplies'
-/// (`split_region`), on the plane's layer. A supply is told as the supply widths and
-/// the decoupling pull tell one (`supply_widths::supply`): by its name or
-/// by a power-input pin on it.
+/// pours of a board without a pour of its own (see `automatic_planes`).
+/// The ground of the most pads is poured on both outer layers (nine in
+/// ten designers' two-layer boards and three in four of their multilayer
+/// ones have a ground pour there: docs/experiments/power-copper.md); a
+/// multilayer board gets its planes besides: that ground on the first
+/// inner layer, the supply of the most pads on the last one, and a region
+/// for every further supply of `SPLIT_PADS` pads whose pads lie apart
+/// from the other planned supplies' (`split_region`), on the plane's
+/// layer. A supply is told as the supply widths and the decoupling pull
+/// tell one (`supply_widths::supply`): by its name or by a power-input pin
+/// on it.
 pub fn planned_pours(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
@@ -206,9 +210,15 @@ pub fn planned_pours(
         .iter()
         .filter(|name| name.starts_with("In"))
         .collect();
-    if inner.len() < 2 || !pours(pcb, &layers)?.is_empty() {
+    if !pours(pcb, &layers)?.is_empty() {
         return Ok(Vec::new());
     }
+    let outer: Vec<String> = layers
+        .names
+        .iter()
+        .filter(|name| !name.starts_with("In"))
+        .cloned()
+        .collect();
     let net_names = NetNames::of(pcb);
     let mut facts: BTreeMap<String, crate::supply_widths::NetFacts> = BTreeMap::new();
     for footprint in pcb
@@ -243,7 +253,16 @@ pub fn planned_pours(
         .filter(|(net, facts)| crate::quality::ground(net) && facts.pads >= 3)
         .max_by_key(|(_, facts)| facts.pads)
     {
-        requests.push(whole(ground, inner[0]));
+        if inner.len() >= 2 {
+            requests.push(whole(ground, inner[0]));
+        }
+        requests.push(KiCadPourRequest {
+            layers: outer,
+            ..whole(ground, &String::new())
+        });
+    }
+    if inner.len() < 2 {
+        return Ok(requests);
     }
     // The supplies, the one of the most pads first (of equal ones the
     // later name, as the ground).

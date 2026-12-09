@@ -40,18 +40,17 @@ mod pour_request_tests {
             summary,
             vec![
                 ("GND".into(), vec!["In1.Cu".into()]),
+                ("GND".into(), vec!["F.Cu".into(), "B.Cu".into()]),
                 ("+3V3".into(), vec!["In2.Cu".into()])
             ]
         );
-        // Two layers, an existing pour, or switched off: none.
-        assert!(
-            planned_pours(
-                &board(r#"(0 "F.Cu" signal) (2 "B.Cu" signal)"#, ""),
-                &config
-            )
-            .unwrap()
-            .is_empty()
+        // Two layers: the ground on both.
+        let two = r#"(0 "F.Cu" signal) (2 "B.Cu" signal)"#;
+        assert_eq!(
+            planned_pours_line(&planned_pours(&board(two, ""), &config).unwrap()),
+            "GND on F.Cu, B.Cu"
         );
+        // An existing pour, or switched off: none.
         let zone =
             r#"(zone (net "GND") (layer "In1.Cu") (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10))))"#;
         assert!(
@@ -64,6 +63,7 @@ mod pour_request_tests {
             ..KiCadBoardRouterConfig::default()
         };
         assert!(planned_pours(&board(four, ""), &off).unwrap().is_empty());
+        assert!(planned_pours(&board(two, ""), &off).unwrap().is_empty());
     }
 
     /// A rail without a rail's name is a supply by its power-input pins,
@@ -103,7 +103,10 @@ mod pour_request_tests {
             ("/PWR3V3", 4, 2.0, 5.0, "power_in"),
             ("/SIG", 6, 2.0, 8.0, "input"),
         ]);
-        assert_eq!(plan(&pins), "GND on In1.Cu; /PWR3V3 on In2.Cu");
+        assert_eq!(
+            plan(&pins),
+            "GND on In1.Cu; GND on F.Cu, B.Cu; /PWR3V3 on In2.Cu"
+        );
         // +1V2's eight pads lie apart from +3V3's: a region. +2V5's lie
         // among +3V3's and +1V8 has seven pads: tracks.
         let split = board(&[
@@ -115,7 +118,7 @@ mod pour_request_tests {
         ]);
         assert_eq!(
             plan(&split),
-            "GND on In1.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 8 pads)"
+            "GND on In1.Cu; GND on F.Cu, B.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 8 pads)"
         );
         // Six layers: the same, on the last inner layer.
         layers.set(
@@ -129,7 +132,7 @@ mod pour_request_tests {
         ];
         assert_eq!(
             plan(&board(&rails)),
-            "GND on In1.Cu; +3V3 on In4.Cu; +1V2 on In4.Cu (a region around 8 pads)"
+            "GND on In1.Cu; GND on F.Cu, B.Cu; +3V3 on In4.Cu; +1V2 on In4.Cu (a region around 8 pads)"
         );
         layers
             .set(r#"(0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal)"#);
@@ -152,7 +155,7 @@ mod pour_request_tests {
         ]);
         assert_eq!(
             plan(&spread),
-            "GND on In1.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 6 pads)"
+            "GND on In1.Cu; GND on F.Cu, B.Cu; +3V3 on In2.Cu; +1V2 on In2.Cu (a region around 6 pads)"
         );
     }
 
