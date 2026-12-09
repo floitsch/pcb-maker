@@ -149,7 +149,13 @@ molecule_5x4_wave alone, before the condition that a part is drawn.
 
 The verdict's line (`verdict/courtless.rs`, "parts sit inside footprints
 without a courtyard") now names only footprints the placer gives no
-body: no courtyard and pads not in pin rows by the same function.
+body: no courtyard and pads not in pin rows by the same function. It
+gives, per such footprint, the `keepout` entry over its pads' box in
+board coordinates: OpenTendo's RF modulator (`NESRE:Mod_RF`, five pins
+in a row and four shield tabs, no drawing at all, so neither rule gives
+it a body and KiCad's DRC has no courtyard to check) had three parts
+inside its can on a complete board; with the entry the place check
+leaves the box empty.
 
 ## eis
 

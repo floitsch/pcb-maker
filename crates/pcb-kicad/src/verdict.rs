@@ -1784,8 +1784,8 @@ pub struct KiCadRunFacts {
     /// lines at the pin rows only with `pin_lines` set.
     pub hot_spot_fine_rows: Vec<(String, f64)>,
     /// A layout's parts inside the pads of a footprint without a
-    /// courtyard, `(part, host)` (`courtless::parts_inside`).
-    pub inside_courtless: Vec<(String, String)>,
+    /// courtyard (`courtless::parts_inside`).
+    pub inside_courtless: Vec<courtless::Inside>,
     /// A layout's differential pairs through series parts whose two
     /// ends lie far apart (`long_chains::long_chains`).
     pub long_pair_chains: Vec<long_chains::LongChain>,
