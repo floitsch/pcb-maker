@@ -4,9 +4,9 @@ The tester's FPGA board (HDMI at 250 MHz, four TMDS pairs, each line
 FPGA pin -> series resistor -> socket; [pair-placement.md](pair-placement.md))
 still has no pair coupled from the FPGA to its resistors. This package
 measured why, on main `aa16a857`, and what it changed is small: a verdict
-line for the cause the netlist holds, and, on a second branch that waits
-for its judge, the router's links behind series parts where they need no
-crossing. The placement causes are measured and not fixed.
+line for the cause the netlist holds. A second branch, the router's
+links behind series parts where they need no crossing, lost its judge
+(below) and is not merged. The placement causes are measured and not fixed.
 
 Tools: `experiments/pair-source/` (`links.py` per link, `order.py` the
 pads' order and the rows' places, `lane.py` what stands in front of the
@@ -151,7 +151,7 @@ edges, one pad behind the other. On the tester's board it names all four
 pairs at every placement; on eis, hdmi-mipi-bridge and Sisu_SSE-9 none.
 No placement and no route changes.
 
-**Branch `pair-source-links` (on top; waits for its judge): the links
+**Branch `pair-source-links` (on top; lost its judge, not merged): the links
 behind series parts where they need no crossing.** The router pairs the
 nets behind a named pair's series parts again, with the named pair's
 width, gap and layers (`find_pairs`, as before `06a69ec1`). Two rules
@@ -182,38 +182,45 @@ FPGA link is one without a crossing.
   board no order matches both; whether rows on other boards stand
   mirrored against both ends was not counted.
 
-## Judge (queued, not through when this was written)
+## Judge (2026-12-09): the links branch lost and is not merged
 
-`experiments/pair-source/queue_judge.sh`, at most 6 threads; the table is
-`build/scratch/pair-source/judge/table.md`, the marker `judge/.done`.
-main is `aa16a857`, "links" the second branch.
+`experiments/pair-source/queue_judge.sh`; main is `aa16a857`, "links" the
+branch `pair-source-links` (unmerged, kept for the record).
 
-1. Layouts of the tester's board with main on three variants of the
-   import, three seeds each: `swap` (the FPGA's pair pins exchanged, in
-   the board and the schematic), `keep` (a keepout in front of the
-   socket's pair pins), `keepswap` (both). What an agent gets today from
-   either change.
-2. Route mode on fixed placements, main against links: the placements of
-   the layouts above (the import as it is, `swap`, `keepswap`), three
-   seeds each. Route mode repeats on this board to a connection or two
-   where layouts do not (pair-placement.md, "Second package").
-3. Sisu_SSE-9, eis and hdmi-mipi-bridge in route mode, main against
-   links.
-4. The short tier on both sides and the hashes of its result boards (no
-   board of it has the pairs on).
+Route mode on nine fixed placements of the tester's board (the import as
+it is, `swap`: the FPGA's pair pins exchanged, `keepswap`: also a keepout
+in front of the socket's pair pins; placer seeds 1, 101, 201):
 
-To be read by: links merges if on the nine fixed placements its
-unconnected count is not above main's by more than the two connections
-route mode repeats to, the FPGA side couples on the `swap` and `keepswap`
-placements (the column "TMDS coupled at the FPGA"), Sisu, eis and
-hdmi-mipi-bridge are not worse (unconnected, new strict findings, links
-coupled), and the short tier's twelve boards are identical and not
-empty. If it does not, the branch is dropped, not kept as a switch.
+| placement | unconnected main | unconnected links | TMDS coupled at the FPGA, links | TMDS coupled at the socket, main / links |
+| --- | ---: | ---: | --- | --- |
+| as imported, 1 | 4 | 4 | 0 of 4 | 2 / 2 |
+| as imported, 101 | 2 | 1 | 2 of 4 | 0 / 1 |
+| as imported, 201 | 4 | 9 | 0 of 4 | 3 / 1 |
+| swap, 1 | 8 | 12 | 0 of 4 | 2 / 2 |
+| swap, 101 | 8 | 14 | 1 of 4 | 3 / 1 |
+| swap, 201 | 4 | 8 | 0 of 4 | 1 / 1 |
+| keepswap, 1 | 1 | 1 | 1 of 4 | 4 / 2 |
+| keepswap, 101 | 5 | 10 | 0 of 4 | 3 / 4 |
+| keepswap, 201 | 5 | 6 | 2 of 4 | 1 / 1 |
+| sum | 41 | 65 | 6 of 36 | 19 / 15 |
+
+The links behind series parts couple 6 of 36 times, cost 24 connections
+over the nine placements (five placements worse by four or more) and take
+socket-side couplings with them. Sisu_SSE-9 keeps 2 unconnected and
+couples 3 links for 4; eis and hdmi-mipi-bridge are unchanged; the short
+tier's twelve boards are identical on both sides.
+
+Layouts with main on the variants (one layout per seed; this board's
+layouts vary by several connections): exchanging the FPGA's pins gives
+unconnected 6 / 8 / 5 against 3 / 2 / 6 as imported and socket-side
+couplings 3 / 3 / 2 against 2 / 0 / 2; the keepout alone 8 / 6 / 9 with
+4 / 1 / 0 coupled; both 2 / 9 / 7 with 2 / 2 / 2. Neither change of the
+agent's buys a coupled chain today: the FPGA side is not planned on main,
+and planning it loses as above.
 
 ## Not verified
 
-- No layout or route was run with either branch's final binary before
-  the hand-back; the links branch has its unit tests (a chained pair is
+- The links branch has its unit tests (a chained pair is
   found, a crossed link behind series parts is not planned, a link only
   tried goes with the first counted round that leaves it unsettled) and
   the experimental run above, which had neither of the two rules.
