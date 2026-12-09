@@ -32,6 +32,7 @@ impl Builder {
         );
         bga_fanout::report(&plan);
         let all = ctx.layers.all();
+        self.fanout_channels = plan.channels;
         for fanout in plan.fanouts {
             self.place_fanout(fanout, all);
         }

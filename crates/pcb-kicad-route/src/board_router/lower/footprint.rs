@@ -328,6 +328,7 @@ impl Builder {
         if ctx.fanout_on && footprint.pads.iter().filter(|pad| pad.smd).count() >= 16 {
             let exposed = exposed_pad(&footprint.pads);
             self.fanout_parts.push(bga_fanout::FanoutPart {
+                class_vias: self.lattice_missed.contains(&footprint.reference),
                 reference: footprint.reference.to_string(),
                 pads: footprint
                     .pads

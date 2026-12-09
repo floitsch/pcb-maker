@@ -155,15 +155,79 @@ pub fn lower(
     Ok(lowered)
 }
 
-/// The router's board of `pcb` under `config`: the stages in the order
-/// their objects reach the board (the module's doc).
+/// The router's board of `pcb` under `config`. A grid array whose
+/// prepared vias were sized for the one track they leave between them
+/// (`bga_fanout`'s `vias_leave_channel`) keeps that plan only where the
+/// router's lattice has a line in those channels: otherwise the board is
+/// lowered again with that array's class vias left to the search.
 fn lower_board(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
     connect_pours: bool,
 ) -> Result<Lowered, String> {
+    let (lowered, channels) = lower_board_once(pcb, config, connect_pours, BTreeSet::new())?;
+    let missed = lattice_misses(&lowered.board, config, &channels);
+    if missed.is_empty() {
+        return Ok(lowered);
+    }
+    Ok(lower_board_once(pcb, config, connect_pours, missed)?.0)
+}
+
+/// The parts of `channels` with a channel the router's lattice for `board`
+/// under `config` has no line in: within the channel's slack of its
+/// centre, where a track of the class keeps its clearances from both vias.
+fn lattice_misses(
+    board: &core::Board,
+    config: &KiCadBoardRouterConfig,
+    channels: &[bga_fanout::PartChannels],
+) -> BTreeSet<String> {
+    if channels.is_empty() {
+        return BTreeSet::new();
+    }
+    let router = super::route::core_config(config);
+    let grid = core::pin_lines::lattice(board, &router.pitches, router.pin_lines);
+    let offset = |axis: usize, centre: f64| match &grid.warp {
+        Some(warp) => {
+            let lines = &warp.lines[axis];
+            let above = lines.partition_point(|line| *line < centre);
+            [above.checked_sub(1), Some(above)]
+                .into_iter()
+                .flatten()
+                .filter_map(|index| lines.get(index))
+                .map(|line| (line - centre).abs())
+                .fold(f64::INFINITY, f64::min)
+        }
+        None => {
+            let steps = ((centre - grid.origin[axis]) / grid.pitch).round();
+            (grid.origin[axis] + steps * grid.pitch - centre).abs()
+        }
+    };
+    channels
+        .iter()
+        .filter(|part| {
+            part.channels
+                .iter()
+                .any(|&(axis, centre, slack)| offset(axis, centre) > slack + 1.0e-7)
+        })
+        .map(|part| part.reference.clone())
+        .collect()
+}
+
+/// One lowering: the stages in the order their objects reach the board
+/// (the module's doc), with the plan's channels between prepared vias
+/// (`bga_fanout::PartChannels`). `lattice_missed`: the parts whose class
+/// vias stay the search's.
+fn lower_board_once(
+    pcb: &Expr,
+    config: &KiCadBoardRouterConfig,
+    connect_pours: bool,
+    lattice_missed: BTreeSet<String>,
+) -> Result<(Lowered, Vec<bga_fanout::PartChannels>), String> {
     let ctx = Context::new(pcb, config, connect_pours)?;
-    let mut builder = Builder::default();
+    let mut builder = Builder {
+        lattice_missed,
+        ..Builder::default()
+    };
     builder.board_items(&ctx)?;
     builder.merge_pads();
     builder.join_padstack_copper();
@@ -182,9 +246,10 @@ fn lower_board(
     }
     let via_spans = builder.via_spans(&ctx)?;
     let fanout_work = builder.place_fanouts(&ctx, &via_spans, &planes);
+    let channels = std::mem::take(&mut builder.fanout_channels);
     let mut lowered = builder.finish(&ctx, planes, via_spans, fanout_work);
     split_sub_board_nets(&ctx, &mut lowered.board);
-    Ok(lowered)
+    Ok((lowered, channels))
 }
 
 impl Builder {
