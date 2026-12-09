@@ -41,6 +41,8 @@ pub use held_geometry::{KiCadHeldPad, KiCadHeldPadShort};
 mod invalid_padstack;
 mod long_chains;
 pub(crate) use long_chains::LINE as LONG_CHAIN_LINE;
+mod pair_order;
+pub(crate) use pair_order::LINE as PAIR_ORDER_LINE;
 mod mask_opening;
 mod outlines;
 mod parity;
@@ -1772,6 +1774,9 @@ pub struct KiCadRunFacts {
     /// A layout's differential pairs through series parts whose two
     /// ends lie far apart (`long_chains::long_chains`).
     pub long_pair_chains: Vec<long_chains::LongChain>,
+    /// With `diff_pairs` on: the differential pairs whose two ends hold
+    /// their pads in opposite orders (`pair_order::crossed_pairs`).
+    pub crossed_pairs: Vec<pair_order::CrossedPair>,
     /// The differential pairs among the routed nets by KiCad's naming
     /// (`project_rules::diff_pair_of`, both nets routed), positive net
     /// first: what a run with `diff_pairs` off leaves as ordinary nets.
@@ -2934,6 +2939,7 @@ impl KiCadRunFacts {
             pairs_by_name: Vec::new(),
             inside_courtless: Vec::new(),
             long_pair_chains: Vec::new(),
+            crossed_pairs: Vec::new(),
             unmodelled_rules: Vec::new(),
             custom_rules: Vec::new(),
             input_warnings: Vec::new(),
@@ -4366,6 +4372,7 @@ fn next_actions(
         &facts.long_pair_chains,
         &facts.fixed_parts,
     ));
+    actions.extend(pair_order::action(&facts.crossed_pairs));
     actions.extend(
         facts
             .decoupling
@@ -6973,6 +6980,9 @@ pub fn route_facts(
         if command == "layout-kicad-board" {
             facts.inside_courtless = courtless::parts_inside(&board);
             facts.long_pair_chains = long_chains::long_chains(&board);
+        }
+        if facts.diff_pairs.as_ref().is_some_and(|pairs| pairs.on) {
+            facts.crossed_pairs = pair_order::crossed_pairs(&board);
         }
         facts.outline_waists = outlines::waists_of_board(&board, report.as_ref());
         let project_exists = project.is_file();
