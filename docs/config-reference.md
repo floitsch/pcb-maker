@@ -280,8 +280,8 @@ The fields `project` flattens into `rules`; each is left out when empty. Source:
 | `rules.kicad_defaults` | `Vec<String>` | Board setup minimums the project does not state, taken at KiCad's defaults (`min_track_width 0.2 mm`). |
 | `rules.custom_rules_file` | `Option<String>` | The custom rules file read (`<project>.kicad_dru`). |
 | `rules.custom_rules_error` | `Option<String>` | Why the custom rules file could not be read, when it could not. |
-| `rules.custom_rules` | `Vec<KiCadCustomRuleReport>` | Every constraint of every custom rule and what the router made of it (`dru::KiCadCustomRuleReport::status`). |
-| `rules.unmodelled` | `Vec<String>` | The project's routing rules the router does not keep, one line each; KiCad still checks them, so their findings are left to the designer (the verdict's next_actions name them). |
+| `rules.custom_rules` | `Vec<KiCadCustomRuleReport>` | Every constraint of every custom rule and what the router made of it (`dru::KiCadCustomRuleReport::status`). Absent without custom rules. |
+| `rules.unmodelled` | `Vec<String>` | The project's routing rules the router does not keep, one line each; KiCad still checks them, so their findings are left to the designer (the verdict's next_actions name them). Absent when the project has none. |
 | `rules.minimums` | `Option<KiCadProjectMinimums>` | The board's minimum track width and clearance, with where each comes from (the project's board setup or KiCad's default). |
 | `rules.overrides` | `Vec<KiCadRuleOverride>` | Widths and clearances a router file asked for below the project's (`allow_below_project_minimum`): the run used them; KiCad's DRC holds the board to the project's. |
 | `rules.pad_clearance_mm` | `Option<f64>` | The largest clearance a custom rule asks between the pads of every two nets on some layer (the placer keeps parts at least that far apart, and at least the classes' largest: `largest_clearance`); a rule on some layers only reaches the router as a pair rule (`net_rules.clearances`), which no class shows. |
