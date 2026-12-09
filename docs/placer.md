@@ -1022,11 +1022,36 @@ is asked after the sides are chosen at the area's size ("Sides chosen by
 the tool"): a board whose parts would fill the front beyond the target
 there is sized for two sides and stays at the designers' size instead of
 being raised to the one-sided one. With the `front` entries the tool
-prints (`sides.front_only`) it is one-sided and sized so. Where a
-placement leaves parts without a place, `place_kicad_board` places again
-on `room.suggested_outline_mm` (at most three times), the step the
-verdict would otherwise hand the agent; that size depends on the
-placement and the report says so (`grown_from`).
+prints (`sides.front_only`) it is one-sided and sized so.
+
+Where a placement leaves parts without a place on an outline of one
+size (the input's Edge.Cuts, a `width` and `height` of the constraints,
+or the size settled here), the place check and the layout's placement
+(`place_kicad_board_fitting`, `board_placer/place/fit_outline.rs`) go on
+to find the rectangle that holds them, by placing: the outline's area a
+quarter larger each time at its aspect, from the first size that covers
+the room's `smallest_outline_mm`, up to the size `settle_outline` gives
+this project at that aspect (the last size tried; three steps where the
+outline is that size already), at most six placements. Each trial is the
+placement the entry `"outline": {"width", "height", "x", "y"}` gives, with
+the run's own settings and work, so the entry reported
+(`room.fitted_outline.entry`, its size in `room.suggested_outline_mm`)
+places every part when pasted. The rectangle keeps, per axis, the edge
+that has held parts at it where the opposite edge has none, else the left
+and the top one; `x` and `y` are its corner, so held parts keep their
+places in it, and held parts at an edge that moves away are named
+(`held_off_edge`). A shaped outline becomes its bounding box grown
+(`shape_lost`). The search ends early where the parts left without a
+place are all held ones, or where a trial is under 35 % full and still
+leaves parts (area is not what they lack: CM5_MINIMA_3's J101 in
+docs/experiments/sized-outline.md); then, and where no size tried holds
+the parts, `placed` is false and the summary says so. The board written
+is the one on the outline given: the search changes the report alone. It
+costs its placements: kolibri's failed place check went from 79 s to
+188 s (two trials, 6 threads). The room's estimate alone, which the
+advice gave before 2026-12-09, crept: kolibri's 32 x 16 mm got 34 x 17,
+then 35 x 17.5, and places at 40 x 20. Not run for an outline in pieces,
+a panel, `shrink`, or a layout continuing a board.
 
 Until 2026-12-03 the layout sized by trial: a full placement and a
 60 s probe route per size, growing by a quarter while the probe left

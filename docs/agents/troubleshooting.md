@@ -12,15 +12,19 @@ Entry point and cookbook: [../agents.md](../agents.md).
   `unplaced`, `error` and the hints in `next_actions`. The hints after the
   semicolon say why: a side that is more than 70 % full, or parts held by an `edge`,
   `region` or overhang constraint. Give them
-  more room: a larger `outline` (`room.suggested_outline_mm`; the line
-  gives the `"outline"` entry for constraints.json), a wider
+  more room: a larger `outline` (`room.fitted_outline`: the tool has
+  placed on larger rectangles already, and the line gives the `"outline"`
+  entry, size and corner, on which every part found a place; paste it as
+  given, or read there why no size helps), a wider
   `region`, a looser `edge` `max_mm`, parts on the other side, or unfix a
   neighbour. On an outline the input supplies (a board's own Edge.Cuts,
   `--mechanical-from`) the tool keeps the outline and the line numbers the
   edits instead: parts on the back, the held parts by name (remove a
   part's `place` or `fixed` entry and the placer moves it), looser entries,
   and last, where the board's size may change, the `"outline"` entry that
-  replaces the supplied Edge.Cuts with the room's smallest estimate.
+  replaces the supplied Edge.Cuts with the rectangle a placement gave
+  every part a place on (`room.fitted_outline`; held parts keep their
+  places in it, and the line names those whose edge moved away).
   `placed/board-placer.json` has the same `hints` and the `utilization`
   per side. "Full" is the room's measure, `room.utilization`: the movable parts' bodies with spacing over the side's
   usable area, the outline less its edge band, its cutouts and the fixed
