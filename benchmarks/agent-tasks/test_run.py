@@ -1276,7 +1276,9 @@ class MemoryLedger(unittest.TestCase):
         # PCB_MAKER_LEDGER_INSIDE naming the board's reservation (through
         # run_group on the board's thread); while the board's binary runs,
         # nothing; after it, a short reservation of AFTER_RUN_MB (2048 +
-        # 2253) admitted for the binaries after the run.
+        # 2253) admitted for each binary after the run and released when
+        # that binary ends (since 2026-12-10; before, one was held from the
+        # first of them to the board's end).
         h = run.harness_common
         gate = run.MemoryGate(0, ledger=self.ledger, poll_seconds=0.05)
         token = gate.admit("board", 1000)
@@ -1298,8 +1300,17 @@ class MemoryLedger(unittest.TestCase):
         self.assertEqual([(r["pid"], r["megabytes"], r["label"], r.get("short")) for r in live],
                          [(os.getpid(), 2048 + 2.2 * 1024, "run.py: board (after the run)", True)])
         self.assertEqual(after, {"PCB_MAKER_LEDGER_INSIDE": f"{os.getpid()} {live[0]['started']!r}"})
-        # The same reservation for every binary after the run.
+        # The same reservation while that binary runs; gone when it ends.
         self.assertEqual(gate.inside_environment(token), after)
+        gate.child_done(token)
+        self.assertEqual(self.ledger.live(), [])
+        # The next binary after the run gets its own, through run_group,
+        # which releases it when the binary has ended.
+        seen = h.run_group([sys.executable, "-c", "import os; print(os.environ.get('PCB_MAKER_LEDGER_INSIDE'))"],
+                           capture_output=True, text=True).stdout.strip()
+        self.assertEqual(seen.split()[0], str(os.getpid()))
+        self.assertNotEqual(seen, after["PCB_MAKER_LEDGER_INSIDE"])
+        self.assertEqual(self.ledger.live(), [])
         gate.done(token)
         self.assertEqual(self.ledger.live(), [])
         self.assertEqual(h.board_ledger_environment(), {})
@@ -1312,36 +1323,82 @@ class MemoryLedger(unittest.TestCase):
         self.assertEqual(elsewhere, [{}])
         gate.done(token)
 
-    def test_the_capacity_is_the_machines_memory_less_what_is_outside_the_ledger(self):
-        # ledger.rs's test of the same name: the same numbers.
+    def test_the_capacity_is_the_machines_memory_less_the_margin(self):
+        # ledger.rs's test of the same name: the same numbers. Since
+        # 2026-12-10 the capacity no longer reads the headroom samples.
         h = run.harness_common
-        now = 1_793_000_000.0
-        total, p50 = 64_210.0, 18.1 * 1024
-        summary = {"samples": 1091, "updated": now - 60, "outside_mb": p50, "outside_growth_mb": 6886}
-        capacity, how = h.machine_capacity_mb(total, 6144, summary, now)
-        self.assertEqual(round(capacity), 45_676)
-        self.assertEqual(how, "MemTotal 62.7 GB less 18.1 GB outside the ledger (the median of 1091 headroom "
-                              "samples); at most 56.7 GB, MemTotal less the margin")
-        for stale in (dict(summary, samples=359), dict(summary, updated=now - 86_401), dict(summary, outside_mb=None),
-                      None):
-            self.assertEqual(round(h.machine_capacity_mb(total, 6144, stale, now)[0]), round(total * 0.75))
-        self.assertIn("25 % of MemTotal without fresh headroom samples", h.machine_capacity_mb(total, 6144, None, now)[1])
-        for machine, expected in ((16_384, 10_240), (24_576, 18_432), (32_768, 24_576), (131_072, 98_304)):
-            self.assertEqual(h.machine_capacity_mb(machine, 6144, None, now)[0], expected)
-        self.assertEqual(h.machine_capacity_mb(total, 6144, dict(summary, outside_mb=2000), now)[0], total - 6144)
-        self.assertEqual(h.machine_capacity_mb(total, 6144, dict(summary, outside_mb=70_000), now)[0], 0)
-        # The ledger's capacity reads the samples beside it; the variable
-        # still replaces it.
+        total = 64_210.0
+        self.assertEqual(h.machine_capacity_mb(total, 6144), (58_066.0, "MemTotal 62.7 GB less the margin of 6.0 GB"))
+        for machine, expected in ((16_384, 10_240), (8192, 2048), (4096, 0)):
+            self.assertEqual(h.machine_capacity_mb(machine, 6144)[0], expected)
+        # Samples beside the ledger, however full the machine was: the same.
         environ = {"PCB_MAKER_LEDGER": str(self.ledger.path)}
-        h.atomic_json(h.headroom_path(self.ledger.path), {"summary": summary})
-        with patch.object(h.time, "time", return_value=now):
-            for machine, expected in ((16_384.0, 0.0), (total, total - p50)):
-                with self.subTest(machine=machine), patch.object(h, "memory_total_mb", return_value=machine):
-                    described = h.ledger_capacity_described(environ)
-                    self.assertEqual(described[0], expected)
-                    self.assertIn("the median of 1091 headroom samples", described[1])
+        h.atomic_json(h.headroom_path(self.ledger.path),
+                      {"summary": {"samples": 1091, "updated": time.time(), "outside_mb": 28_000,
+                                   "outside_growth_mb": 17_000}})
+        with patch.object(h, "memory_total_mb", return_value=total):
+            self.assertEqual(h.ledger_capacity_described(environ)[0], total - 6144)
+            self.assertEqual(h.ledger_capacity_mb(environ, ledger=self.ledger), total - 6144)
         self.assertEqual(h.ledger_capacity_described(dict(environ, PCB_MAKER_LEDGER_TOTAL_MB="4000")),
                          (4000, "PCB_MAKER_LEDGER_TOTAL_MB"))
+
+    def test_a_board_starts_when_its_peak_and_the_floor_fit_what_is_free(self):
+        # The wait of 2026-12-10 with its numbers (ledger.rs,
+        # `a_run_starts_when_its_peak_and_the_margin_fit_what_is_free`): a
+        # board of 1.2 GB, 20.8 GB reserved by 11 runs of which 17.0 GB not
+        # yet used, 26.5 GB available. The floor was 18.2 GB and the
+        # capacity 34.4 GB: it waited. With 2 GB + 0.1 GB overshoot and
+        # MemTotal less the margin it starts.
+        h = run.harness_common
+        gb = 1024.0
+        runs = [{"pid": 100 + i, "megabytes": 20.8 * gb / 11} for i in range(11)]
+        used = lambda pid: 3.8 * gb / 11 if pid < 1000 else 0.0  # noqa: E731
+        old = h.memory_room(runs, 1.2 * gb, 18.2 * gb, 34.4 * gb, 26.5 * gb, resident=used, own_pid=1)
+        self.assertFalse(old[0])
+        floor = h.start_floor_mb(100)
+        self.assertEqual(floor, (2148, "2.0 GB to keep + 0.1 GB overshoot of the tier"))
+        new = h.memory_room(runs, 1.2 * gb, floor[0], 58_066.0, 26.5 * gb, resident=used, own_pid=1)
+        self.assertTrue(new[0])
+        self.assertIn("26.5 GB available (17.0 GB reserved and not yet used)", new[1])
+        # It never overcommits: boards go while their peak, the others'
+        # unused reservations and the floor are all in MemAvailable (each
+        # new one reserved whole, nothing used yet): six, then they wait.
+        started = 0
+        while h.memory_room(runs, 1.2 * gb, floor[0], 58_066.0, 26.5 * gb, resident=used, own_pid=1)[0]:
+            runs.append({"pid": 1000 + started, "megabytes": 1.2 * gb})
+            started += 1
+        self.assertEqual(started, 6)
+        self.assertGreaterEqual(26.5 * gb - h.growth_mb(runs, used, own_pid=1), floor[0])
+        # A reservation counts by its unused part: it shrinks as the run
+        # grows into it, and a run past it has none left.
+        one = [{"pid": 7, "megabytes": 3000.0}]
+        for resident, unused in ((130, 2870), (2900, 100), (3400, 0)):
+            self.assertEqual(h.growth_mb(one, lambda pid, r=resident: r, own_pid=1), unused)
+        # A binary's running KiCad check: its child's memory is use.
+        checking = [{"pid": 7, "megabytes": 3000.0, "checking": True}]
+        self.assertEqual(h.used_mb(checking[0], lambda pid: 130, lambda pid, resident: 2100), 2230)
+        self.assertEqual(h.used_mb(one[0], lambda pid: 130, lambda pid, resident: 2100), 130)
+        # This process's children are counted from /proc.
+        child = self.sleeper()
+        try:
+            self.assertGreater(h.children_resident_mb(os.getpid()), 0)
+        finally:
+            child.kill()
+            child.wait()
+        self.assertEqual(h.children_resident_mb(2 ** 22 + 5), 0)
+
+    def test_a_dead_run_s_reservation_is_released_for_the_next_start(self):
+        # A run that was killed frees its memory at the next read of the
+        # ledger, whoever reads (ledger.rs: the same).
+        h = run.harness_common
+        dying = self.sleeper()
+        self.ledger.reserve(9000, "a run that dies", pid=dying.pid)
+        self.assertFalse(h.memory_room(self.ledger.live(), 2000, 0, 10_000, None, alone=False)[0])
+        dying.kill()
+        dying.wait()
+        self.assertEqual(self.ledger.live(), [])
+        self.assertTrue(h.memory_room(self.ledger.live(), 2000, 0, 10_000, None, alone=False)[0])
+        self.assertNotIn("a run that dies", self.ledger.path.read_text())
 
     def test_the_floor_counts_what_the_reservations_still_grow_by(self):
         room = run.harness_common.memory_room
@@ -2006,17 +2063,17 @@ class Labels(unittest.TestCase):
 
 
 class MeasuredFloor(unittest.TestCase):
-    """The floor from measured headroom (harness_common.measured_floor_mb,
-    outside_rises, memory_sample, record_headroom; run.MemoryGate.floor_mb;
-    since 2026-10-27). ledger.rs's `the_floor_is_measured_from_the_headroom_samples`:
-    the same numbers."""
+    """The floor (harness_common.start_floor_mb; run.MemoryGate.floor_mb;
+    fixed since 2026-12-10, measured from the headroom samples from
+    2026-10-27 until then) and the samples' record (outside_rises,
+    memory_sample, record_headroom)."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="pcb-maker-floor-test-"))
         self.addCleanup(shutil.rmtree, self.root)
         self.ledger = run.harness_common.Ledger(self.root / "ledger.json")
 
-    def test_the_floor_is_measured_from_the_headroom_samples(self):
+    def test_the_samples_rises_and_the_fixed_floor(self):
         h = run.harness_common
         # The outside memory's rises within 600 s of each sample: 3400
         # (to 22 400 at 300 s), 2900, 0 (it fell); 700 s and 1400 s have no
@@ -2026,18 +2083,11 @@ class MeasuredFloor(unittest.TestCase):
         self.assertEqual(h.nearest_rank([3400, 2900, 0], 0.95), 3400)
         self.assertEqual(h.nearest_rank([3400, 2900, 0], 0.5), 2900)
         self.assertIsNone(h.nearest_rank([], 0.95))
-        # 2048 to keep + 3123 outside growth + 91 overshoot (the designer
-        # tier's); fewer than 360 samples or none within a day: 10 GB.
-        now = 1_793_000_000.0
-        summary = {"samples": 360, "updated": now - 60, "outside_growth_mb": 3123}
-        self.assertEqual(h.measured_floor_mb(summary, 91, now)[0], 5262)
-        self.assertEqual(h.measured_floor_mb(summary, -500, now)[0], 5171)
-        self.assertEqual(h.measured_floor_mb(dict(summary, samples=359), 91, now)[0], 10240)
-        self.assertEqual(h.measured_floor_mb(dict(summary, updated=now - 86_401), 91, now)[0], 10240)
-        self.assertEqual(h.measured_floor_mb(None, 91, now),
-                         (10240, "the default 10 GB (0 samples)"))
-        self.assertEqual(h.measured_floor_mb(summary, 91, now)[1],
-                         "measured: 2.0 GB to keep + 3.0 GB outside growth + 0.1 GB overshoot (360 samples)")
+        # 2048 to keep + 91 overshoot (the designer tier's), whatever the
+        # samples say.
+        self.assertEqual(h.start_floor_mb(91), (2139, "2.0 GB to keep + 0.1 GB overshoot of the tier"))
+        self.assertEqual(h.start_floor_mb(-500)[0], 2048)
+        self.assertEqual(h.start_floor_mb()[0], 2048)
 
     @staticmethod
     def replay(knots, boards, floor_mb, horizon, poll=15, capacity=None):
@@ -2078,6 +2128,8 @@ class MeasuredFloor(unittest.TestCase):
     # minutes over three hours of samples, + 56, the layout kind's
     # overshoot in estimates.json).
     MEASURED_FLOOR_MB = 2048 + 6886 + 56
+    # The fixed floor since 2026-12-10: 2 GB + the layout kind's overshoot.
+    FIXED_FLOOR_MB = 2048 + 56
 
     # The evening of 2026-10-26 (20:37, build/pour6-dense-off-x1844.err):
     # run.py's four boards (protoesp, video, DSP-ADAU1452, SNSP-CPU-01:
@@ -2112,6 +2164,12 @@ class MeasuredFloor(unittest.TestCase):
         self.assertEqual(max(start + board[2] for start, board in zip(starts, self.EVENING_BOARDS)), 5877)
         self.assertEqual((round(lowest), round(measured_lowest)), (30431, 29630))
         self.assertGreater(measured_lowest, 2048)
+        # The fixed floor (since 2026-12-10): three boards at once and
+        # SNSP-CPU-01 at 1740 s: 1740 s waited, the least MemAvailable
+        # 26.5 GB.
+        starts, waited, started, fixed_lowest = self.replay(self.EVENING_KNOTS, self.EVENING_BOARDS,
+                                                            self.FIXED_FLOOR_MB, 9000)
+        self.assertEqual((starts, waited, round(fixed_lowest)), ([0, 0, 0, 1740], 1740, 27118))
 
     # The night of 2026-10-26/27 (23:39 from 0; the samples of
     # experiments/ledger-floor/sampler.py, replay.py --knots): the first
@@ -2146,54 +2204,11 @@ class MeasuredFloor(unittest.TestCase):
                                                  self.MEASURED_FLOOR_MB, 3600)
         self.assertEqual((started, waited, round(lowest)), (10, 18376, 17957))
         self.assertGreater(lowest, 2048)
-
-    # This machine: MemTotal 64 210 MB; the outside memory's median and 5th
-    # percentile the night of 2026-10-26/27, 18.1 and 16.7 GB. What the
-    # other runs reserved at the evening's knots (the log's lines less the
-    # four boards' reservations that ran then). ledger.rs: the same.
-    MEM_TOTAL_MB = 64_210.0
-    EVENING_OTHERS_MB = [35_328, 30_515, 28_570, 28_365, 25_190]
-
-    def test_the_evening_and_tonight_replayed_with_the_capacity_from_the_machine(self):
-        # The capacity from the machine (45 676 MB) beside the other runs:
-        # the same starts, waits and least MemAvailable as the floor alone.
-        capacity = self.MEM_TOTAL_MB - 18.1 * 1024
-        for floor in (10240, self.MEASURED_FLOOR_MB):
-            alone = self.replay(self.EVENING_KNOTS, self.EVENING_BOARDS, floor, 9000)
-            self.assertEqual(self.replay(self.EVENING_KNOTS, self.EVENING_BOARDS, floor, 9000,
-                                         capacity=(capacity, self.EVENING_OTHERS_MB)), alone)
-        # Tonight's others: at most MemTotal less the outside memory (its 5th
-        # percentile, 16.7 GB) less the floor's view.
-        others = [self.MEM_TOTAL_MB - 16.7 * 1024 - view for _, view, _ in self.TONIGHT_KNOTS]
-        for floor in (10240, self.MEASURED_FLOOR_MB):
-            alone = self.replay(self.TONIGHT_KNOTS, self.TONIGHT_BOARDS, floor, 3600)
-            replayed = self.replay(self.TONIGHT_KNOTS, self.TONIGHT_BOARDS, floor, 3600, capacity=(capacity, others))
-            self.assertEqual(replayed, alone)
-            self.assertGreater(replayed[3], 2048)
-        # Only with the outside memory below its median less the floor
-        # (9 GB) would the capacity hold back a board the floor admits.
-        low = [self.MEM_TOTAL_MB - 9 * 1024 - view for _, view, _ in self.TONIGHT_KNOTS]
-        self.assertNotEqual(self.replay(self.TONIGHT_KNOTS, self.TONIGHT_BOARDS, self.MEASURED_FLOOR_MB, 3600,
-                                        capacity=(capacity, low)),
-                            self.replay(self.TONIGHT_KNOTS, self.TONIGHT_BOARDS, self.MEASURED_FLOOR_MB, 3600))
-
-
-    def test_a_sample_counts_the_holders_trees_and_what_they_hold_above_their_reservations(self):
-        h = run.harness_common
-        # pid 10 holds 3000 MB, resident 1000, its child kicad-cli 2500:
-        # its tree 3500, 500 above; pid 12 (4000) is outside the ledger.
-        table = {10: (1, 1000.0), 11: (10, 2500.0), 12: (1, 4000.0)}
-        reservations = [{"pid": 10, "megabytes": 3000.0}, {"pid": 13, "megabytes": 0.0, "waiting_mb": 900.0}]
-        sample = h.memory_sample(reservations, now=5.0, table=table, available_mb=30_000, total_mb=64_000)
-        # [time, available, outside, reserved, growth (own resident), over]
-        self.assertEqual(sample, [5.0, 30_000, 64_000 - 30_000 - 3500, 3000, 2000, 500])
-        # A harness (pid 20, 1000 MB reserved, 50 resident) above a binary
-        # holding its own (pid 21, 2000 MB, 1500 resident): each tree stops
-        # at the other holder, nothing is above its reservation.
-        table = {20: (1, 50.0), 21: (20, 1500.0), 22: (20, 30.0)}
-        reservations = [{"pid": 20, "megabytes": 1000.0}, {"pid": 21, "megabytes": 2000.0}]
-        sample = h.memory_sample(reservations, now=5.0, table=table, available_mb=30_000, total_mb=64_000)
-        self.assertEqual(sample, [5.0, 30_000, 64_000 - 30_000 - 1580, 3000, 950 + 500, 0])
+        # The fixed floor (since 2026-12-10): 12 of the 14, 14 473 s; the
+        # least MemAvailable 13.0 GB with every board at its measured peak.
+        _, waited, started, lowest = self.replay(self.TONIGHT_KNOTS, self.TONIGHT_BOARDS, self.FIXED_FLOOR_MB, 3600)
+        self.assertEqual((started, waited, round(lowest)), (12, 14473, 13307))
+        self.assertGreater(lowest, 2048)
 
     def test_samples_are_recorded_once_every_ten_seconds_and_kept_six_hours(self):
         h = run.harness_common
@@ -2210,19 +2225,21 @@ class MeasuredFloor(unittest.TestCase):
         self.assertEqual([s[0] for s in stored["samples"]], [1011.0, 1000.0 + 6 * 3600 + 1])
         self.assertIsNone(h.headroom_path(None))
 
-    def test_the_gate_measures_its_floor_unless_given_one(self):
+    def test_the_gate_s_floor_is_fixed_unless_given_one(self):
+        # Samples of a machine whose other jobs grew by 17 GB within ten
+        # minutes: the floor does not read them (since 2026-12-10).
         h = run.harness_common
         path = h.headroom_path(self.ledger.path)
-        h.atomic_json(path, {"summary": {"samples": 400, "updated": time.time(), "outside_growth_mb": 3000},
-                             "samples": []})
+        h.atomic_json(path, {"summary": {"samples": 1948, "updated": time.time(), "outside_growth_mb": 16_600,
+                                         "outside_mb": 29_000}, "samples": []})
         sidecar = {"overshoot": {"designer": {"p95_mb": 91}, "layout": {"p95_mb": 56}}}
         gate = run.MemoryGate(None, ledger=self.ledger, sidecar=sidecar)
-        self.assertEqual(gate.floor_mb("designer")[0], 2048 + 3000 + 91)
-        self.assertEqual(gate.floor_mb("short")[0], 2048 + 3000 + 56)
-        self.assertEqual(gate.floor_mb("expansion")[0], 2048 + 3000)
+        self.assertEqual(gate.floor_mb("designer")[0], 2048 + 91)
+        self.assertEqual(gate.floor_mb("short")[0], 2048 + 56)
+        self.assertEqual(gate.floor_mb("expansion")[0], 2048)
         self.assertEqual(run.MemoryGate(10, ledger=self.ledger).floor_mb("designer"), (10240, "--min-free-gb"))
         self.assertEqual(run.MemoryGate(None, ledger=run.harness_common.Ledger(self.root / "none.json"))
-                         .floor_mb("designer")[0], 10240)
+                         .floor_mb("designer")[0], 2048)
         # A gate that samples writes the machine beside its ledger at once.
         sampling = run.MemoryGate(None, ledger=run.harness_common.Ledger(self.root / "sampled.json"), sample=True)
         sampled = h.headroom_path(self.root / "sampled.json")

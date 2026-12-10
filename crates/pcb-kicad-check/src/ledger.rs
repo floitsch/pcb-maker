@@ -92,28 +92,53 @@
 //! agent's board waited 657 s behind a harness's 3 GB board that its floor
 //! of 10 GB held back for 4300 s.
 //!
-//! A harness's floor from measured headroom (since 2026-10-27,
-//! `measured_floor_mb`): run.py's floor of available memory beside the
-//! reservations' growth is `FLOOR_KEEP_MB` plus the 0.95 quantile of how
-//! far the memory outside the ledger rose within ten minutes (the
-//! harnesses' samples in `<ledger>.headroom.json`) plus the board's
-//! tier's overshoot of its estimate, `DEFAULT_FLOOR_MB` without samples.
-//! Until then it was 10 GB by opinion, and a 3 GB board waited 4371 s
-//! with 9.4 GB beside the growth. Binaries keep no floor.
-//!
-//! The capacity from the machine (since 2026-10-27, `machine_capacity_mb`):
-//! MemTotal less the memory outside the ledger (the headroom samples'
-//! median, `DEFAULT_OUTSIDE_SHARE` of MemTotal without fresh samples), at
-//! most MemTotal less the margin; a binary's new request keeps the
-//! harnesses' floor beside it (`binary_floor_allows`: the measured one,
-//! `FLOOR_KEEP_MB` for a short request). Until then the capacity was
-//! MemTotal less the margin, 11-21 GB more than the machine could give
-//! beside the memory outside the ledger, and binaries admitted by it alone.
+//! A floor beside every start (since 2026-10-27; fixed since 2026-12-10,
+//! below): until 2026-10-27 a harness's floor of available memory was
+//! 10 GB by opinion and binaries were admitted by the capacity alone,
+//! which was 11-21 GB more than the machine could give beside the memory
+//! outside the ledger. From then until 2026-12-10 the floor and the
+//! capacity were measured from the harnesses' headroom samples
+//! (`<ledger>.headroom.json`, still recorded, no longer read for a start).
 //! Every kicad-cli that loads a board runs inside its process's
 //! reservation (`kicad_check`): reserved up front by a command whose memory
 //! is its checks, at the first check by any other (`arm_on_demand`), and
 //! a process of a harness's board runs inside the board's reservation
 //! (`PCB_MAKER_LEDGER_INSIDE`).
+//!
+//! A start by what is free (since 2026-12-10, `start_allows`): a new
+//! request goes when the reservations and it fit the capacity, MemTotal
+//! less the margin, and the memory available now (MemAvailable) less what
+//! the admitted runs have reserved and not yet used (`available_less_growth`:
+//! a reservation counts only by its unused part, which shrinks as the run
+//! grows into it) covers it and a fixed `START_MARGIN_MB`. The two rules of
+//! 2026-10-27 that this replaces read a history of this machine, the
+//! headroom samples: the capacity was MemTotal less the median memory
+//! outside the ledger (28 GB of 62.7 on 2026-12-10) and the floor 2 GB
+//! plus the 0.95 quantile of the outside memory's rises within ten minutes
+//! (16-17 GB). A layout asking for 792 MB then waited 11 minutes with
+//! 28 GB available, and harness boards of 1.2 GB up to an hour with 26 GB,
+//! for memory other processes might take; every agent on the machine set
+//! `PCB_MAKER_LEDGER_SHORT=1` to get by, which left the order and the
+//! floor out altogether. What other processes take is in MemAvailable when
+//! they have taken it; what they may yet take is covered by the fixed
+//! margin, by the watchdog (a run past its reservation ends when the
+//! memory available falls below `FLOOR_KEEP_MB`) and by swap, not by an
+//! allowance in every start.
+//!
+//! A wait at the start is said at once and bounded (since 2026-12-10,
+//! `hold`): the first line on stderr says what the request waits for, when
+//! it gives up and how to run without the ledger. A request the memory is
+//! there for that only the order or a drain holds back
+//! (`order_allows`, `drain_allows`) goes ahead after `ORDER_WAIT_SECONDS`
+//! with a warning: the order is fairness among harnesses' boards, not
+//! protection, and a run of a minute's memory must not stand behind it for
+//! longer. A request the memory is not there for ends with exit 4 after
+//! `START_WAIT_SECONDS` (`start_wait_ends`), with a verdict saying what
+//! held the memory: starting it would be the exhaustion the ledger exists
+//! to prevent, and a clear failure can be rerun, where a run that waits
+//! without bound looks hung. A run that holds memory already and waits to
+//! grow is not ended by these bounds (its work would be lost): it waits as
+//! before, and runs on past its reservation where the watchdog lets it.
 //!
 //! `PCB_MAKER_LEDGER` names the file (default
 //! `$XDG_RUNTIME_DIR/pcb-maker-ledger.json`, else
@@ -609,83 +634,31 @@ fn environment_mb(name: &str) -> Option<f64> {
         .filter(|megabytes| megabytes.is_finite() && *megabytes > 0.0)
 }
 
-/// Without fresh headroom samples, the share of the machine's memory the
-/// capacity assumes outside the ledger (since 2026-10-27,
-/// `machine_capacity_mb`): on a machine of 62.7 GB 15.7 GB, below the
-/// 16.7 GB the night of 2026-10-26/27 measured at its 5th percentile; on
-/// one of 16 or 24 GB the margin (`DEFAULT_MARGIN_MB`) is the smaller
-/// bound.
-pub const DEFAULT_OUTSIDE_SHARE: f64 = 0.25;
-
-/// What the reservations may take together on a machine of `total_mb`
-/// (since 2026-10-27): MemTotal less the memory outside the ledger, the
-/// median of the headroom samples (`summary`'s `outside_mb`) when they are
-/// fresh (`headroom_fresh`), else `DEFAULT_OUTSIDE_SHARE` of MemTotal; at
-/// most MemTotal less `margin_mb` (the static bound, 56.7 GB here). With
-/// what it is made of. Until then it was the static bound alone, 11-21 GB
-/// more than the machine could give beside the 16.7-27.5 GB outside the
-/// ledger. benchmarks/harness_common.py, `machine_capacity_mb`: the same.
-pub fn machine_capacity_mb(
-    total_mb: f64,
-    margin_mb: f64,
-    summary: Option<&HeadroomSummary>,
-    now: f64,
-) -> (f64, String) {
-    let bound = (total_mb - margin_mb).max(0.0);
-    let measured = summary
-        .filter(|summary| headroom_fresh(summary, now))
-        .and_then(|summary| summary.outside_mb.map(|outside| (outside, summary.samples)));
-    let (outside, how) = match measured {
-        Some((outside, count)) => (
-            outside.max(0.0),
-            format!("the median of {count} headroom samples"),
-        ),
-        None => (
-            total_mb * DEFAULT_OUTSIDE_SHARE,
-            format!(
-                "{:.0} % of MemTotal without fresh headroom samples",
-                DEFAULT_OUTSIDE_SHARE * 100.0
-            ),
-        ),
-    };
-    let capacity = (total_mb - outside).max(0.0).min(bound);
+/// What the reservations may take together on a machine of `total_mb`:
+/// MemTotal less `margin_mb` (`DEFAULT_MARGIN_MB`), with what it is made
+/// of. It bounds the sum of the declared peaks; what is free now is the
+/// other half of a start (`start_allows`). From 2026-10-27 to 2026-12-10 it
+/// was MemTotal less the median memory outside the ledger over the last
+/// hours' headroom samples, which on a machine with other large jobs took
+/// 28 GB of 62.7 from the ledger whether they ran or not.
+/// benchmarks/harness_common.py, `machine_capacity_mb`: the same.
+pub fn machine_capacity_mb(total_mb: f64, margin_mb: f64) -> (f64, String) {
+    let capacity = (total_mb - margin_mb).max(0.0);
     (
         capacity,
         format!(
-            "MemTotal {:.1} GB less {:.1} GB outside the ledger ({how}); at most {:.1} GB, MemTotal less the margin",
+            "MemTotal {:.1} GB less the margin of {:.1} GB",
             total_mb / 1024.0,
-            outside / 1024.0,
-            bound / 1024.0
+            margin_mb / 1024.0
         ),
     )
 }
 
-/// How long a process keeps the headroom summary it read for the capacity
-/// and its floor before it reads the file again.
-const HEADROOM_REREAD: Duration = Duration::from_secs(30);
-
-/// The headroom samples' summary beside the ledger `PCB_MAKER_LEDGER`
-/// names, read at most every `HEADROOM_REREAD`.
-fn headroom_now() -> Option<HeadroomSummary> {
-    static READ: Mutex<Option<(Instant, PathBuf, Option<HeadroomSummary>)>> = Mutex::new(None);
-    let ledger = Ledger::from_env()?;
-    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, path, summary)) = read.as_ref()
-        && path == ledger.path()
-        && at.elapsed() < HEADROOM_REREAD
-    {
-        return summary.clone();
-    }
-    let summary = ledger.headroom();
-    *read = Some((Instant::now(), ledger.path().to_path_buf(), summary.clone()));
-    summary
-}
-
 /// What the reservations may take together, in megabytes, and what it is
 /// made of: `PCB_MAKER_LEDGER_TOTAL_MB`, else `machine_capacity_mb` of the
-/// machine's memory, its margin (`PCB_MAKER_LEDGER_MARGIN_MB`, default
-/// `DEFAULT_MARGIN_MB`) and the headroom samples beside the ledger. None
-/// when the machine's memory is unknown (no waiting then).
+/// machine's memory and its margin (`PCB_MAKER_LEDGER_MARGIN_MB`, default
+/// `DEFAULT_MARGIN_MB`). None when the machine's memory is unknown (no
+/// waiting then).
 pub fn capacity_described() -> Option<(f64, String)> {
     if let Some(total) = environment_mb("PCB_MAKER_LEDGER_TOTAL_MB") {
         return Some((total, "PCB_MAKER_LEDGER_TOTAL_MB".into()));
@@ -696,12 +669,7 @@ pub fn capacity_described() -> Option<(f64, String)> {
         .filter(|megabytes| megabytes.is_finite() && *megabytes >= 0.0)
         .unwrap_or(DEFAULT_MARGIN_MB);
     let total = crate::proc_memory::memory_total_mb()?;
-    Some(machine_capacity_mb(
-        total,
-        margin,
-        headroom_now().as_ref(),
-        now_seconds(),
-    ))
+    Some(machine_capacity_mb(total, margin))
 }
 
 /// What the reservations may take together, in megabytes
@@ -1142,17 +1110,41 @@ fn short_override(value: Option<&str>, short: bool) -> bool {
 }
 
 /// The memory available now (MemAvailable) less what the reservations in
-/// `others` still grow by (each one's megabytes less its process's
-/// resident size, at least 0), in megabytes; None when unknown (off
-/// Linux).
+/// `others` have reserved and not yet used (`unused_mb` of each one's
+/// megabytes and its process's measured use, `used_mb`), in megabytes;
+/// None when unknown (off Linux). A reservation so counts by its unused
+/// part alone, which shrinks as the run grows into it: what it uses is
+/// gone from MemAvailable already.
 pub fn available_less_growth(others: &[&Reservation]) -> Option<f64> {
     let available = crate::proc_memory::memory_available_mb()?;
     let growth: f64 = others
         .iter()
         .filter(|r| r.megabytes > 0.0)
-        .map(|r| (r.megabytes - crate::proc_memory::resident_mb_of(r.pid)).max(0.0))
+        .map(|r| unused_mb(r.megabytes, used_mb(r)))
         .sum();
     Some(available - growth)
+}
+
+/// What of a reservation of `megabytes` its run has not used yet, with
+/// `used` MB measured: the rest, at least 0 (a run past its reservation
+/// has none left; its memory is gone from MemAvailable).
+pub fn unused_mb(megabytes: f64, used: f64) -> f64 {
+    (megabytes - used).max(0.0)
+}
+
+/// What the process of reservation `r` uses now: its resident size and,
+/// while a KiCad check of its runs (`checking`), its children's (kicad-cli,
+/// which the reservation's `check_mb` is for; since 2026-12-10: until then
+/// a running check's 2.2 GB counted twice, as used in MemAvailable and as
+/// still to grow). A harness's entry (never `checking`) counts its own
+/// process alone: its children are the binaries of all its boards.
+fn used_mb(r: &Reservation) -> f64 {
+    let own = crate::proc_memory::resident_mb_of(r.pid);
+    if r.checking {
+        own + crate::proc_memory::children_resident_mb(r.pid)
+    } else {
+        own
+    }
 }
 
 /// The sum of the reservations' megabytes.
@@ -1341,17 +1333,22 @@ enum Try {
         /// The older request it lets go first (`order_allows`), for the
         /// log.
         behind: Option<String>,
-        /// What of the floor holds it back (`binary_floor_allows`), for
-        /// the log.
+        /// What of the memory available holds it back (`start_allows`),
+        /// for the log.
         floor: Option<String>,
+        /// Whether it is a new request (the process holds nothing yet, nor
+        /// a harness for it): its wait is bounded (`hold`).
+        new_request: bool,
     },
     Unarmed,
 }
 
 /// Tries once to set this process's reservation to `base_mb` for itself
 /// and `extra_mb` for its children; with `wait`, records the wish in the
-/// ledger when it does not fit (`pcb-maker ledger` shows it).
-fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
+/// ledger when it does not fit (`pcb-maker ledger` shows it). With
+/// `pass_order`, a new request goes whatever the order and the drain say
+/// once the memory is there (`hold`, after `ORDER_WAIT_SECONDS`).
+fn try_hold(base_mb: f64, extra_mb: f64, wait: bool, pass_order: bool) -> Try {
     let mut guard = own();
     let Some(own) = guard.as_mut() else {
         return Try::Unarmed;
@@ -1472,6 +1469,7 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
             .then(|| drained_for(&others, me, since, now, capacity, available))
             .flatten();
         let ordered = !new_request
+            || pass_order
             || (order_allows(&others, me, since, wanted, capacity)
                 && drained.is_none_or(|waiter| {
                     drain_allows(waiter, &others, wanted, capacity, available, None)
@@ -1482,26 +1480,20 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
         // (Held back only by the order or the drain: a waiter waits, and
         // the memory available was read.)
         let ordered = ordered || (short && short_allows(wanted, available));
-        // A new request keeps the harnesses' floor beside it (since
-        // 2026-10-27): the measured one, a short request `FLOOR_KEEP_MB`.
+        // A new request starts by what is free (since 2026-12-10,
+        // `start_allows`): the memory available less what the other runs
+        // have reserved and not yet used covers it and the fixed margin.
         // Alone (no other run holds memory) it goes, as a harness's.
-        let floor = new_request.then(|| {
-            if short {
-                (FLOOR_KEEP_MB, "the 2.0 GB to keep".to_string())
-            } else {
-                measured_floor_mb(headroom_now().as_ref(), 0.0, now)
-            }
-        });
+        let floor = new_request.then_some(START_MARGIN_MB);
         let alone = !others
             .iter()
             .any(|r| r.megabytes > 0.0 && !ancestors.contains(&r.pid));
-        let floor_ok = alone || binary_floor_allows(wanted, available, floor.as_ref().map(|f| f.0));
+        let floor_ok = alone || start_allows(wanted, available, floor);
         let floor_text = (!floor_ok).then(|| {
-            let (floor, how) = floor.clone().unwrap_or_default();
             format!(
-                "the memory available less what the runs still grow by, {:.1} GB, would leave less than the floor of {:.1} GB ({how})",
+                "the memory available less what the other runs have reserved and not yet used is {:.1} GB, short of the request and the {:.1} GB kept free",
                 available.unwrap_or(0.0) / 1024.0,
-                floor / 1024.0
+                floor.unwrap_or(0.0) / 1024.0
             )
         });
         let short = short || (held_short && held > 0.0);
@@ -1552,16 +1544,25 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
                 inherited.as_ref(),
             );
             if wait && new_request {
-                waiting.floor_mb = floor.as_ref().map(|f| f.0);
+                waiting.floor_mb = floor;
                 waiting.waits_on_floor = waits_on_floor;
             }
             reservations.push(waiting);
         }
-        let outcome = (fits, reserved, count, behind, held_since, short, floor_text);
+        let outcome = (
+            fits,
+            reserved,
+            count,
+            behind,
+            held_since,
+            short,
+            floor_text,
+            new_request,
+        );
         (outcome, granted, base_mb)
     });
     match outcome {
-        Ok(((true, _, _, _, held_since, short, _), granted, base_mb)) => {
+        Ok(((true, _, _, _, held_since, short, _, _), granted, base_mb)) => {
             own.granted_mb = granted;
             own.base_mb = base_mb;
             own.extra_mb = extra_mb;
@@ -1572,7 +1573,11 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
             }
             Try::Held
         }
-        Ok(((false, reserved_mb, others, behind, held_since, _, floor), granted, _)) => {
+        Ok((
+            (false, reserved_mb, others, behind, held_since, _, floor, new_request),
+            granted,
+            _,
+        )) => {
             // The hand-over is held as its own (the waiting entry keeps it).
             own.granted_mb = granted;
             if granted > own.base_mb {
@@ -1587,6 +1592,7 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
                 others,
                 behind,
                 floor,
+                new_request,
             }
         }
         Err(error) => {
@@ -1602,21 +1608,47 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool) -> Try {
     }
 }
 
-/// Whether a binary's new request of `wanted_mb` keeps `floor_mb` (since
-/// 2026-10-27; None: none) of the memory available less what the
-/// reservations still grow by (`available_mb`; None: unknown, kept) beside
-/// it: the harnesses' rule (harness_common.memory_room), which binaries
-/// before it did not keep, so that a burst of direct calls could take the
-/// machine below the floor the harnesses kept.
-pub fn binary_floor_allows(
-    wanted_mb: f64,
-    available_mb: Option<f64>,
-    floor_mb: Option<f64>,
-) -> bool {
-    match (available_mb, floor_mb) {
-        (Some(available), Some(floor)) => available - wanted_mb >= floor,
+/// What a start keeps free beside the request and what the admitted runs
+/// have reserved and not yet used (since 2026-12-10, `start_allows`): the
+/// memory below which the kernel reclaims and swaps hard (`FLOOR_KEEP_MB`).
+/// Fixed: not this machine's history (the header).
+pub const START_MARGIN_MB: f64 = FLOOR_KEEP_MB;
+
+/// How long a new request that the memory is there for waits behind the
+/// order or a drain before it goes ahead with a warning (since 2026-12-10,
+/// `hold`).
+pub const ORDER_WAIT_SECONDS: f64 = 60.0;
+
+/// How long a new request waits for memory that is not there before it
+/// ends with exit 4 (since 2026-12-10, `start_wait_ends`).
+pub const START_WAIT_SECONDS: f64 = 600.0;
+
+/// Whether a new request of `wanted_mb` starts by what is free (since
+/// 2026-12-10): the memory available less what the admitted runs have
+/// reserved and not yet used (`available_mb`, `available_less_growth`;
+/// None: unknown, it starts) covers it and `margin_mb` (`START_MARGIN_MB`;
+/// None: none). The capacity must have its room as well (`may_hold`).
+/// benchmarks/harness_common.py, `memory_room`: the same rule, a board's
+/// margin being `floor_mb`.
+pub fn start_allows(wanted_mb: f64, available_mb: Option<f64>, margin_mb: Option<f64>) -> bool {
+    match (available_mb, margin_mb) {
+        (Some(available), Some(margin)) => available - wanted_mb >= margin,
         _ => true,
     }
+}
+
+/// Whether a new request that has waited `waited` seconds for memory that
+/// is not there (`reason`: what holds it) ends (since 2026-12-10), and the
+/// error it ends with: once it has waited `bound` seconds
+/// (`START_WAIT_SECONDS`). It has not started, so nothing is lost; to start
+/// it regardless would be the exhaustion the ledger prevents, and to wait
+/// on without bound looks like a hang. None: it waits on.
+pub fn start_wait_ends(wanted_mb: f64, waited: f64, bound: f64, reason: &str) -> Option<String> {
+    (waited >= bound).then(|| {
+        format!(
+            "waited {waited:.0} s to reserve {wanted_mb:.0} MB in the machine's memory ledger and the memory did not come: {reason}; the run did not start; rerun when fewer runs share the machine (pcb-maker ledger lists them), or with PCB_MAKER_LEDGER=off to run without the ledger"
+        )
+    })
 }
 
 /// Whether a request of `wanted_mb` that has waited `waited` seconds ends
@@ -1713,60 +1745,144 @@ pub fn waited_seconds() -> f64 {
     waits().total(Instant::now())
 }
 
+/// What a waiting request does next (`wait_step`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WaitStep {
+    /// It waits on.
+    Wait,
+    /// It goes ahead of the order and the drain (the memory is there).
+    PassOrder,
+    /// It ends with exit 4 (the memory did not come).
+    End,
+}
+
+/// What a request that has waited `waited` seconds does next (since
+/// 2026-12-10). A new request (`new_request`: the process holds nothing
+/// yet) that only the order or a drain holds back (`only_order`: the
+/// capacity and the memory available have its room) goes ahead after
+/// `ORDER_WAIT_SECONDS`; one the memory is not there for ends after
+/// `START_WAIT_SECONDS`. A run that holds memory and waits to grow waits
+/// on: ending it would lose its work (the watchdog ends it only when the
+/// machine's memory runs out, `overgrown_ends`).
+pub fn wait_step(new_request: bool, only_order: bool, waited: f64) -> WaitStep {
+    match (new_request, only_order) {
+        (false, _) => WaitStep::Wait,
+        (true, true) if waited >= ORDER_WAIT_SECONDS => WaitStep::PassOrder,
+        (true, false) if waited >= START_WAIT_SECONDS => WaitStep::End,
+        _ => WaitStep::Wait,
+    }
+}
+
+/// Why a wait goes on and when it ends, for its lines: the reservations
+/// against the capacity, what of the memory available is short (`floor`)
+/// or the older request it lets go first (`behind`), and the wait's bound
+/// (a new request's: `ORDER_WAIT_SECONDS` behind the order,
+/// `START_WAIT_SECONDS` for memory).
+fn wait_reason(
+    reserved_mb: f64,
+    others: usize,
+    behind: Option<&str>,
+    floor: Option<&str>,
+    new_request: bool,
+) -> (String, String) {
+    let capacity = capacity_mb().unwrap_or(f64::INFINITY);
+    let mut reason = format!(
+        "{reserved_mb:.0} MB of {capacity:.0} MB reserved by {others} other run{}",
+        if others == 1 { "" } else { "s" }
+    );
+    if let Some(floor) = floor {
+        reason.push_str(&format!("; {floor}"));
+    }
+    if let Some(behind) = behind {
+        reason.push_str(&format!("; behind an older request, {behind}"));
+    }
+    let bound = if !new_request {
+        "the run holds memory and goes on when the ledger has the room".to_string()
+    } else if behind.is_some() && floor.is_none() {
+        format!("the memory is there: it goes ahead after {ORDER_WAIT_SECONDS:.0} s at the latest")
+    } else {
+        format!(
+            "it starts when the memory is there and ends with exit 4 after {START_WAIT_SECONDS:.0} s without it"
+        )
+    };
+    (reason, bound)
+}
+
 /// Holds `base_mb` and `extra_mb`, waiting while the ledger has no room,
-/// and says so in the log (`why`: what the memory is for).
+/// and says so in the log at once (`why`: what the memory is for), with
+/// what it waits for, the wait's bound and how to run without the ledger.
+/// A new request's wait is bounded (since 2026-12-10): behind the order or
+/// a drain with the memory there, it goes ahead after `ORDER_WAIT_SECONDS`
+/// with a warning; without the memory it ends with exit 4 after
+/// `START_WAIT_SECONDS` (`start_wait_ends`).
 fn hold(base_mb: f64, extra_mb: f64, why: &str) {
     let started = Instant::now();
     let mut reported: Option<Instant> = None;
     let mut waiting: Option<Waiting> = None;
+    let mut pass_order = false;
+    let mut passed: Option<String> = None;
     loop {
-        match try_hold(base_mb, extra_mb, true) {
+        match try_hold(base_mb, extra_mb, true, pass_order) {
             Try::Held | Try::Unarmed => break,
             Try::Waiting {
                 reserved_mb,
                 others,
                 behind,
                 floor,
+                new_request,
             } => {
                 waiting.get_or_insert_with(Waiting::begin);
+                let waited = started.elapsed().as_secs_f64();
+                let (reason, bound) = wait_reason(
+                    reserved_mb,
+                    others,
+                    behind.as_deref(),
+                    floor.as_deref(),
+                    new_request,
+                );
                 if reported.is_none_or(|at| at.elapsed() >= WAIT_REPORT) {
-                    let capacity = capacity_mb().unwrap_or(f64::INFINITY);
                     eprintln!(
-                        "memory ledger: waiting to reserve {:.0} MB for {why}: {reserved_mb:.0} MB of {capacity:.0} MB reserved by {others} other run{}{}{} (pcb-maker ledger lists them; waited {:.0} s)",
+                        "memory ledger: waiting to reserve {:.0} MB for {why}: {reason} ({bound}; pcb-maker ledger lists the runs; PCB_MAKER_LEDGER=off runs without the ledger; waited {waited:.0} s)",
                         base_mb + extra_mb,
-                        if others == 1 { "" } else { "s" },
-                        behind.map_or(String::new(), |behind| format!(
-                            "; behind an older request, {behind}"
-                        )),
-                        floor.map_or(String::new(), |floor| format!("; {floor}")),
-                        started.elapsed().as_secs_f64()
                     );
                     // The run's status file says the wait once.
                     if reported.is_none() {
                         pcb_kicad_file::run_status::wait_begins(&format!(
-                            "the machine's memory ledger, to reserve {:.0} MB for {why}: other runs hold the memory",
+                            "the machine's memory ledger, to reserve {:.0} MB for {why}: other runs hold the memory ({bound})",
                             base_mb + extra_mb
                         ));
                     }
                     reported = Some(Instant::now());
                 }
+                let only_order = behind.is_some() && floor.is_none();
+                match wait_step(new_request, only_order, waited) {
+                    WaitStep::Wait => {}
+                    // The memory is there: the order held it for
+                    // `ORDER_WAIT_SECONDS`.
+                    WaitStep::PassOrder if !pass_order => {
+                        pass_order = true;
+                        passed = behind;
+                        continue;
+                    }
+                    WaitStep::PassOrder => {}
+                    WaitStep::End => {
+                        let reason = start_wait_ends(base_mb + extra_mb, waited, 0.0, &reason)
+                            .unwrap_or_default();
+                        end_unstarted(&format!("memory: {why}: {reason}"));
+                    }
+                }
                 // A request larger than the capacity runs only alone (and
                 // holds every newer request back meanwhile): it ends once
                 // the ledger has not emptied for it within the drain's
-                // bound (since 2026-10-28).
+                // bound (since 2026-10-28; a new request ends earlier,
+                // above).
                 if let Some(reason) = too_large_ends(
                     base_mb + extra_mb,
                     capacity_mb(),
-                    started.elapsed().as_secs_f64(),
+                    waited,
                     DEFAULT_DRAIN_MAX_SECONDS,
                 ) {
-                    let message = format!("memory: {why}: {reason}");
-                    if let Some(handler) = EXCEEDED.get() {
-                        handler(&message);
-                    }
-                    eprintln!("error: {message}");
-                    release();
-                    std::process::exit(crate::exit::EXIT_INTERNAL as i32);
+                    end_unstarted(&format!("memory: {why}: {reason}"));
                 }
                 std::thread::sleep(WAIT_POLL);
             }
@@ -1776,12 +1892,26 @@ fn hold(base_mb: f64, extra_mb: f64, why: &str) {
     if reported.is_some() {
         pcb_kicad_file::run_status::wait_ends();
         eprintln!(
-            "memory ledger: reserved {:.0} MB for {why} after waiting {:.0} s",
+            "memory ledger: reserved {:.0} MB for {why} after waiting {:.0} s{}",
             base_mb + extra_mb,
-            started.elapsed().as_secs_f64()
+            started.elapsed().as_secs_f64(),
+            passed.map_or(String::new(), |behind| format!(
+                " (warning: the memory was there and it went ahead of an older request after {ORDER_WAIT_SECONDS:.0} s: {behind})"
+            ))
         );
     }
     start_watchdog();
+}
+
+/// Ends a run whose request the ledger did not admit within its bound
+/// (exit 4, the verdict saying so).
+fn end_unstarted(message: &str) -> ! {
+    if let Some(handler) = EXCEEDED.get() {
+        handler(message);
+    }
+    eprintln!("error: {message}");
+    release();
+    std::process::exit(crate::exit::EXIT_INTERNAL as i32);
 }
 
 /// Raises this process's own reservation to at least `megabytes` (its
@@ -1863,7 +1993,7 @@ pub fn while_reserved<T>(megabytes: f64, why: &str, work: impl FnOnce() -> T) ->
     let outcome = work();
     set_checking(-megabytes);
     if let Some((base, extra)) = reserved_mb() {
-        let _ = try_hold(base, (extra - raise).max(0.0), false);
+        let _ = try_hold(base, (extra - raise).max(0.0), false, false);
     }
     outcome
 }
@@ -1881,7 +2011,7 @@ fn set_checking(megabytes: f64) {
         before != (own.checks_mb > 0.0) && megabytes > 0.0
     };
     if changed && let Some((base, extra)) = reserved_mb() {
-        let _ = try_hold(base, extra, false);
+        let _ = try_hold(base, extra, false, false);
     }
 }
 
@@ -1990,7 +2120,7 @@ fn start_watchdog() {
                     if let Some(at) = over.take() {
                         // Back within its reservation: the entry no longer
                         // waits.
-                        let _ = try_hold(base, extra, false);
+                        let _ = try_hold(base, extra, false, false);
                         eprintln!(
                             "memory ledger: back within the reservation of {base:.0} MB after {:.0} s past it",
                             at.elapsed().as_secs_f64()
@@ -2023,7 +2153,7 @@ fn start_watchdog() {
                         own.waiting_since = own.held_since;
                     }
                 }
-                if matches!(try_hold(raised, extra, past), Try::Held) {
+                if matches!(try_hold(raised, extra, past, false), Try::Held) {
                     if let Some(at) = over.take() {
                         eprintln!(
                             "memory ledger: reserved {:.0} MB after {:.0} s past the reservation of {base:.0} MB",
@@ -2086,26 +2216,17 @@ fn exceeded(resident: f64, base: f64, waited: Option<(Instant, String)>) -> ! {
     std::process::exit(crate::exit::EXIT_INTERNAL as i32);
 }
 
-/// The memory available a harness's measured floor keeps beside every
-/// run's expected peak (since 2026-10-27, `measured_floor_mb`): below it
-/// the kernel reclaims and swaps hard.
+/// The memory available every start keeps beside the request and the
+/// reservations' unused parts (`START_MARGIN_MB`; a harness's floor adds
+/// its tier's overshoot), and below which a run past its reservation ends
+/// (`overgrown_ends`): below it the kernel reclaims and swaps hard.
 pub const FLOOR_KEEP_MB: f64 = 2048.0;
 
-/// How far ahead of a sample the outside memory's rise is measured
-/// (`outside_rises`).
-pub const HEADROOM_WINDOW_SECONDS: f64 = 600.0;
-
-/// The quantile of the outside memory's rises the floor covers.
-pub const HEADROOM_QUANTILE: f64 = 0.95;
-
-/// How many samples the floor needs before it is measured (an hour at
-/// one every 10 s), and how old the newest may be.
-pub const HEADROOM_MIN_SAMPLES: usize = 360;
-pub const HEADROOM_MAX_AGE_SECONDS: f64 = 24.0 * 3600.0;
-
-/// What the floor reads of the ledger's headroom samples
-/// (`<ledger>.headroom.json`, `summary`; benchmarks/harness_common.py,
-/// `headroom_summary`, writes it).
+/// The summary of the ledger's headroom samples (`<ledger>.headroom.json`,
+/// `summary`; benchmarks/harness_common.py, `headroom_summary`, writes it):
+/// a record of the machine beside the ledger that `pcb-maker ledger` shows.
+/// No start reads it (since 2026-12-10; from 2026-10-27 until then the
+/// floor and the capacity were made of it).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct HeadroomSummary {
     /// The newest sample's time (seconds since the epoch).
@@ -2143,84 +2264,6 @@ impl Ledger {
         let text = fs::read_to_string(self.headroom_path()).ok()?;
         let value: serde_json::Value = serde_json::from_str(&text).ok()?;
         serde_json::from_value(value.get("summary")?.clone()).ok()
-    }
-}
-
-/// The `quantile` of `values` by nearest rank (the smallest value with at
-/// least that share at or below it); None for none.
-pub fn nearest_rank(values: &[f64], quantile: f64) -> Option<f64> {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let rank = ((quantile * sorted.len() as f64).ceil() as usize).max(1);
-    sorted.get(rank - 1).copied()
-}
-
-/// For each sample (time, memory outside the ledger; by time) the most
-/// the outside memory rose within `window_seconds` after it (at least 0);
-/// a sample with no later one within the window has none.
-pub fn outside_rises(samples: &[(f64, f64)], window_seconds: f64) -> Vec<f64> {
-    let mut rises = Vec::new();
-    for (index, &(at, outside)) in samples.iter().enumerate() {
-        let highest = samples[index + 1..]
-            .iter()
-            .take_while(|(later, _)| later - at <= window_seconds)
-            .map(|&(_, megabytes)| megabytes)
-            .reduce(f64::max);
-        if let Some(highest) = highest {
-            rises.push((highest - outside).max(0.0));
-        }
-    }
-    rises
-}
-
-/// Whether the samples' `summary` is fresh: at least `HEADROOM_MIN_SAMPLES`
-/// samples whose newest is at most `HEADROOM_MAX_AGE_SECONDS` old (the
-/// floor and the capacity read only such).
-pub fn headroom_fresh(summary: &HeadroomSummary, now: f64) -> bool {
-    summary.samples >= HEADROOM_MIN_SAMPLES
-        && now - summary.updated.unwrap_or(0.0) <= HEADROOM_MAX_AGE_SECONDS
-}
-
-/// A harness's floor of available memory from measured headroom (since
-/// 2026-10-27): `FLOOR_KEEP_MB` + the outside memory's growth (`summary`'s
-/// `outside_growth_mb`) + `overshoot_mb`, the board's tier's 0.95 quantile
-/// of measured peak less declared (estimates.json, `overshoot`; at least
-/// 0); `DEFAULT_FLOOR_MB` without `HEADROOM_MIN_SAMPLES` samples whose
-/// newest is at most `HEADROOM_MAX_AGE_SECONDS` old. With what it is made
-/// of. Until then the floor was 10 GB by opinion: on the evening of
-/// 2026-10-26 it held a 3 GB board for 4371 s with 9.4 GB beside the
-/// reservations' growth. benchmarks/harness_common.py,
-/// `measured_floor_mb`: the same rule (run.py's floor unless
-/// `--min-free-gb` is given).
-pub fn measured_floor_mb(
-    summary: Option<&HeadroomSummary>,
-    overshoot_mb: f64,
-    now: f64,
-) -> (f64, String) {
-    let count = summary.map_or(0, |summary| summary.samples);
-    let growth = summary
-        .filter(|summary| headroom_fresh(summary, now))
-        .and_then(|summary| summary.outside_growth_mb);
-    match growth {
-        Some(growth) => {
-            let (growth, overshoot) = (growth.max(0.0), overshoot_mb.max(0.0));
-            (
-                FLOOR_KEEP_MB + growth + overshoot,
-                format!(
-                    "measured: {:.1} GB to keep + {:.1} GB outside growth + {:.1} GB overshoot ({count} samples)",
-                    FLOOR_KEEP_MB / 1024.0,
-                    growth / 1024.0,
-                    overshoot / 1024.0
-                ),
-            )
-        }
-        _ => (
-            DEFAULT_FLOOR_MB,
-            format!(
-                "the default {:.0} GB ({count} samples)",
-                DEFAULT_FLOOR_MB / 1024.0
-            ),
-        ),
     }
 }
 
@@ -3265,8 +3308,7 @@ mod tests {
     #[test]
     fn the_capacity_is_at_most_the_machines_memory_less_the_margin() {
         // Read without the variables set (cargo runs tests side by side:
-        // only read here): the machine's rule with the live ledger's
-        // samples, bounded by MemTotal less the margin.
+        // only read here): MemTotal less the margin.
         if std::env::var_os("PCB_MAKER_LEDGER_TOTAL_MB").is_none()
             && std::env::var_os("PCB_MAKER_LEDGER_MARGIN_MB").is_none()
             && let Some(total) = crate::proc_memory::memory_total_mb()
@@ -3532,51 +3574,10 @@ mod tests {
         assert!(!serde_json::to_string(&with[0]).unwrap().contains("short"));
     }
 
-    /// The floor from measured headroom (since 2026-10-27): test_run.py's
-    /// `MeasuredFloor`, the same numbers.
+    /// The headroom samples' summary as harness_common.record_headroom
+    /// writes it beside the ledger: a record `pcb-maker ledger` shows.
     #[test]
-    fn the_floor_is_measured_from_the_headroom_samples() {
-        let samples = [
-            (0.0, 19_000.0),
-            (10.0, 19_500.0),
-            (300.0, 22_400.0),
-            (700.0, 19_100.0),
-            (1400.0, 19_000.0),
-        ];
-        let rises = outside_rises(&samples, 600.0);
-        assert_eq!(rises, vec![3400.0, 2900.0, 0.0]);
-        assert_eq!(nearest_rank(&rises, 0.95), Some(3400.0));
-        assert_eq!(nearest_rank(&rises, 0.5), Some(2900.0));
-        assert_eq!(nearest_rank(&[], 0.95), None);
-        let now = 1_793_000_000.0;
-        let summary = HeadroomSummary {
-            samples: 360,
-            updated: Some(now - 60.0),
-            outside_growth_mb: Some(3123.0),
-            ..Default::default()
-        };
-        assert_eq!(measured_floor_mb(Some(&summary), 91.0, now).0, 5262.0);
-        assert_eq!(measured_floor_mb(Some(&summary), -500.0, now).0, 5171.0);
-        let few = HeadroomSummary {
-            samples: 359,
-            ..summary.clone()
-        };
-        assert_eq!(measured_floor_mb(Some(&few), 91.0, now).0, DEFAULT_FLOOR_MB);
-        let old = HeadroomSummary {
-            updated: Some(now - 86_401.0),
-            ..summary.clone()
-        };
-        assert_eq!(measured_floor_mb(Some(&old), 91.0, now).0, DEFAULT_FLOOR_MB);
-        assert_eq!(
-            measured_floor_mb(None, 91.0, now),
-            (DEFAULT_FLOOR_MB, "the default 10 GB (0 samples)".into())
-        );
-        assert_eq!(
-            measured_floor_mb(Some(&summary), 91.0, now).1,
-            "measured: 2.0 GB to keep + 3.0 GB outside growth + 0.1 GB overshoot (360 samples)"
-        );
-        // The summary as harness_common.record_headroom writes it, beside
-        // the ledger.
+    fn the_headroom_record_reads() {
         let directory = scratch("headroom");
         let ledger = Ledger::at(directory.join("ledger.json"));
         assert_eq!(ledger.headroom(), None);
@@ -3655,11 +3656,13 @@ mod tests {
         (starts, waited, started, lowest)
     }
 
-    /// The measured floor of a layout board (2026-10-27: `FLOOR_KEEP_MB` +
-    /// 6886, the 0.95 quantile of the outside memory's rises within 10
-    /// minutes over three hours of samples, + 56, the layout kind's
-    /// overshoot in estimates.json).
+    /// The measured floor of a layout board from 2026-10-27 to 2026-12-10
+    /// (`FLOOR_KEEP_MB` + 6886, the 0.95 quantile of the outside memory's
+    /// rises within 10 minutes over three hours of samples, + 56, the
+    /// layout kind's overshoot in estimates.json), and the fixed one since
+    /// (`START_MARGIN_MB` + the overshoot).
     const MEASURED_FLOOR_MB: f64 = FLOOR_KEEP_MB + 6886.0 + 56.0;
+    const FIXED_FLOOR_MB: f64 = START_MARGIN_MB + 56.0;
 
     /// The evening of 2026-10-26 (20:37, build/pour6-dense-off-x1844.err):
     /// run.py's four boards (protoesp, video, DSP-ADAU1452, SNSP-CPU-01:
@@ -3727,6 +3730,22 @@ mod tests {
             (30_431.0, 29_630.0)
         );
         assert!(measured_lowest > FLOOR_KEEP_MB);
+        // The fixed floor (since 2026-12-10): three boards at their first
+        // look and SNSP-CPU-01 at 1740 s (9.6 GB beside the others' growth
+        // do not hold all four's expected peaks and the margin): 1740 s
+        // waited, not 9840; the least MemAvailable stays far above 2 GB.
+        let (fixed, fixed_waited, _, fixed_lowest) = floor_replay(
+            &EVENING_KNOTS,
+            &EVENING_BOARDS,
+            FIXED_FLOOR_MB,
+            9000,
+            15,
+            None,
+        );
+        assert_eq!(fixed, [Some(0), Some(0), Some(0), Some(1740)]);
+        assert_eq!(fixed_waited, 1740);
+        assert_eq!(fixed_lowest.round(), 27_118.0);
+        assert!(fixed_lowest > 10.0 * FLOOR_KEEP_MB);
     }
 
     /// The night of 2026-10-26/27 (23:39 from 0; the samples of
@@ -3803,113 +3822,174 @@ mod tests {
         );
         assert_eq!((started, waited, lowest.round()), (10, 18_376, 17_957.0));
         assert!(lowest > FLOOR_KEEP_MB);
+        // The fixed floor (since 2026-12-10): 12 of the 14 start within
+        // the hour, 14 473 s waited; the least MemAvailable, with every
+        // board at its measured peak, 13.0 GB, above the 2 GB to keep.
+        let (_, waited, started, lowest) = floor_replay(
+            &TONIGHT_KNOTS,
+            &TONIGHT_BOARDS,
+            FIXED_FLOOR_MB,
+            3600,
+            15,
+            None,
+        );
+        assert_eq!((started, waited, lowest.round()), (12, 14_473, 13_307.0));
+        assert!(lowest > FLOOR_KEEP_MB);
     }
 
-    /// This machine (2026-10-27): MemTotal 64 210 MB (62.7 GB), and the
-    /// median memory outside the ledger the night of 2026-10-26/27
-    /// measured, 18.1 GB (`outside_mb`), and its 5th percentile, 16.7 GB.
+    /// This machine: MemTotal 64 210 MB (62.7 GB).
     const MEM_TOTAL_MB: f64 = 64_210.0;
-    const OUTSIDE_P50_MB: f64 = 18.1 * 1024.0;
-    const OUTSIDE_P5_MB: f64 = 16.7 * 1024.0;
 
     #[test]
-    fn the_capacity_is_the_machines_memory_less_what_is_outside_the_ledger() {
-        let now = 1_793_000_000.0;
-        let summary = HeadroomSummary {
-            samples: 1091,
-            updated: Some(now - 60.0),
-            outside_mb: Some(OUTSIDE_P50_MB),
-            outside_growth_mb: Some(6886.0),
-            ..Default::default()
-        };
-        // Measured: 64 210 - 18 534 = 45 676 MB (44.6 GB), not the static
-        // bound's 58 066 (56.7 GB).
-        let (capacity, how) =
-            machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB, Some(&summary), now);
-        assert_eq!(capacity.round(), 45_676.0);
-        assert_eq!(
-            how,
-            "MemTotal 62.7 GB less 18.1 GB outside the ledger (the median of 1091 headroom samples); at most 56.7 GB, MemTotal less the margin"
-        );
-        // Without fresh samples (too few, a day old, none): 25 % of
-        // MemTotal outside, 48 158 MB (47.0 GB).
-        let default = (MEM_TOTAL_MB * 0.75).round();
-        for stale in [
-            HeadroomSummary {
-                samples: 359,
-                ..summary.clone()
-            },
-            HeadroomSummary {
-                updated: Some(now - 86_401.0),
-                ..summary.clone()
-            },
-            HeadroomSummary {
-                outside_mb: None,
-                ..summary.clone()
-            },
-        ] {
-            assert_eq!(
-                machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB, Some(&stale), now)
-                    .0
-                    .round(),
-                default
-            );
+    fn the_capacity_is_the_machines_memory_less_the_margin() {
+        let (capacity, how) = machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB);
+        assert_eq!(capacity, 58_066.0);
+        assert_eq!(how, "MemTotal 62.7 GB less the margin of 6.0 GB");
+        // Other machines: a laptop of 16 GB has 10 GB for its runs' peaks.
+        for (total, expected) in [(16_384.0, 10_240.0), (8192.0, 2048.0), (4096.0, 0.0)] {
+            assert_eq!(machine_capacity_mb(total, DEFAULT_MARGIN_MB).0, expected);
         }
-        let (capacity, how) = machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB, None, now);
-        assert_eq!(capacity.round(), default);
-        assert!(how.contains("25 % of MemTotal without fresh headroom samples"));
-        // Another machine without samples: 16 GB and 24 GB keep the margin
-        // (10 and 18 GB), 32 GB a quarter (24 GB), 128 GB a quarter (96 GB).
-        for (total, expected) in [
-            (16_384.0, 10_240.0),
-            (24_576.0, 18_432.0),
-            (32_768.0, 24_576.0),
-            (131_072.0, 98_304.0),
-        ] {
-            assert_eq!(
-                machine_capacity_mb(total, DEFAULT_MARGIN_MB, None, now).0,
-                expected
-            );
+        assert_eq!(machine_capacity_mb(16_384.0, 0.0).0, 16_384.0);
+    }
+
+    /// The two waits of 2026-12-10 with their numbers: both start now.
+    #[test]
+    fn a_run_starts_when_its_peak_and_the_margin_fit_what_is_free() {
+        // The fresh agent's layout: 792 MB, the memory available less what
+        // the runs had reserved and not used 10.3 GB (28 GB available).
+        // The floor then was 13.8 GB (2 GB + 11.8 GB of outside growth).
+        let view = Some(10.3 * 1024.0);
+        assert!(!start_allows(792.0, view, Some(13.8 * 1024.0)));
+        assert!(start_allows(792.0, view, Some(START_MARGIN_MB)));
+        // Three of them side by side, each seeing the ones before it whole
+        // (reserved, nothing used yet).
+        for before in 0..3 {
+            let view = view.map(|view| view - before as f64 * 792.0);
+            assert!(start_allows(792.0, view, Some(START_MARGIN_MB)));
         }
-        // Little outside (an idle machine): the static bound.
-        let idle = HeadroomSummary {
-            outside_mb: Some(2000.0),
-            ..summary.clone()
-        };
-        assert_eq!(
-            machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB, Some(&idle), now).0,
-            MEM_TOTAL_MB - DEFAULT_MARGIN_MB
+        // The harness's board: 1.2 GB expected, 26.5 GB available, 17.0 GB
+        // reserved and not used, 20.8 GB reserved by 11 runs. The floor
+        // was 18.2 GB and the capacity 34.4 GB.
+        let view = Some((26.5 - 17.0) * 1024.0);
+        assert!(!start_allows(1.2 * 1024.0, view, Some(18.2 * 1024.0)));
+        assert!(start_allows(
+            1.2 * 1024.0,
+            view,
+            Some(START_MARGIN_MB + 100.0)
+        ));
+        assert!(
+            20.8 * 1024.0 + 1.2 * 1024.0 <= machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB).0
         );
-        // More outside than the machine: nothing.
-        let full = HeadroomSummary {
-            outside_mb: Some(70_000.0),
-            ..summary
-        };
+        // It never overcommits: the request, the others' unused parts and
+        // the margin must all be in MemAvailable: six such boards go (9.5
+        // GB less the 2 GB at 1.2 GB each), the seventh waits.
+        let mut view = (26.5 - 17.0) * 1024.0;
+        let mut started = 0;
+        while start_allows(1.2 * 1024.0, Some(view), Some(START_MARGIN_MB)) {
+            view -= 1.2 * 1024.0;
+            started += 1;
+        }
+        assert_eq!(started, 6);
+        assert!(view >= START_MARGIN_MB);
+        // Exactly at the margin it goes; a megabyte short it waits.
+        assert!(start_allows(1000.0, Some(3048.0), Some(START_MARGIN_MB)));
+        assert!(!start_allows(1000.0, Some(3047.0), Some(START_MARGIN_MB)));
+        // A reservation counts by its unused part, which shrinks as the
+        // run grows into it; past it, nothing is left to grow.
+        assert_eq!(unused_mb(3000.0, 130.0), 2870.0);
+        assert_eq!(unused_mb(3000.0, 2900.0), 100.0);
+        assert_eq!(unused_mb(3000.0, 3400.0), 0.0);
+    }
+
+    #[test]
+    fn a_wait_at_the_start_is_bounded() {
+        // Behind the order with the memory there: ahead after a minute.
+        assert_eq!(wait_step(true, true, 0.0), WaitStep::Wait);
         assert_eq!(
-            machine_capacity_mb(MEM_TOTAL_MB, DEFAULT_MARGIN_MB, Some(&full), now).0,
-            0.0
+            wait_step(true, true, ORDER_WAIT_SECONDS - 1.0),
+            WaitStep::Wait
         );
+        assert_eq!(
+            wait_step(true, true, ORDER_WAIT_SECONDS),
+            WaitStep::PassOrder
+        );
+        // Without the memory: it waits ten minutes, then ends.
+        assert_eq!(wait_step(true, false, ORDER_WAIT_SECONDS), WaitStep::Wait);
+        assert_eq!(
+            wait_step(true, false, START_WAIT_SECONDS - 1.0),
+            WaitStep::Wait
+        );
+        assert_eq!(wait_step(true, false, START_WAIT_SECONDS), WaitStep::End);
+        // A run that holds memory and waits to grow is never ended here.
+        for only_order in [false, true] {
+            assert_eq!(wait_step(false, only_order, 1e6), WaitStep::Wait);
+        }
+        assert_eq!(start_wait_ends(792.0, 599.0, START_WAIT_SECONDS, "x"), None);
+        let error = start_wait_ends(
+            792.0,
+            600.0,
+            START_WAIT_SECONDS,
+            "20000 MB of 58066 MB reserved by 11 other runs",
+        )
+        .unwrap();
+        assert!(
+            error.starts_with("waited 600 s to reserve 792 MB"),
+            "{error}"
+        );
+        assert!(error.contains("11 other runs"), "{error}");
+        assert!(error.contains("PCB_MAKER_LEDGER=off"), "{error}");
+        assert!(error.contains("did not start"), "{error}");
+    }
+
+    /// A run that died (killed, or panicked without releasing) frees its
+    /// memory for the next start: its entry is dropped on the next read,
+    /// whoever reads.
+    #[test]
+    fn a_dead_run_s_reservation_is_released_for_the_next_start() {
+        let directory = scratch("dead");
+        let ledger = Ledger::at(directory.join("ledger.json"));
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        ledger
+            .update(|reservations| {
+                reservations.push(Reservation {
+                    start_ticks: start_ticks(pid),
+                    ..reservation(pid, 9000.0, "a run that dies")
+                });
+            })
+            .unwrap();
+        let capacity = Some(10_000.0);
+        let live = ledger.live().unwrap();
+        assert_eq!(total_mb(&live), 9000.0);
+        assert!(!may_hold(&live, 1, 0.0, 1.0, 2000.0, capacity, &[]));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let live = ledger.live().unwrap();
+        assert_eq!(live, vec![]);
+        assert!(may_hold(&live, 1, 0.0, 1.0, 2000.0, capacity, &[]));
+        // The file itself no longer names it.
+        assert!(
+            !fs::read_to_string(ledger.path())
+                .unwrap()
+                .contains("a run that dies")
+        );
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
     fn a_binary_keeps_the_floor_and_runs_inside_a_harness_s_reservation() {
         // A new request of 3000 MB with 11 000 available beside the growth
-        // keeps a floor of 8000, not one of 8990 (the measured one); a
-        // short one keeps 2048; unknown memory or no floor: it goes.
-        assert!(binary_floor_allows(3000.0, Some(11_000.0), Some(8000.0)));
-        assert!(!binary_floor_allows(3000.0, Some(11_000.0), Some(8990.0)));
-        assert!(binary_floor_allows(
-            2253.0,
-            Some(4301.0),
-            Some(FLOOR_KEEP_MB)
-        ));
-        assert!(!binary_floor_allows(
-            2253.0,
-            Some(4300.0),
-            Some(FLOOR_KEEP_MB)
-        ));
-        assert!(binary_floor_allows(3000.0, None, Some(8990.0)));
-        assert!(binary_floor_allows(3000.0, Some(0.0), None));
+        // keeps a margin of 8000, not one of 8990; a check keeps 2048;
+        // unknown memory or no margin: it goes.
+        assert!(start_allows(3000.0, Some(11_000.0), Some(8000.0)));
+        assert!(!start_allows(3000.0, Some(11_000.0), Some(8990.0)));
+        assert!(start_allows(2253.0, Some(4301.0), Some(START_MARGIN_MB)));
+        assert!(!start_allows(2253.0, Some(4300.0), Some(START_MARGIN_MB)));
+        assert!(start_allows(3000.0, None, Some(8990.0)));
+        assert!(start_allows(3000.0, Some(0.0), None));
         // The harness's reservation named by PCB_MAKER_LEDGER_INSIDE.
         assert_eq!(
             inside_key(Some("4134524 1793000000.123456")),
@@ -3944,81 +4024,6 @@ mod tests {
         assert_eq!(back, entry);
         let plain = serde_json::to_value(Reservation::default()).unwrap();
         assert!(plain.get("check_mb").is_none() && plain.get("checking").is_none());
-    }
-
-    /// What the other runs reserved at the evening's knots (the log's
-    /// lines: 34.5, 29.8, 28.5, 32.0 and 30.6 GB, less the four boards'
-    /// reservations that ran then: protoesp 0.6 at 3364 s, video 4.3 at 4235
-    /// and with DSP 1.7 at 4371).
-    const EVENING_OTHERS_MB: [f64; 5] = [35_328.0, 30_515.0, 28_570.0, 28_365.0, 25_190.0];
-
-    #[test]
-    fn the_evening_and_tonight_replayed_with_the_capacity_from_the_machine() {
-        // The capacity from the machine, 45 676 MB, beside the other runs'
-        // reservations: the replays start the same boards at the same
-        // times as with the floor alone, for both floors; the least
-        // MemAvailable is the same (above 2 GB).
-        let capacity = MEM_TOTAL_MB - OUTSIDE_P50_MB;
-        for floor in [10_240.0, MEASURED_FLOOR_MB] {
-            let alone = floor_replay(&EVENING_KNOTS, &EVENING_BOARDS, floor, 9000, 15, None);
-            let with = floor_replay(
-                &EVENING_KNOTS,
-                &EVENING_BOARDS,
-                floor,
-                9000,
-                15,
-                Some((capacity, &EVENING_OTHERS_MB)),
-            );
-            assert_eq!(with, alone);
-            assert!(with.3 > FLOOR_KEEP_MB);
-        }
-        // Tonight's knots do not carry what the others reserved: at most
-        // MemTotal less the outside memory less the floor's view (a holder's
-        // growth counts its own resident memory, its tree is outside the
-        // outside memory), here with the outside memory at its 5th
-        // percentile, 16.7 GB (more reserved: the capacity is the tighter).
-        let others: Vec<f64> = TONIGHT_KNOTS
-            .iter()
-            .map(|&(_, view, _)| MEM_TOTAL_MB - OUTSIDE_P5_MB - view)
-            .collect();
-        for floor in [10_240.0, MEASURED_FLOOR_MB] {
-            let alone = floor_replay(&TONIGHT_KNOTS, &TONIGHT_BOARDS, floor, 3600, 15, None);
-            let with = floor_replay(
-                &TONIGHT_KNOTS,
-                &TONIGHT_BOARDS,
-                floor,
-                3600,
-                15,
-                Some((capacity, &others)),
-            );
-            assert_eq!(with, alone);
-            assert!(with.3 > FLOOR_KEEP_MB);
-        }
-        // The capacity holds a board the floor admits back only with the
-        // outside memory below its median less the floor (18.1 - 8.8 =
-        // 9.3 GB): at 9 GB the measured floor's night changes.
-        let low: Vec<f64> = TONIGHT_KNOTS
-            .iter()
-            .map(|&(_, view, _)| MEM_TOTAL_MB - 9.0 * 1024.0 - view)
-            .collect();
-        assert_ne!(
-            floor_replay(
-                &TONIGHT_KNOTS,
-                &TONIGHT_BOARDS,
-                MEASURED_FLOOR_MB,
-                3600,
-                15,
-                Some((capacity, &low)),
-            ),
-            floor_replay(
-                &TONIGHT_KNOTS,
-                &TONIGHT_BOARDS,
-                MEASURED_FLOOR_MB,
-                3600,
-                15,
-                None
-            )
-        );
     }
 
     #[test]

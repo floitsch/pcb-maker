@@ -72,10 +72,10 @@ fn print_ledger(json: bool) -> Result<(), String> {
                 ledger::drain_state(waiter, &all, now, capacity, available),
             )
         });
-    // run.py's floor of available memory (before its board's tier's
-    // overshoot): measured from the headroom samples, else the default.
+    // What a start keeps free (run.py adds its board's tier's overshoot),
+    // and the headroom samples' summary: a record, read by no start.
     let headroom = book.headroom();
-    let (floor, floor_text) = ledger::measured_floor_mb(headroom.as_ref(), 0.0, now);
+    let floor = ledger::START_MARGIN_MB;
     if json {
         let value = serde_json::json!({
             "path": book.path(),
@@ -85,6 +85,7 @@ fn print_ledger(json: bool) -> Result<(), String> {
             "reserved_mb": total,
             "headroom": headroom,
             "floor_mb": floor,
+            "available_less_unused_mb": available,
             "reservations": live,
             "first_waiter": first.map(|(waiter, state)| serde_json::json!({
                 "pid": waiter.pid,
@@ -142,9 +143,12 @@ fn print_ledger(json: bool) -> Result<(), String> {
         );
     }
     println!(
-        "run.py's floor of available memory: {:.1} GB before a board's tier's overshoot ({floor_text}; {})",
-        floor / 1024.0,
-        book.headroom_path().display()
+        "a new run starts when the reservations and it fit that, and the memory available less what the runs have reserved and not yet used ({}) covers it and {:.1} GB kept free",
+        available.map_or("unknown here".to_string(), |available| format!(
+            "{:.1} GB now",
+            available / 1024.0
+        )),
+        floor / 1024.0
     );
     if let Some((waiter, state)) = first {
         println!(
