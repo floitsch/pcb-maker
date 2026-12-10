@@ -3058,16 +3058,20 @@ class FetchRefused(Exception):
 
 
 def intake_deadline(budget):
-    """The router's wall guard the intake gave a ladder of `budget` work
-    seconds (benchmarks/expansion/run.py: 90 s at 30 s, 900 s at 300 s)."""
-    return max(90.0, 3 * budget)
+    """The router's wall guard for a ladder of `budget` work seconds: a
+    safety net, ten times the budget and at least 600 s. The intake's
+    three times (90 s at 30 s) fell inside the open repair on boards whose
+    KiCad checks take 10 s each, and where it fell decided the board
+    (docs/handover.md, Gotchas; since 2026-12-10 such a stop is a reported
+    cut)."""
+    return max(600.0, 10 * budget)
 
 
 def intake_timeout(budget, stretch=1.0):
-    """The intake's whole-process guard for that ladder (180 s at 30 s,
-    960 s at 300 s), its wall guard stretched `stretch` times (the binary's
-    stretch on a slower or loaded machine: `wall_stretch_allowance`)."""
-    return max(180.0, 3 * budget * stretch + 60)
+    """The whole-process guard for that ladder: its wall guard stretched
+    `stretch` times (the binary's stretch on a slower or loaded machine:
+    `wall_stretch_allowance`) and five minutes for what follows it."""
+    return intake_deadline(budget) * stretch + 300
 
 
 def strip_command(binary, original, stripped):

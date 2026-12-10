@@ -86,10 +86,10 @@ class TaskList(unittest.TestCase):
     def test_the_router_gets_the_intakes_settings(self):
         config = run.route_task_config(self.tasks[0], 1)
         self.assertEqual(config, {"seeds": 1, "skip_native_verification": True,
-                                  "ladder_budget_seconds": 30, "deadline_seconds": 90.0})
+                                  "ladder_budget_seconds": 30, "deadline_seconds": 600.0})
         deep = run.route_task_config(self.tasks[0], 10)
-        self.assertEqual((deep["ladder_budget_seconds"], deep["deadline_seconds"]), (300, 900.0))
-        self.assertEqual((run.intake_timeout(30), run.intake_timeout(300)), (180.0, 960.0))
+        self.assertEqual((deep["ladder_budget_seconds"], deep["deadline_seconds"]), (300, 3000.0))
+        self.assertEqual((run.intake_timeout(30), run.intake_timeout(300)), (900.0, 3300.0))
 
     def test_a_task_without_budget_seconds_keeps_the_route_default(self):
         config = run.route_task_config({"router": {"add_pours": True}}, 0.5)

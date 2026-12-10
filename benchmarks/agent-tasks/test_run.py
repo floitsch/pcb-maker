@@ -259,7 +259,7 @@ class WorkRateAndTimeout(unittest.TestCase):
             self.assertEqual(run.scaled_timeout(arguments, 40), 1800)
             arguments.budget_scale = 2.0
             self.assertEqual(run.scaled_timeout(arguments), 3000 * 8 * 4 + 300)
-            self.assertEqual(run.intake_timeout(30, run.wall_stretch_allowance(arguments)), 420.0)
+            self.assertEqual(run.intake_timeout(30, run.wall_stretch_allowance(arguments)), 2700.0)
             # The binary's own cap on its stretch.
             os.environ[run.WALL_STRETCH_VARIABLE] = "1"
             self.assertEqual(run.scaled_timeout(arguments), 3000 * 8 + 300)
