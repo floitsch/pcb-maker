@@ -202,9 +202,10 @@ contract.
 1. **Pin rows that frame the board's parts block with their pads**
    (`lower/perimeter.rs::frames_parts`). A footprint without a courtyard
    whose pads stand in rows gets a body over its pads' box
-   (`solid_pin_rows`). Not where that box covers at least half of the
-   outline's box and leaves less area beside it than the bodies of the
-   other footprints on its side take: then the rows are the board's own
+   (`solid_pin_rows`). Not where its pads are all drilled, that box
+   covers at least half of the outline's box and leaves less area
+   beside it than the bodies of the other footprints on its side take:
+   then the rows are the board's own
    or the carrier its parts stand in, they block with their pads and
    holes, parts with holes may stand between them (no courtyard says
    otherwise: KiCad has no `pth_inside_courtyard` to report), and they
@@ -214,7 +215,9 @@ contract.
    footprint and trial 5's helios module are `exclude_from_bom`, but of
    the 84 courtless footprints of six pads and more with that attribute
    in the benchmark's boards two are reflowed Xiao modules, bodies that
-   are there (`bomscan.py`). `hollow` in constraints.json is as it was.
+   are there (`bomscan.py`); for the same reason rows of surface pads
+   stay a body, whatever room they leave. `hollow` in constraints.json
+   is as it was.
 2. **A movable footprint's rule area blocks on its own side**
    (`lower/obstacles.rs::add_footprint_rule_areas`, `keep_on_own_side`).
    The area was an obstacle for a held footprint and a far-side box for
@@ -233,18 +236,36 @@ contract.
    at KiCad's legality; parts held at an edge or reaching over one are
    left out. The room's limit ("J2 is 3.5 x 62.0 mm", and the outline it
    suggests) counts the inset the same way.
-4. **The side choice has a second start, the largest parts first**
-   (`place/side_assign.rs::grow_largest`). The choice grows the back's
-   set by the fewest spanning nets; a part that alone is most of the
-   area wanted and has a handful of nets (a display) is passed by until
-   it no longer fits the area, and every small part goes instead. Both
-   starts are refined as before and the one with fewer nets on both
-   sides stands, where it moves at least as much area or comes within
-   the refinement's slack of the area wanted.
-SIDE4
 
 `pcb-maker area-kicad-board` is the measurement, a research command
 (docs/agents/other-commands.md).
+
+## Tried and removed
+
+- **A second start for the side choice, the largest parts first**
+  (`side_assign.rs`, b2859ed5, removed in 6108a1be). The choice grows
+  the back's set by the fewest nets on both sides; a part that alone is
+  most of the area wanted and has a handful of nets is passed by until
+  it no longer fits, and every small part goes instead: on Bus Pirate 6
+  from its schematic the display stays on the front and 206 of 227 parts
+  go to the back, the designer's sides mirrored but for the connectors
+  and the 80-pin controller. With both starts refined and the one with
+  fewer spanning nets kept, Bus Pirate 6 sends the display, one IC and
+  41 capacitors (43 parts, 10 nets on both sides for 69, the front at
+  65 % and the back at 55 %). But on laptop power, the one board of the
+  benchmark's 109 tasks whose sides the tool chooses
+  (`experiments/designer-area/sides.py`), the same rule sends the power
+  stage (the controller, an inductor and six FETs among 74 parts for
+  120; 26 nets for 30), and the layout that was complete at the first
+  route (469 s wall, 166 vias) needed four ladder attempts to get there.
+  One board each way is no case for a default.
+  BP6LAYOUT
+- **Another edge for a part on `"edge": "any"` that the placement leaves
+  without a place** (50edef01, removed in 1af6e575): the board placed
+  again with that part at each other edge before any larger outline.
+  nrfmicro (J4: 6, 6 and 9 parts without a place at the three other
+  edges, for 4) and UPduino (J1: 5, 3, 5 for 5) both stayed without a
+  place, and their failing place checks took three placements longer.
 
 ## Evidence
 

@@ -142,7 +142,7 @@ fn pin_rows_that_leave_the_other_parts_no_room_frame_them() {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let check = |width: f64, height: f64| {
+    let check_pads = |width: f64, height: f64, pads: &str| {
         let pcb = parse(&format!(
             r#"(kicad_pcb
             (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
@@ -162,6 +162,7 @@ fn pin_rows_that_leave_the_other_parts_no_room_frame_them() {
             .unwrap()
             .problem
     };
+    let check = |width: f64, height: f64| check_pads(width, height, &pads);
     // On 18 x 34 mm (612 mm2) the rows' box of 16.5 x 29.2 mm leaves
     // 130 mm2 for a module of 182: the rows are the board's own. They
     // block with their pads, and a part with a hole may stand between
@@ -183,6 +184,16 @@ fn pin_rows_that_leave_the_other_parts_no_room_frame_them() {
     assert_eq!(beside.components[0].courtless.len(), 1);
     assert!(beside.components[0].hollow.is_empty());
     assert!(!beside.components[0].holes_inside);
+    // The same rows as surface pads (a module soldered flat on its
+    // castellations) cover what lies between them on the small board too.
+    let flat = pads.replace("thru_hole circle", "smd rect").replace(
+        r#"(drill 0.85) (layers "*.Cu" "*.Mask")"#,
+        r#"(layers "F.Cu")"#,
+    );
+    assert!(flat.contains("smd rect") && !flat.contains("drill"));
+    let soldered = check_pads(18.0, 34.0, &flat);
+    assert!(soldered.components[0].hollow.is_empty());
+    assert!(!soldered.components[0].holes_inside);
 }
 
 #[test]

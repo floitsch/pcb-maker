@@ -6,10 +6,10 @@
 use super::*;
 
 /// Whether the body that pin rows would mean for a footprint without a
-/// courtyard (`solid_pin_rows`) cannot be there: the box of its pads
-/// covers at least half of the outline's, and the bodies of the other
-/// footprints on its side do not fit in the area the outline has beside
-/// it. Such a footprint is the board's own pin rows or the carrier the
+/// courtyard (`solid_pin_rows`) cannot be there: its pads are all
+/// drilled, their box covers at least half of the outline's, and the
+/// bodies of the other footprints on its side do not fit in the area the
+/// outline has beside it. Such a footprint is the board's own pin rows or the carrier the
 /// board's parts stand in (nrfmicro's `pro_micro`: two rows of twelve
 /// holes 15.24 mm apart on a board of 18.1 x 33.3 mm, a fabrication
 /// rectangle around them, every other part between the rows), so it
@@ -23,6 +23,23 @@ pub(super) fn frames_parts(
     pads: [f64; 4],
 ) -> bool {
     if outline.len() < 3 {
+        return false;
+    }
+    // Rows of holes only: what stands on pins stands above the board, or
+    // is the board. A module soldered flat on its pads (castellations)
+    // covers what lies between them, however little room it leaves: the
+    // other parts then belong on the other side.
+    let drilled = footprint
+        .children()
+        .iter()
+        .filter(|child| child.head() == Some("pad"))
+        .all(|pad| {
+            matches!(
+                pad.children().get(2).and_then(Expr::atom),
+                Some("thru_hole" | "np_thru_hole")
+            )
+        });
+    if !drilled {
         return false;
     }
     let extent = |axis: usize| {

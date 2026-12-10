@@ -219,10 +219,12 @@ change the board before it is lowered.
   part inside their pads' box on their side; 348 key switches hold one, and
   none of those has such a row. A fabrication or silkscreen outline is not used
   as the body: few courtless footprints draw one that goes around, and
-  a third of the key switches that do hold a part inside it. Pin rows
-  whose box covers at least half of the outline's box and leaves less
-  area beside it than the bodies of the other footprints on their side
-  take are no body either (`perimeter.rs::frames_parts`): they are the
+  a third of the key switches that do hold a part inside it. Rows of
+  drilled pads whose box covers at least half of the outline's box and
+  leaves less area beside it than the bodies of the other footprints on
+  their side take are no body either (`perimeter.rs::frames_parts`;
+  surface pads stay a body, a module soldered flat covers what lies
+  between its castellations): they are the
   board's own rows or the carrier its parts stand in, and block with
   their pads and holes, parts with holes between them too (nrfmicro's
   `pro_micro`, two rows of twelve holes on a board of 18.1 x 33.3 mm
@@ -1411,6 +1413,18 @@ Race and measurement:
   difficulty is not local to a window.
 - A quarter budget as a cheap protocol stage (November): the placement
   itself changes and the rows do not rank the full ones.
+- A second start for the side choice, the largest parts first, kept
+  where it leaves fewer nets on both sides (December): on Bus Pirate 6
+  from its schematic the display and 42 parts go to the back for 206
+  (10 nets on both sides for 69), on laptop power the power stage goes
+  (26 nets for 30) and the layout that was complete at the first route
+  needs four ladder attempts
+  ([designer-area.md](experiments/designer-area.md)).
+- Another edge for a part on `"edge": "any"` that the placement leaves
+  without a place, tried before any larger outline (December): neither
+  nrfmicro nor UPduino found a place at any other edge, and the failing
+  place checks took three placements longer
+  ([designer-area.md](experiments/designer-area.md)).
 
 ## Known limits
 
