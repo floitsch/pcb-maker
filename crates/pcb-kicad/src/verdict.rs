@@ -3138,7 +3138,8 @@ pub struct KiCadVerdict {
     pub automatic_rear_retry: Option<crate::KiCadAutoRearRetry>,
     /// What the wall clock cut short rather than the work (`deadline`,
     /// `negotiation guard`, `budget guard`, `ladder`, `placement`,
-    /// `layout`): the result depends on the machine's load.
+    /// `layout`, `repair`, `kicad`): the result depends on the machine's
+    /// load.
     pub cut: Vec<String>,
     /// The work done, in seconds of an idle machine (what the budgets
     /// count).

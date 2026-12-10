@@ -353,11 +353,9 @@ impl Router {
         if self.link_probe.is_none() {
             return false;
         }
-        if self
-            .config
-            .deadline
-            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
-        {
+        // Noted as a cut: without the restart the links given up late keep
+        // their claims, and the routes differ.
+        if self.past_wall_deadline() {
             return false;
         }
         let spent = self.negotiation_used() - used_before;

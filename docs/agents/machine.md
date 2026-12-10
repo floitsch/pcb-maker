@@ -39,7 +39,16 @@ as usual).
   stretched. A machine that turns four times slower during a run stays
   inside them. A run that is cut says `wall guard: the wall clock cut
   the run short`, exits 3 and lists the cut in the verdict (`cut`): do
-  not compare its board with another run's.
+  not compare its board with another run's. That holds for the repairs
+  after the route too (since 2026-12-10): a repair that a deadline or a
+  step's safety stop ended or refused is listed as `repair`, a kicad-cli
+  run past its timeout or a check's safety stop as `kicad`. Route mode's
+  `deadline_seconds` counts KiCad's checks, which are not work there: a
+  deadline of three times the budget passes inside the repairs of a
+  board whose check takes ten seconds, and the run is then cut. With
+  `PCB_ROUTER_NO_WALL_GUARD` no deadline is set from `deadline_seconds`
+  and the steps' safety stops are off: work and counts alone end the
+  run (kicad-cli keeps `PCB_KICAD_TIMEOUT`).
 - Waiting in the memory ledger (below) is wall clock, not work: it
   changes when a run ends, not what it produces (`ledger_wait_seconds`).
 - What still depends on the machine: a board whose router needs more

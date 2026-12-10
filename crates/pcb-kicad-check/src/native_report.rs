@@ -1130,7 +1130,16 @@ fn bounded_native_board_probe(
         .arg(version);
     let (status, log) = crate::ledger::kicad_check(|| {
         run_bounded_unreserved(&mut command, &scratch.0, || {
-            expired() || started.elapsed() >= pcb_router::router::safety_cap(Duration::from_secs(8))
+            expired()
+                || (started.elapsed() >= pcb_router::router::safety_cap(Duration::from_secs(8))
+                    && {
+                        // Noted as a cut: the caller goes on without the probe.
+                        pcb_router::router::note_wall_cut(
+                            "kicad",
+                            format_args!("the native {name} probe ran past its safety stop"),
+                        );
+                        true
+                    })
         })
     })
     .map_err(|error| format!("native KiCad {name} probe unavailable: {error}"))?;
@@ -1636,6 +1645,12 @@ fn run_bounded_unreserved(
         if started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
+            // Noted as a cut: a caller that goes on without this check (a
+            // repair refuses its trial) wrote a board the wall clock chose.
+            pcb_router::router::note_wall_cut(
+                "kicad",
+                format_args!("kicad-cli ran {:.0} s", timeout.as_secs_f64()),
+            );
             return Err(format!(
                 "{KICAD_TIMEOUT_MESSAGE} {:.0} s (PCB_KICAD_TIMEOUT sets the limit in seconds, default 900)",
                 timeout.as_secs_f64()

@@ -448,7 +448,9 @@ pub fn repair_kicad_via_short(
             .component_placement_sha256
             == board_stats::board_statistics(&pcb)?.component_placement_sha256
             && placement_sides(&placed_pcb) == placement_sides(&pcb);
-        let expired = || deadline.is_some_and(|limit| Instant::now() >= limit);
+        // Noted as a cut: the repair is then not applied by the wall clock.
+        let expired =
+            || pcb_router::router::wall_passed(deadline, "repair", "a via detour's KiCad check");
         let mut checks = 0;
         let attempt = (|| -> Result<Option<ViaDetour>, String> {
             if !placed_matches
@@ -520,9 +522,16 @@ pub fn repair_kicad_via_short(
                 let version = stored["kicad_version"]
                     .as_str()
                     .ok_or("missing native version")?;
-                let partition_limit = Instant::now()
-                    + pcb_router::router::safety_cap(std::time::Duration::from_secs(20));
-                let partition_expired = || expired() || Instant::now() >= partition_limit;
+                let partition_limit =
+                    pcb_router::router::safety_limit(std::time::Duration::from_secs(20), None);
+                let partition_expired = || {
+                    expired()
+                        || pcb_router::router::wall_passed(
+                            partition_limit,
+                            "repair",
+                            "a via detour's connectivity check",
+                        )
+                };
                 let mut partition = |expected: &str| {
                     if partition_expired() {
                         return Err("native connectivity check wall guard expired".into());

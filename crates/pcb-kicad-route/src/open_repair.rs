@@ -118,11 +118,32 @@ impl LayoutRepairBudget<'_> {
     fn can_check_trials_after(&self, checks: usize, search_work: f64) -> bool {
         self.work_seconds() + search_work + checks as f64 * self.check_seconds
             <= self.available_seconds
-            && self
-                .router
-                .deadline
-                .is_none_or(|deadline| Instant::now() < deadline)
+            && !run_deadline_passed(self.router.deadline, "a repair's next KiCad check")
     }
+}
+
+/// Whether the run's wall-clock deadline passed before `what` of a repair
+/// (never without a deadline). Noted as a cut (`repair`): the repair then
+/// tries or accepts less than its work allows, and the board depends on
+/// the machine's load, which the run has to say (until 2026-12-10 it did
+/// not: Wonkle came out with 358 or 359 unconnected items from one input,
+/// its fifth trial's proof refused in the runs whose 90 s deadline passed
+/// during the repair's KiCad checks).
+pub(crate) fn run_deadline_passed(deadline: Option<Instant>, what: &str) -> bool {
+    pcb_router::router::wall_passed(deadline, "repair", what)
+}
+
+/// The wall-clock safety stop of one repair step from now, `seconds` on
+/// the idle reference machine (`safety_limit`: stretched, none with the
+/// wall guard off, never later than the run's `deadline`). The step ends
+/// by its work or its count; `step_limit_passed` notes a firing.
+pub(crate) fn step_limit(seconds: u64, deadline: Option<Instant>) -> Option<Instant> {
+    pcb_router::router::safety_limit(std::time::Duration::from_secs(seconds), deadline)
+}
+
+/// Whether a step's `step_limit` passed, noted as a cut (`repair`).
+pub(crate) fn step_limit_passed(limit: Option<Instant>, what: &str) -> bool {
+    pcb_router::router::wall_passed(limit, "repair", what)
 }
 
 #[derive(Serialize)]
@@ -1075,9 +1096,9 @@ fn repair_in_copy(
                 .map(|(net, _)| names.normalize(net).to_owned())
                 .collect();
             if !selected.is_empty() {
-                let limit = Instant::now() + pcb_router::router::safety_cap(local::LOCAL_WALL);
+                let limit = step_limit(local::LOCAL_WALL.as_secs(), None);
                 zone_open_pads = locate_zone_open_pads(board, pcb, &native, &selected, || {
-                    Instant::now() >= limit
+                    step_limit_passed(limit, "locating a zone's open pads")
                 })
                 .unwrap_or_default()
                 .into_iter()
@@ -1177,7 +1198,7 @@ fn repair_in_copy(
                 let check = |report: &Path, refill| {
                     if pad_bridge {
                         native_report::check_kept_route_input(board, report, parity, refill, || {
-                            deadline.is_some_and(|limit| Instant::now() >= limit)
+                            run_deadline_passed(deadline, "a pad bridge's KiCad check")
                         })
                     } else {
                         native_check(board, report, parity, refill)

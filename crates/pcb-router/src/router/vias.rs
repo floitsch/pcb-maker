@@ -83,12 +83,21 @@ impl Router {
                 if let Some(limit) = self.config.deadline_work {
                     allowance = allowance.min((limit - self.deadline_used()).max(0.0) / 3.0);
                 } else if let Some(deadline) = self.config.deadline {
-                    allowance = allowance.min(
-                        deadline
-                            .saturating_duration_since(std::time::Instant::now())
-                            .as_secs_f64()
-                            / 3.0,
-                    );
+                    let wall = deadline
+                        .saturating_duration_since(std::time::Instant::now())
+                        .as_secs_f64()
+                        / 3.0;
+                    // The wall clock left decides the budget: noted as a
+                    // cut, the vias that come out depend on the load.
+                    if wall < allowance && allowance > budget {
+                        note_wall_cut(
+                            "deadline",
+                            format_args!(
+                                "the via reduction's allowance of {allowance:.0} s of work is {wall:.0} s by the wall clock left"
+                            ),
+                        );
+                    }
+                    allowance = allowance.min(wall);
                 }
                 if allowance > budget && self.config.verbose {
                     eprintln!(

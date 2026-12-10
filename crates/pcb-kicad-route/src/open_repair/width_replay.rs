@@ -103,7 +103,7 @@ impl connectivity::Trial<'_> {
                 &directory.join(&name),
                 parity,
                 self.refill,
-                || deadline.is_some_and(|limit| Instant::now() >= limit),
+                || run_deadline_passed(deadline, "a width replay's KiCad check"),
             );
             let unchanged = fs::read(self.board).is_ok_and(|bytes| bytes == expected);
             write_atomically(self.board, repaired.as_bytes())?;

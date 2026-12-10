@@ -89,7 +89,10 @@ pub use result::{
 };
 pub use subset::{SubsetNet, SubsetStanding};
 pub use trouble::TROUBLE_REPAIR_DEFAULT;
-pub use wall::{SAFETY_CAP_MARGIN, WALL_CUTS, note_wall_cut, safety_cap, wall_cuts, wall_guard};
+pub use wall::{
+    SAFETY_CAP_MARGIN, WALL_CUTS, note_wall_cut, safety_cap, safety_limit, wall_cuts, wall_guard,
+    wall_passed,
+};
 
 use hash::*;
 use heap::*;

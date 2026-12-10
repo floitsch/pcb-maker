@@ -18,7 +18,9 @@ pub fn route_kicad_board(
     check_route_output(output_directory)?;
     let with_deadline;
     let config = match (config.deadline, config.deadline_seconds) {
-        (None, Some(seconds)) => {
+        // With the wall guard off (`PCB_ROUTER_NO_WALL_GUARD`) work alone
+        // ends the run: `deadline_seconds` sets no deadline either.
+        (None, Some(seconds)) if pcb_router::router::wall_guard() => {
             // Stretched where a pinned rate is faster than the machine
             // (`KiCadWorkRate::wall_stretch`).
             let stretch = crate::work_rate::work_rate().wall_stretch(false);
