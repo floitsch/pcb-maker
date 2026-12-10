@@ -1370,7 +1370,11 @@ fn canonical_open_names(report: &[u8], board: &Path) -> Option<Vec<u8>> {
     report["unconnected_items"]
         .as_array()?
         .iter()
-        .any(|finding| finding["items"].as_array().is_some_and(|items| items.len() == 2))
+        .any(|finding| {
+            finding["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 2)
+        })
         .then_some(())?;
     let board = pcb_kicad_file::kicad_sexpr::parse(&fs::read_to_string(board).ok()?).ok()?;
     (crate::open_witness::canonical_open_witnesses(&board, &mut report) > 0).then_some(())?;
@@ -1384,10 +1388,7 @@ fn name_opens_canonically(path: &Path, board: &Path) {
         && let Some(canonical) = canonical_open_names(&bytes, board)
         && let Err(error) = fs::write(path, canonical)
     {
-        eprintln!(
-            "kicad check: failed to rewrite {}: {error}",
-            path.display()
-        );
+        eprintln!("kicad check: failed to rewrite {}: {error}", path.display());
     }
 }
 

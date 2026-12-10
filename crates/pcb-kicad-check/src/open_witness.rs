@@ -231,7 +231,7 @@ impl<'a> Board<'a> {
             .skip(1)
             .filter_map(Expr::atom)
             .collect();
-        let every = layers.iter().any(|layer| *layer == "*.Cu");
+        let every = layers.contains(&"*.Cu");
         let on: Vec<String> = layers
             .iter()
             .filter(|layer| copper(layer) && !layer.contains('*'))
@@ -460,7 +460,8 @@ mod tests {
     }
 
     fn open(left: &str, right: &str) -> Value {
-        let item = |uuid: &str| json!({"uuid": uuid, "description": uuid, "pos": {"x": 0.0, "y": 0.0}});
+        let item =
+            |uuid: &str| json!({"uuid": uuid, "description": uuid, "pos": {"x": 0.0, "y": 0.0}});
         json!({"type": "unconnected_items", "severity": "error", "items": [item(left), item(right)]})
     }
 
@@ -473,7 +474,9 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|finding| [0, 1].map(|side| finding["items"][side]["uuid"].as_str().unwrap().to_owned()))
+            .map(|finding| {
+                [0, 1].map(|side| finding["items"][side]["uuid"].as_str().unwrap().to_owned())
+            })
             .collect()
     }
 
