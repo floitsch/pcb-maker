@@ -1742,6 +1742,36 @@ mod tests {
         assert!(!supply_pin(None, None, "1", "SIG"));
     }
 
+    /// A locked part of a placed board gets no entry: it stays, and an
+    /// entry would free it (trial of 2026-12-10, UPduino's locked J1 with
+    /// a flush edge entry: no legal place after 15 minutes).
+    #[test]
+    fn a_locked_part_of_a_placed_board_gets_no_entry() {
+        let dir = std::env::temp_dir().join(format!("ux2-template-locked-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        board(&dir, true);
+        let path = dir.join("t.kicad_pcb");
+        let text = fs::read_to_string(&path).unwrap();
+        let lock = |text: &str, reference: &str| {
+            let property = format!("(property \"Reference\" \"{reference}\")");
+            assert!(text.contains(&property));
+            text.replace(&property, &format!("(locked yes) {property}"))
+        };
+        fs::write(&path, lock(&lock(&text, "J1"), "C1")).unwrap();
+        let template = constraints_template(&dir, "t").unwrap();
+        fs::remove_dir_all(&dir).ok();
+        assert!(template.get("edge").is_none(), "{template}");
+        assert_eq!(
+            template["near"],
+            serde_json::json!([{"part": "C2", "pin_of": "U1:2", "max_mm": 3.0, "advisory": true}])
+        );
+        let comments = template["comment"].to_string();
+        assert!(
+            comments.contains("Locked on this board, so they stay where they are and get no entry (an entry for a locked part frees it to move): C1, J1."),
+            "{comments}"
+        );
+    }
+
     #[test]
     fn the_template_names_the_connectors_and_the_decoupling_pairs() {
         let dir = std::env::temp_dir().join(format!("ux2-template-{}", std::process::id()));
