@@ -12,6 +12,7 @@
 
 use pcb_kicad::{KiCadReference, KiCadRunFacts, KiCadRunStatus, KiCadVerdict};
 
+mod compact_outline;
 mod free_dimension;
 mod pour_policies;
 mod schematic_layout;
@@ -1460,6 +1461,10 @@ fn placement_retry_action(
 
 fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     let command = "layout-kicad-board";
+    let given = arguments.clone();
+    // Where this is the layout on the designers' size after the compact
+    // attempt (src/agent_cli/compact_outline.rs): that attempt's record.
+    let followed = compact_outline::followed();
     let check_sub_boards = arguments
         .iter()
         .any(|argument| argument == "--check-sub-boards");
@@ -1654,6 +1659,16 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             reference: values.get("--reference").map(String::as_str),
         });
     }
+    // An outline the tool sizes: the compact size first, with a share of
+    // the budget; this run is the layout on the designers' size where it
+    // follows that attempt.
+    let attempt = match &followed {
+        Some(previous) => {
+            config.total_seconds = compact_outline::budget_after(config.total_seconds, previous);
+            None
+        }
+        None => compact_outline::plan(Path::new(source), board_id, &mut config, &router)?,
+    };
     let output = Path::new(output);
     let result_directory = output.join("result");
     let outputs = BTreeMap::from([
@@ -1705,6 +1720,9 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     if let Some(line) = rate.wall_line(config.total_seconds, true, guard) {
         eprintln!("layout: {line}");
     }
+    if let Some(previous) = &followed {
+        pcb_kicad::run_status::carry_work(previous.work_seconds);
+    }
     let result = match pcb_kicad::layout_kicad_board(
         Path::new(source),
         board_id,
@@ -1729,6 +1747,18 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
                 return Err(classify(error));
             };
             let mut facts = placement_facts(command, &placed, config.placer.tuning.refine_pad_near);
+            if let Some(attempt) = &attempt {
+                // Not on the compact size: on the designers' size next.
+                let outcome = format!("{} parts without a place", facts.unplaced.len().max(1));
+                let work = placed["work_seconds"].as_f64().unwrap_or(0.0);
+                facts.outputs = existing(&outputs);
+                write_verdict(output, None, &pcb_kicad::judge(&facts))
+                    .map_err(Failure::Internal)?;
+                return Err(attempt.go_on(&given, output, &outcome, work));
+            }
+            if let (Some(sized), Some(previous)) = (&mut facts.sized_outline, &followed) {
+                sized.note_compact_attempt(previous.clone());
+            }
             if config.reuse_routes.is_some() {
                 facts.route_reuse = Some(pcb_kicad::KiCadRouteReuseOutcome::placement_blocked());
             }
@@ -1784,6 +1814,9 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         &result.constraints,
         config.placer.tuning.refine_pad_near,
     );
+    if let (Some(sized), Some(previous)) = (&mut facts.sized_outline, &followed) {
+        sized.note_compact_attempt(previous.clone());
+    }
     if let Some(sized) = &facts.sized_outline {
         println!("{}", sized.summary);
     }
@@ -1853,6 +1886,9 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     facts.sides = serde_json::from_value(placed["sides"].clone()).ok();
     facts.skeleton_race = serde_json::from_value(placed["skeleton_race"].clone()).ok();
     facts.sized_outline = serde_json::from_value(placed["sized_outline"].clone()).ok();
+    if let (Some(sized), Some(previous)) = (&mut facts.sized_outline, &followed) {
+        sized.note_compact_attempt(previous.clone());
+    }
     // The routed placement's (the race may keep another than the
     // placer's first-ranked).
     facts.closed_pads = result
@@ -1873,7 +1909,13 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     facts.note_authored_layout_constraints(Path::new(source), &config.placer);
     facts.input_warnings = constraint_warnings(input_warnings, &placed);
     facts.cut = result.cut.clone();
-    facts.work_seconds = Some(result.work_seconds + result.routed.work_seconds);
+    facts.work_seconds = Some(
+        result.work_seconds
+            + result.routed.work_seconds
+            + followed
+                .as_ref()
+                .map_or(0.0, |previous| previous.work_seconds),
+    );
     facts.kicad_check_work_seconds = Some(result.kicad_check_work_seconds);
     facts.outputs = existing(&outputs);
     if micro_moved {
@@ -2131,6 +2173,19 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
                 .insert(verdict.next_actions.len() - observations.len(), action);
         }
     }
+    if let Some(attempt) = &attempt
+        && verdict.status != KiCadRunStatus::Complete
+    {
+        // Not complete on the compact size: on the designers' size next
+        // (the attempt keeps its verdict among its files).
+        write_verdict(output, Some(&report), &verdict).map_err(Failure::Internal)?;
+        return Err(attempt.go_on(
+            &given,
+            output,
+            &verdict.reason,
+            facts.work_seconds.unwrap_or(0.0),
+        ));
+    }
     write_verdict(output, Some(&report), &verdict).map_err(Failure::Internal)?;
     announce(&verdict, &output.join("verdict.json"));
     Ok(verdict.status)
@@ -2224,9 +2279,14 @@ fn place(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         config.work_seconds,
     );
     pcb_kicad::run_status::phase("placing", None);
-    let result =
-        pcb_kicad::place_kicad_board_fitting(Path::new(source), board_id, output, &config, None)
-            .map_err(classify)?;
+    let result = pcb_kicad::place_kicad_board_compact_first(
+        Path::new(source),
+        board_id,
+        output,
+        &config,
+        None,
+    )
+    .map_err(classify)?;
     pcb_kicad::run_status::phase("checks and report", None);
     // Parts are the board's footprints; the placer's other objects are the
     // board's own marks (texts, graphics) and rule areas it keeps clear of

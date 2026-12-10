@@ -88,7 +88,10 @@ pub fn place_kicad_board_fitting(
         config,
         layout_work_available,
     )?;
-    if missed(&result) == 0 {
+    // At the compact size parts without a place say "not this small":
+    // the caller places at the designers' size next, and the search for a
+    // larger rectangle is that placement's.
+    if missed(&result) == 0 || config.compact_outline.is_some() {
         return Ok(result);
     }
     if let Some(fitted) = fit(

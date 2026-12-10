@@ -17,6 +17,7 @@ use super::*;
 
 mod alternate_side;
 mod body_near_retry;
+mod compact_outline;
 use pcb_placer as core;
 
 mod demand;
@@ -35,6 +36,9 @@ mod side_assign;
 mod stale_pours;
 
 pub use self::body_near_retry::{BodyNearReseat, propose_body_near_reseat};
+pub use self::compact_outline::{
+    COMPACT_AREA_FACTOR, KiCadCompactOutline, compact_outline, place_kicad_board_compact_first,
+};
 use self::demand::add_routing_demand;
 pub use self::fit_outline::place_kicad_board_fitting;
 use self::output::{WrittenPoses, check_written_pads, write_placed_directory, write_poses};

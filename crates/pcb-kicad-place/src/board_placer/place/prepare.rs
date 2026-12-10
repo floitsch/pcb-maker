@@ -125,6 +125,13 @@ pub(super) fn prepare_board_with_front_retry(
     // An outline the tool sizes: from the parts' area first, then raised
     // to what the parts need beside area (`settle_outline`).
     let unsettled = sized_by_tool(&config).then(|| pcb.clone());
+    // The compact size is for the tool's own outline alone.
+    if unsettled.is_some()
+        && let Some(KiCadConstraintsSource::Inline(constraints)) = &mut config.constraints
+        && let Some(outline) = &mut constraints.outline
+    {
+        outline.compact_factor = config.compact_outline;
+    }
     let AppliedBoardConstraints {
         mut outline_size,
         mut keepout_warnings,

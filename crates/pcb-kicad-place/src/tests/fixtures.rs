@@ -175,3 +175,90 @@ fn the_sized_outline_is_the_same_at_every_seed_and_its_pin_repeats_it() {
     assert!(factored.sized_outline.is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The compact size of an outline the tool sizes: `COMPACT_AREA_FACTOR`
+/// times the parts' area, known before any placement (`compact_outline`),
+/// placed on by the place check's placement where the parts find a place,
+/// and never a size the user gave.
+#[test]
+fn the_tools_outline_is_tried_at_the_compact_size_first() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "pcb-maker-f1-compact-{}-{nonce}",
+        std::process::id()
+    ));
+    let source = root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("f1.kicad_pcb"), f1_text()).unwrap();
+    fs::copy(
+        fixtures().join("f1/f1.kicad_pro"),
+        source.join("f1.kicad_pro"),
+    )
+    .unwrap();
+    let config = |outline: &str| {
+        let constraints = serde_json::from_str(&format!(
+            r#"{{"version": 1, "move_all": true, "outline": {outline}}}"#
+        ))
+        .unwrap();
+        KiCadBoardPlacerConfig {
+            constraints: Some(KiCadConstraintsSource::Inline(constraints)),
+            work_seconds: Some(2.0),
+            tuning: crate::KiCadPlacerTuning {
+                placement_seeds: 1,
+                ..Default::default()
+            },
+            ..KiCadBoardPlacerConfig::default()
+        }
+    };
+    let sizes = crate::compact_outline(&source, "f1", &config("{}"))
+        .unwrap()
+        .expect("the tool sizes it");
+    assert_eq!(sizes.factor, crate::COMPACT_AREA_FACTOR);
+    let area = |size: [f64; 2]| size[0] * size[1];
+    assert!(
+        area(sizes.size_mm) < 0.9 * area(sizes.designers_size_mm),
+        "{sizes:?}"
+    );
+    let placed = crate::place_kicad_board_compact_first(
+        &source,
+        "f1",
+        &root.join("compact"),
+        &config("{}"),
+        None,
+    )
+    .unwrap();
+    assert!(placed.unplaced.is_empty() && placed.illegal.is_empty());
+    let sized = placed.sized_outline.expect("the tool sized it");
+    assert!(sized.compact, "{sized:?}");
+    assert_eq!(sized.size_mm, sizes.size_mm);
+    assert!(sized.compact_attempt.is_none());
+    assert!(
+        sized.summary.contains("the compact size"),
+        "{}",
+        sized.summary
+    );
+    // The designers' size, as a placement without the compact factor
+    // settles it.
+    let designers = place_kicad_board(&source, "f1", &root.join("designers"), &config("{}"))
+        .unwrap()
+        .sized_outline
+        .expect("the tool sized it");
+    assert!(!designers.compact);
+    assert_eq!(designers.size_mm, sizes.designers_size_mm);
+    // A size or a factor of the user's is theirs.
+    for outline in [
+        r#"{"width": 60, "height": 40}"#,
+        r#"{"area_factor": 4}"#,
+        r#"{"shrink": true}"#,
+    ] {
+        assert_eq!(
+            crate::compact_outline(&source, "f1", &config(outline)).unwrap(),
+            None,
+            "{outline}"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

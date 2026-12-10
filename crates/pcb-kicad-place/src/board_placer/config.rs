@@ -71,6 +71,14 @@ pub struct KiCadBoardPlacerConfig {
     /// what it left. Only said (the race over skeletons' summary).
     #[serde(skip)]
     pub work_seconds_taken: f64,
+    /// For an outline the tool sizes (`"outline": {}` alone): the factor
+    /// of the compact size tried first, in place of the designers'
+    /// (`COMPACT_AREA_FACTOR`; `sized_outline.compact`). Set by the place
+    /// check and the layout for their first attempt; a placement that
+    /// leaves parts without a place at it does not search larger
+    /// rectangles (the caller goes on at the designers' size).
+    #[serde(skip)]
+    pub compact_outline: Option<f64>,
     /// Placement constraints: a `constraints.json` path (relative to the
     /// source directory) or the constraints inline.
     pub constraints: Option<KiCadConstraintsSource>,
@@ -571,6 +579,7 @@ impl Default for KiCadBoardPlacerConfig {
             deadline: None,
             work_seconds: None,
             work_seconds_taken: 0.0,
+            compact_outline: None,
             constraints: None,
             constraint_weight: 50.0,
             copper_clearance_mm: None,

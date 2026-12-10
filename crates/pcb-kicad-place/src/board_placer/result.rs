@@ -338,6 +338,14 @@ pub struct KiCadSizedOutline {
     pub area_factor: f64,
     /// `room.utilization` at this size, front and back.
     pub utilization: [f64; 2],
+    /// Whether this is the compact size the tool tries first
+    /// (`COMPACT_AREA_FACTOR` times `parts_mm2`) and not the designers'.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+    /// On the designers' size after the compact one was tried: what the
+    /// compact attempt left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_attempt: Option<KiCadCompactAttempt>,
     /// What raised the size above the area's: rows, an edge's parts, a
     /// part longer than a side, held parts' area (empty: the area set it).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -351,7 +359,34 @@ pub struct KiCadSizedOutline {
     pub summary: String,
 }
 
+/// The compact size of an outline the tool sizes, tried before the size
+/// the board is on, and why the board is not on it.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub struct KiCadCompactAttempt {
+    pub size_mm: [f64; 2],
+    /// The compact size's factor of the parts' area with spacing.
+    pub area_factor: f64,
+    /// What the attempt left: parts without a place, or the layout's
+    /// verdict on that size.
+    pub outcome: String,
+    /// The work the attempt took, part of the run's.
+    pub work_seconds: f64,
+    /// A layout's attempt: its files (the placement, the routed board,
+    /// its verdict).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
 impl KiCadSizedOutline {
+    /// Records the compact attempt this size follows, in the summary too.
+    pub fn note_compact_attempt(&mut self, attempt: KiCadCompactAttempt) {
+        self.summary.push_str(&format!(
+            "; the compact size of {} x {} mm ({} times the parts' area) was tried first and left {}",
+            attempt.size_mm[0], attempt.size_mm[1], attempt.area_factor, attempt.outcome
+        ));
+        self.compact_attempt = Some(attempt);
+    }
+
     /// The settled size for the constraints' outline: every later
     /// application of the outline then gives it.
     pub fn settled(&self) -> crate::placement_constraints::KiCadSettledOutline {

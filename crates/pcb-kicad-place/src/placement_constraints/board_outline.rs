@@ -62,6 +62,11 @@ pub struct KiCadOutlineConstraint {
     /// application of this outline gives that size.
     #[serde(skip)]
     pub settled: Option<KiCadSettledOutline>,
+    /// Not an input: the factor of the compact size the tool tries first
+    /// for an outline it sizes (`KiCadBoardPlacerConfig::compact_outline`),
+    /// in place of the designers' factor.
+    #[serde(skip)]
+    pub compact_factor: Option<f64>,
 }
 
 /// The size of an outline sized from the parts, as the placer settled it:
@@ -140,13 +145,6 @@ pub fn default_area_factor(pcb: &Expr) -> f64 {
                 .count()
         })
         .unwrap_or(2);
-    if let Some(factor) = std::env::var("PCB_PLACER_AREA_FACTOR")
-        .ok()
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|factor| factor.is_finite() && *factor > 0.0)
-    {
-        return factor;
-    }
     if copper > 2 { 1.5 } else { 2.0 }
 }
 
@@ -252,6 +250,7 @@ fn automatic_size(pcb: &Expr, outline: &KiCadOutlineConstraint, part_area: f64) 
     let area = part_area
         * outline
             .area_factor
+            .or(outline.compact_factor)
             .unwrap_or_else(|| default_area_factor(pcb));
     let aspect = outline.aspect.unwrap_or(1.5).max(0.1);
     let mut width = (area * aspect).sqrt();
