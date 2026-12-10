@@ -304,12 +304,19 @@ EVIDENCE
   has a 1 mm notch for the plug, so `flush` to the outline's box cannot
   hold there (the pads come 0.3 mm from the notch). On nrfmicro it is a
   long edge, which the board's own pin rows take.
-- **nrfmicro still has parts without a place** (TBDNRF): the frame is no
-  body now and the passives, the regulators and the radio module stand
-  between the rows, but the two-pin footprint in line with the rows
-  (J3), the 4-pin header on `any` (J4) and the module are left in each
-  other's way on a board whose movable bodies with spacing are 105 % of
-  what the room counts as usable.
+- **nrfmicro still has parts without a place** (table below): the frame
+  is no body now, and the passives, the regulators and the transistors
+  stand between the rows, but the radio module (14.5 x 13.2 mm between
+  rows 13.97 mm apart inside), the two-pin battery footprint in line
+  with the rows (J3) and the 4-pin row on `any` (J4) are left in each
+  other's way. The designer's own placement is not legal for the model
+  either: its two rows of four test holes (J2, J4, `exclude_from_bom`)
+  lie inside the box of the radio module's pads, a footprint without a
+  courtyard whose pads stand in rows and so has a body
+  (`legality-kicad-board` on the designer's board: 2 of 20 parts illegal
+  at the last level, 3 before this branch). The outline found by placing
+  on larger rectangles fell from 27.0 x 49.5 mm to 21.5 x 38.5 mm (2.4
+  to 1.5 times the designer's area; path C).
 - **On an outline the tool sizes, a frame is a body still** (the size
   comes from the bodies), so nrfmicro from its schematic alone stays on
   55.5 x 37 mm.
