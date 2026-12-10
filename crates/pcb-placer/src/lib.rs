@@ -336,11 +336,12 @@ fn side_overfull(problem: &Problem, with_fixed: bool) -> bool {
 /// may take, with the margin it keeps from the edge at this level (its
 /// copper's inset taken off where the level lets bodies near the edge,
 /// none at KiCad's legality): no placement at this level seats it. A
-/// header as long as the board (UPduino's two rows of 24 pins, 62.0 mm
-/// on 62.0 mm) fits only from the level on that counts its copper, and
-/// every level before it annealed and legalised in vain until the work
-/// ran out. Exact: parts held at an edge or reaching over one, which may
-/// lie partly outside, are left out.
+/// header as long as the board (UPduino's two rows of 24 pins, 61.97 mm
+/// on 62.0 mm) fits only from the level on that counts its copper; the
+/// levels before it annealed and legalised in vain, and the work ran out
+/// two levels short of it. A necessary condition (the outline's box, not
+/// its shape); parts held at an edge or reaching over one, which may lie
+/// partly outside, are left out.
 fn misfit(problem: &Problem) -> bool {
     if problem.outline.len() < 3 {
         return false;
@@ -364,16 +365,25 @@ fn misfit(problem: &Problem) -> bool {
             {
                 return false;
             }
-            let margin = if problem.constraints.pad_clearance {
-                0.0
-            } else {
-                component.edge_margin(problem.edge_margin)
-            };
+            // As `legal::on_board` asks of a part no edge holds: at KiCad's
+            // legality the body inside the outline; else the margin less
+            // the copper's inset, which may be negative (the body that far
+            // over the edge) only at an odd angle or on a board without
+            // constraints, and is no less than a touch otherwise.
+            let inset = component.edge_margin(problem.edge_margin);
             let body = component.body_size;
             !component.angle_options.is_empty()
                 && !component.angle_options.iter().any(|angle| {
                     let turns = angle.rem_euclid(360.0) / 90.0;
-                    let extent = if (turns - turns.round()).abs() > 1.0e-6 {
+                    let odd = (turns - turns.round()).abs() > 1.0e-6;
+                    let margin = if problem.constraints.pad_clearance {
+                        0.0
+                    } else if odd || problem.constraints.is_empty() {
+                        inset
+                    } else {
+                        inset.max(0.0)
+                    };
+                    let extent = if odd {
                         // Any angle: no less than the smaller side either way.
                         [body[0].min(body[1]); 2]
                     } else if turns.round() as i64 % 2 == 0 {

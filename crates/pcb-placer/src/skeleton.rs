@@ -1343,12 +1343,12 @@ mod tests {
             placement.illegal
         );
         assert!(placement.level >= inset);
-        // Its body may reach its copper's inset less the margin past the
-        // edge: 0.4 mm.
+        // From edge to edge (the board has relations, so the body stays
+        // on it: `legal::on_board`).
         let pose = placement.poses[header];
         let center = problem.components[header].center(pose);
         let half = problem.components[header].half_extent(pose.angle);
-        assert!(center[0] - half[0] >= -0.4 - 1.0e-6 && center[0] + half[0] <= 40.4 + 1.0e-6);
+        assert!(center[0] - half[0] >= -1.0e-6 && center[0] + half[0] <= 40.0 + 1.0e-6);
         // Two millimetres longer than its copper allows: no level holds
         // it, and the last level is the answer as for an overfull board.
         problem.components[header].body_size = [42.0, 2.5];
