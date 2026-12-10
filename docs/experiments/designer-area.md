@@ -234,8 +234,9 @@ contract.
    than a side has. The margin is the level's: the edge margin, less the
    copper's inset from the level on that lets bodies near the edge, none
    at KiCad's legality; parts held at an edge or reaching over one are
-   left out. The room's limit ("J2 is 3.5 x 62.0 mm", and the outline it
-   suggests) counts the inset the same way.
+   left out. The room's limit ("J2 is 3.5 x 62.0 mm") and the outline
+   the tool sizes keep the full margin around the longest part, as
+   before.
 
 `pcb-maker area-kicad-board` is the measurement, a research command
 (docs/agents/other-commands.md).
@@ -276,8 +277,12 @@ contract.
 
 All runs at 2 threads, at most four side by side, on a machine at a load
 of 50, `PCB_MAKER_LEDGER_SHORT=1` and a cold cache each; main is
-802f5702 (`bin/pcb-maker-main`), this branch c0fadd2e
+802f5702 (`bin/pcb-maker-main`), this branch 62aae58e
 (`bin/pcb-maker-fin`; later commits change comments and documents).
+The place checks of nrfmicro, UPduino, irtoy, OtterPill and xESC2 ran on
+c0fadd2e, which differs from it in the room's limit alone (reverted in
+62aae58e: it enters the sizes a failing check tries and an outline the
+tool sizes, not a placement on a given outline).
 Wall seconds depend on the load.
 
 ### The place check on the designer's outline
