@@ -169,7 +169,30 @@ irtoy 2 / 0.84 = 2.4 against 2.2 measured, OtterPill 2.7 against 2.5,
 xESC2 2.1 against 2.0, Bus Pirate 6 1.9 against 1.8): the gap on the
 schematic path is the sizing rule, not the placer's packing.
 
-STEP3
+### What routing needs
+
+Placed at the designer's density the boards do not all route, which is
+the README's limit and not a matter of the spacing model:
+
+- Trial 6's path C (the schematic on the designer's outline, the
+  trial's binary): irtoy, diyBMS and xESC2 complete; OtterPill 12 open
+  (4 with every part held on the front); Bus Pirate 6 49 open; nrfmicro
+  and UPduino fail the place check.
+- OtterPill from its schematic with `"outline": {"area_factor": F}`
+  (this branch, 2 threads): F = 1.25, 42 x 28 mm, 1.55 times the
+  designer's area: complete (673 s); F = 1.5, 46 x 30.5 mm: complete
+  (422 s); the tool's own 2: complete in the trial. At F = 1 the default
+  aspect gives 37.5 x 25 mm, shorter than the board's 39.1 mm headers,
+  and they have no place. On each of them the tool sends 34 of 43 parts
+  to the back: an outline below the tool's own is over the room's 70 %
+  on one side.
+SHRINK
+
+So the spacing the levels start from (0.5 mm, with halos) is what the
+router is given where the board has the room, the levels give it up
+where it has not, and the outline the tool sizes is not made smaller
+here: on the one dense two-layer board measured, the designer's area
+does not route and one and a half times it does.
 
 ## What changed
 

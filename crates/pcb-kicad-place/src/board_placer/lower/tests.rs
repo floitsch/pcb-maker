@@ -770,6 +770,28 @@ fn a_movable_footprints_rule_area_on_its_own_side_blocks_as_its_body_does() {
     assert!(fit([30.0, 25.0]));
     assert!(fit([40.0, 40.0]));
     assert!(!fit([33.0, 30.0]));
+    // An area around the whole body is the body: one box.
+    let around = parse(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 60) (layer "Edge.Cuts"))
+        (footprint "Radio" (layer "F.Cu") (at 30 30)
+          (property "Reference" "U3")
+          (fp_rect (start -3 -2) (end 3 2) (layer "F.CrtYd"))
+          (pad "1" smd rect (at -2.5 0) (size 0.6 0.6) (layers "F.Cu"))
+          (pad "2" smd rect (at 2.5 0) (size 0.6 0.6) (layers "F.Cu"))
+          (zone (net 0) (net_name "") (layers "F.Cu") (name "RF KEEPOUT")
+            (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))
+            (polygon (pts (xy 24 24) (xy 36 24) (xy 36 33) (xy 24 33))))))"#,
+    )
+    .unwrap();
+    let around = &lower_placement(&around, &config)
+        .unwrap()
+        .problem
+        .components[0];
+    assert!(around.hollow.is_empty());
+    assert_eq!(around.body_size, [12.0, 9.0]);
+    assert_eq!(around.body_center, [0.0, -1.5]);
     // The area goes where the part goes.
     let mut moved = problem.clone();
     moved.poses[0].position = [45.0, 30.0];

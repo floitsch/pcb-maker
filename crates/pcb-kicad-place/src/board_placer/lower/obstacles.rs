@@ -598,17 +598,23 @@ fn keep_on_own_side(component: &mut core::Component, area: [f64; 4]) {
         .min(component.edge_inset.max(0.0));
     }
     // The body's box is now the box around both; the part blocks with
-    // the two (the corner an area beside the body leaves stays free).
-    if component.hollow.is_empty() {
+    // the two (the corner an area beside the body leaves stays free). An
+    // area that holds the whole body is the body.
+    if component.hollow.is_empty() && grown != area {
         component.hollow.push(body);
     }
-    component.hollow.push(area);
+    if !component.hollow.is_empty() {
+        component.hollow.push(area);
+    }
     if let Some(tight) = component.tight {
-        if component.tight_hollow.is_empty() {
+        let around = union(tight, area);
+        if component.tight_hollow.is_empty() && around != area {
             component.tight_hollow.push(tight);
         }
-        component.tight_hollow.push(area);
-        component.tight = Some(union(tight, area));
+        if !component.tight_hollow.is_empty() {
+            component.tight_hollow.push(area);
+        }
+        component.tight = Some(around);
     }
 }
 
