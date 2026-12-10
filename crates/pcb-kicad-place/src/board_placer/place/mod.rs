@@ -32,6 +32,7 @@ mod rear_retry;
 mod report;
 mod seeds;
 mod side_assign;
+mod stale_pours;
 
 pub use self::body_near_retry::{BodyNearReseat, propose_body_near_reseat};
 use self::demand::add_routing_demand;
@@ -46,6 +47,7 @@ pub use self::report::room_hint;
 use self::report::{placement_report, write_report};
 use self::seeds::{Picked, pick, place_seeds, skeleton_race};
 pub use self::side_assign::{KiCadSides, front_kicad_footprints};
+pub use self::stale_pours::KiCadDroppedPour;
 
 /// What every stage of a placement reads: the inputs, the settings
 /// resolved for the board (`prepare_board`), what its constraints chose,
