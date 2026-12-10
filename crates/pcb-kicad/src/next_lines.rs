@@ -262,7 +262,7 @@ const ENTRY_PLACE: &str = " in constraints.json";
 
 /// The least room a cut line's head keeps before a pasted entry (the line
 /// then runs past `NEXT_LINE_CHARS` rather than lose the entry).
-const ENTRY_HEAD_CHARS: usize = 60;
+const ENTRY_HEAD_CHARS: usize = 64;
 
 /// `flat` cut to `room` characters, its pasted entry (if it has one that
 /// the cut would lose) kept whole after the cut head.
@@ -620,8 +620,12 @@ mod tests {
                 "use an outline of 125.0 x 62.5 mm (room.fitted_outline) ... {ENTRY} in constraints.json (next_actions[0])"
             )
         );
-        assert!(printed[0].chars().count() <= NEXT_LINE_CHARS, "{printed:?}");
-        // A long entry is printed whole all the same, past the line's aim.
+        // The head keeps its room and the entry is whole: the line may run a
+        // little past the aim, and a long entry further.
+        assert!(
+            printed[0].chars().count() <= NEXT_LINE_CHARS + 8,
+            "{printed:?}"
+        );
         let long = action.replace(
             "80.25",
             "80.123456789012345678901234567890123456789012345678901234567890",
