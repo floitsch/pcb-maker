@@ -12,10 +12,10 @@ use super::*;
 /// it. Such a footprint is the board's own pin rows or the carrier the
 /// board's parts stand in (nrfmicro's `pro_micro`: two rows of twelve
 /// holes 15.24 mm apart on a board of 18.1 x 33.3 mm, a fabrication
-/// rectangle around them, every other part between the rows; OpenESC's
-/// `4in1ESC`, its 38 pads around some 200 footprints), so it blocks with
-/// its pads and holes. A body that is real leaves the other parts room: a
-/// socket on a board that has it does not change.
+/// rectangle around them, every other part between the rows), so it
+/// blocks with its pads and holes. A body that is real leaves the other
+/// parts room: a socket on a board that has it does not change (none of
+/// the benchmark's 109 designer boards does, docs/experiments/designer-area.md).
 pub(super) fn frames_parts(
     pcb: &Expr,
     outline: &[[f64; 2]],

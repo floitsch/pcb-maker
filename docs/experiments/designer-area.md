@@ -1,0 +1,232 @@
+# The area a designer's board has and the area the tool needs
+
+Trial 6 (2026-12-10, eight public boards outside the benchmark) said: from
+a schematic the tool completes 6 of 8 boards, on outlines of 1.6 to 3.4
+times the designer's area; on the designer's outline 1 of 8 at the first
+run, the place check often fails outright, and the tool calls boards
+"112 to 133 % full" that their designers built. This package measured
+where the area goes and changed what the measurement showed to be wrong
+in the model of what a footprint denies to others.
+
+Scripts: `experiments/designer-area/` (`census.sh`, `table.py`, `gaps.py`,
+`corpus.py`, `bomscan.py`, `pc.sh`, `lay.sh`, `sum.py`, `q.sh`). Outputs:
+`build/scratch/designer-area` (`area/` the census with main's model,
+`area2/` with this branch's, `runs/<binary>/` the place checks and
+layouts, `corpus/` the census over the benchmark's 109 designer boards
+with both models). The boards: the trial's eight (`build/scratch/trial-1210/work/<board>`:
+`designer` the designer's board, `a/proj` the same with the constraints
+template, `c/proj` the schematic imported on the designer's outline) and
+six of the short tier that complete (0xCB-1337, USB Cable Tester,
+spell_tome_bottom, urchin, eternal-keypad, OpenFC).
+
+## The measurement
+
+`pcb-maker area-kicad-board <project> <board> <report.json>`
+(`pcb-kicad-lab/src/area.rs`) lowers a board as the placer does, at its
+own poses and sides (no side is chosen), and reports the room as the tool
+counts it (`placement_room::room`), per side the movable parts' area by
+each notion of a body, and for each movable part the gap from its body to
+the nearest other body on its side.
+
+### Where the area goes
+
+Shares of the outline's area, the fuller side of the designer's board
+(main's model, 802f5702). "Held parts": what the parts the tool keeps
+where they are cover inside the outline (connectors at the edge, locked
+parts, parts over the edge). "On the grid": each body with the spacing,
+its sides rounded up to the placement grid of 0.635 mm (the first five
+levels). The last two columns are the board as a schematic import
+starts it: every part movable and on the front.
+
+| Board | Outline mm2 | Edge band | Held parts | Movable: pads | tight body | body | + clearance | + spacing | on the grid | room.utilization as placed | All parts on the front, with spacing (a schematic's start) | The same, bodies alone |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| nrfmicro | 549 | 10 % | 85 % | 8 % | 17 % | 24 % | 28 % | 35 % | 44 % | 701 % | 207 % | 165 % |
+| irtoy | 914 | 7 % | 19 % | 17 % | 42 % | 42 % | 47 % | 55 % | 62 % | 68 % | 119 % | 94 % |
+| otterpill | 760 | 8 % | 46 % | 10 % | 26 % | 34 % | 37 % | 46 % | 55 % | 98 % | 134 % | 102 % |
+| diybms | 10614 | 2 % | 31 % | 4 % | 13 % | 13 % | 16 % | 16 % | 19 % | 21 % | 82 % | 75 % |
+| upduino | 1368 | 6 % | 41 % | 17 % | 31 % | 31 % | 35 % | 43 % | 51 % | 80 % | 117 % | 82 % |
+| xesc (back) | 1436 | 5 % | 24 % | 12 % | 33 % | 33 % | 36 % | 44 % | 54 % | 62 % | 136 % | 103 % |
+| bp6 | 3613 | 3 % | 13 % | 10 % | 39 % | 39 % | 43 % | 54 % | 63 % | 64 % | 124 % | 102 % |
+| duel | 4291 | 3 % | 2 % | 3 % | 13 % | 13 % | 14 % | 15 % | 16 % | 14 % | 23 % | 18 % |
+| 1337 | 3760 | 3 % | 8 % | 8 % | 42 % | 45 % | 46 % | 48 % | 49 % | 54 % | 86 % | 75 % |
+| cabletester | 3380 | 4 % | 35 % | 1 % | 5 % | 5 % | 5 % | 8 % | 10 % | 13 % | 57 % | 47 % |
+| spelltome | 6617 | 3 % | 5 % | 1 % | 4 % | 4 % | 5 % | 6 % | 7 % | 6 % | 13 % | 11 % |
+| urchin (back) | 15396 | 2 % | 35 % | 10 % | 31 % | 31 % | 32 % | 34 % | 37 % | 28 % | 78 % | 71 % |
+| eternal | 15706 | 2 % | 14 % | 17 % | 25 % | 25 % | 26 % | 28 % | 31 % | 24 % | 52 % | 46 % |
+| openfc (back) | 1227 | 8 % | 33 % | 10 % | 28 % | 31 % | 33 % | 43 % | 48 % | 65 % | 129 % | 89 % |
+
+Summed over the fourteen boards, the movable parts of the fuller side:
+bodies 16 203 mm2 = 1; their pads 0.39, tight bodies 0.98 (few of these
+projects let courtyards overlap), with the copper clearance 1.07, with
+the spacing 1.18, on the grid 1.32.
+
+What makes the designer's own board score over 100 % as a schematic's
+start, per board (mm2 and share of the outline):
+
+| Board | All parts on the front, with spacing | The largest body | Bodies on the designer's less full side | Bodies beyond the outline | room.utilization as placed (front, back) |
+| --- | --- | --- | --- | --- | --- |
+| nrfmicro | 207 % | U4, 16.5 x 29.2 mm, 88 %, held | 2 mm2, 0 % | 0 mm2, 0 % | 701 %, 0 % |
+| irtoy | 119 % | J1, 12.3 x 26.4 mm, 36 %, held | 0 mm2, 0 % | 267 mm2, 29 % | 68 %, 0 % |
+| otterpill | 134 % | J3, 3.6 x 39.1 mm, 19 %, held | 4 mm2, 1 % | 115 mm2, 15 % | 98 %, 1 % |
+| diybms | 82 % | LCD1, 85.1 x 47.2 mm, 38 %, held | 0 mm2, 0 % | 31 mm2, 0 % | 21 %, 0 % |
+| upduino | 117 % | J2, 2.3 x 62.0 mm, 11 %, held | 202 mm2, 15 % | 1 mm2, 0 % | 80 %, 23 % |
+| xesc | 136 % | U4, 13.4 x 13.4 mm, 13 % | 618 mm2, 43 % | 2 mm2, 0 % | 56 %, 62 % |
+| bp6 | 124 % | LCD201, 34.9 x 49.1 mm, 47 %, held, on the back | 1829 mm2, 51 % | 15 mm2, 0 % | 64 %, 9 % |
+| duel | 23 % | U3, 15.5 x 11.8 mm, 4 % | 0 mm2, 0 % | 591 mm2, 14 % | 14 %, 0 % |
+| 1337 | 86 % | MX3, 17.5 x 14.2 mm, 7 %, held | 805 mm2, 21 % | 0 mm2, 0 % | 54 %, 24 % |
+| cabletester | 57 % | U1, 28.0 x 22.1 mm, 18 %, held | 0 mm2, 0 % | 21 mm2, 1 % | 13 %, 0 % |
+| spelltome | 13 % | U1, 19.3 x 21.0 mm, 6 %, held, on the back | 406 mm2, 6 % | 8 mm2, 0 % | 6 %, 0 % |
+| urchin | 78 % | REF_PUCK_R, 41.1 x 41.1 mm, 11 %, held, on the back | 1000 mm2, 6 % | 0 mm2, 0 % | 2 %, 28 % |
+| eternal | 52 % | STAB1, 27.8 x 18.8 mm, 3 %, held | 55 mm2, 0 % | 0 mm2, 0 % | 24 %, 0 % |
+| openfc | 129 % | Card1, 16.7 x 15.8 mm, 21 %, held, on the back | 363 mm2, 30 % | 0 mm2, 0 % | 45 %, 65 % |
+
+(RP2350 Duel's board is unfinished, its parts parked outside the
+outline. xESC2's and OpenFC's fuller side is the back.)
+
+So the model of a part is wrong in one place and the start from a
+schematic lacks three decisions the designer made:
+
+1. **A footprint that frames the board is taken as a body** (nrfmicro:
+   `pro_micro`, the board's own two pin rows, 482 of 549 mm2). Fixed
+   below.
+2. **Sides.** A schematic import puts every part on the front. The
+   designers of four of the eight trial boards did not: Bus Pirate 6 has
+   its display (34.9 x 49.1 mm on twelve pads, 47 % of the outline) alone
+   on the back, xESC2 has 60 % of the outline in bodies on the back,
+   UPduino 15 %. "The designer built it on one side at 123 %" is not what
+   the board says: by the tool's measure the designer's front is at 64 %
+   (Bus Pirate 6), 56 % and 62 % (xESC2's two sides), 80 % (UPduino).
+3. **Bodies over the edge.** irtoy's plank connector and its two IR LEDs
+   lie with 267 mm2 (29 % of the outline) outside the board, OtterPill's
+   USB-C receptacle and battery connector with 115 mm2 (15 %). As movable
+   parts without an `overhang` they count, and are placed, wholly on the
+   board.
+4. **The spacing.** The room counts every body with 0.5 mm around it:
+   1.31 to 1.44 times the bodies' area on the six dense boards (nrfmicro,
+   irtoy, OtterPill, UPduino, xESC2, Bus Pirate 6), 1.18 over all
+   fourteen (key switches and connectors weigh little). The edge band of
+   0.5 mm takes another 5 to 10 % of a board under 15 cm2.
+
+What is left of "the designer's board is over 100 %" once the frame, the
+sides and the overhangs are as the designer has them is the column
+"room.utilization as placed": 56 to 98 %, over the tool's 70 % on
+UPduino (80 %) and OtterPill (98 %, its 48-pin QFN at 45 degrees, which
+the model counts by its bounding box).
+
+Not found: silkscreen or fabrication outlines counted as body (the body
+is the courtyard and the pads), through-hole parts blocking both sides
+with their bodies (the far side has their holes and pads only:
+`far_boxes_mm2` in the report).
+
+### The gaps designers keep
+
+The gap from each movable part's body (courtyard and pads) to the nearest
+other body on its side, parts at quarter turns, pooled over the fourteen
+boards. "chip": two pads and at most 12 mm2 (0402 to 1206 by their
+courtyards); "ic": eight pads or more.
+
+| Pair | Pairs | Overlap | Closer than the copper clearance | Clearance to 0.5 mm | 0.5 mm and more | p10 | p25 | Median | p75 | p90 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| chip, chip | 273 | 14 % | 33 % | 38 % | 14 % | -0.09 | 0.06 | 0.19 | 0.34 | 0.54 |
+| chip, ic | 93 | 23 % | 31 % | 27 % | 19 % | -0.21 | 0.04 | 0.13 | 0.42 | 0.96 |
+| chip, other | 193 | 22 % | 30 % | 31 % | 17 % | -0.31 | 0.02 | 0.18 | 0.35 | 0.72 |
+| ic, ic | 19 | 0 % | 11 % | 26 % | 63 % | 0.15 | 0.16 | 0.68 | 1.83 | 2.87 |
+| ic, other | 35 | 37 % | 17 % | 14 % | 31 % | -0.84 | -0.36 | 0.05 | 1.53 | 10.96 |
+| other, other | 112 | 31 % | 32 % | 13 % | 23 % | -0.34 | -0.06 | 0.04 | 0.35 | 3.45 |
+
+The placer's levels ask 0.5 mm between bodies at the first four
+(`tuning.spacing_mm`), the largest copper clearance (0.09 to 0.2 mm on
+these boards; diyBMS 0.5) at the next ones, and let courtyards touch only
+at the last (KiCad's legality). Between two chips the designers' median
+is 0.19 mm: 14 % of the pairs keep the 0.5 mm, 47 % are closer than the
+copper clearance or overlap. The overlaps are boards whose projects do
+not check courtyards (UPduino 31 of 44 chip pairs, OtterPill, OpenFC) and
+chips at an IC's pads (the chip-ic row: a capacitor's courtyard inside
+the IC's).
+
+`legality-kicad-board` on the same boards says the same from the
+levels' side: the designers' placements of Bus Pirate 6 and diyBMS are
+legal in full only at the last level (0 of 212 and 0 of 79 parts
+illegal there; 96 and 54 at the level before, courtyards a clearance
+apart), irtoy 4 of 32, xESC2 11 of 105, OtterPill 5 of 37, nrfmicro 3
+of 20.
+
+The ladder reaches that level, so the spacing is no bar to placing at
+the designer's density; it is where the count "N % full" comes from, and
+the tool's own outline.
+
+### The tool's own outline
+
+An outline the tool sizes (`"outline": {}`) is `area_factor` times the
+bodies' area with spacing: 2 on two layers and 1.5 on more, the medians
+of 616 open-source boards (1.9 and 1.4; docs/constraints.md). The
+trial's boards are denser than the median board: the same quotient on
+the designers' outlines is 0.48 (nrfmicro, the frame counted), 0.75
+(OtterPill), 0.73 (xESC2), 0.81 (Bus Pirate 6), 0.84 (irtoy), 0.85
+(UPduino), 1.22 (diyBMS). The ratio of the two is the trial's "1.6 to
+3.4 times the designer's area" board by board (diyBMS 2 / 1.22 = 1.6,
+irtoy 2 / 0.84 = 2.4 against 2.2 measured, OtterPill 2.7 against 2.5,
+xESC2 2.1 against 2.0, Bus Pirate 6 1.9 against 1.8): the gap on the
+schematic path is the sizing rule, not the placer's packing.
+
+STEP3
+
+## What changed
+
+All in the lowering and the level walk; no setting, nothing in the agent
+contract.
+
+1. **Pin rows that frame the board's parts block with their pads**
+   (`lower/perimeter.rs::frames_parts`). A footprint without a courtyard
+   whose pads stand in rows gets a body over its pads' box
+   (`solid_pin_rows`). Not where that box covers at least half of the
+   outline's box and leaves less area beside it than the bodies of the
+   other footprints on its side take: then the rows are the board's own
+   or the carrier its parts stand in, they block with their pads and
+   holes, parts with holes may stand between them (no courtyard says
+   otherwise: KiCad has no `pth_inside_courtyard` to report), and they
+   have no courtless body that keeps other courtless parts out. nrfmicro:
+   `pro_micro` 482 mm2 on a board of 549, the other front parts' bodies
+   419 mm2. An intrinsic sign was looked for and not used: both this
+   footprint and trial 5's helios module are `exclude_from_bom`, but of
+   the 84 courtless footprints of six pads and more with that attribute
+   in the benchmark's boards two are reflowed Xiao modules, bodies that
+   are there (`bomscan.py`). `hollow` in constraints.json is as it was.
+2. **A movable footprint's rule area blocks on its own side**
+   (`lower/obstacles.rs::add_footprint_rule_areas`, `keep_on_own_side`).
+   The area was an obstacle for a held footprint and a far-side box for
+   a movable one; on the movable footprint's own side nothing. Now the
+   part blocks there with its body's box and the area's (`hollow`; the
+   body is the box around both), in the footprint's own frame, so it
+   goes where the part goes and turns with it. An area that forbids pads
+   only keeps other parts' pads out (`hole_rings`). A part that reaches
+   over an edge with its area (`overhang`) is left as it was: the area
+   is outside the board.
+3. **A level at which a part fits the outline at no angle is skipped**
+   (`pcb-placer/src/lib.rs::misfit`, in `walk_levels` and
+   `first_fitting_level`), as a level is whose bodies need more area
+   than a side has. The margin is the level's: the edge margin, less the
+   copper's inset from the level on that lets bodies near the edge, none
+   at KiCad's legality; parts held at an edge or reaching over one are
+   left out. The room's limit ("J2 is 3.5 x 62.0 mm", and the outline it
+   suggests) counts the inset the same way.
+4. **The side choice has a second start, the largest parts first**
+   (`place/side_assign.rs::grow_largest`). The choice grows the back's
+   set by the fewest spanning nets; a part that alone is most of the
+   area wanted and has a handful of nets (a display) is passed by until
+   it no longer fits the area, and every small part goes instead. Both
+   starts are refined as before and the one with fewer nets on both
+   sides stands, where it moves at least as much area or comes within
+   the refinement's slack of the area wanted.
+SIDE4
+
+`pcb-maker area-kicad-board` is the measurement, a research command
+(docs/agents/other-commands.md).
+
+## Evidence
+
+EVIDENCE
+
+## Not verified, and left
+
+LEFT

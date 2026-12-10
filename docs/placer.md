@@ -226,9 +226,10 @@ change the board before it is lowered.
   board's own rows or the carrier its parts stand in, and block with
   their pads and holes, parts with holes between them too (nrfmicro's
   `pro_micro`, two rows of twelve holes on a board of 18.1 x 33.3 mm
-  with every other part between them; OpenESC's `4in1ESC` around some
-  200 footprints). A body that is real leaves the other parts room, so
-  a socket on a board that has it stays a body. On an outline the tool
+  with every other part between them). A body that is real leaves the
+  other parts room, so a socket on a board that has it stays a body
+  (the rule changes no footprint of the benchmark's 109 designer
+  boards). On an outline the tool
   sizes the rows are a body still: the size comes from the bodies. A
   footprint of pads only that frames other parts on a board with room
   beside it (a carrier's outline) is declared with `hollow` in
