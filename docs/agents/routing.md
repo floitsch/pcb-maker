@@ -504,7 +504,8 @@ pcb-maker route-kicad-board <project-dir> <board-id> <out-dir> auto
 - `--strip` (router config `"existing_tracks": "strip"`) removes the
   board's tracks, arcs and vias first: the board is routed from nothing.
   Copper zones stay either way. `layout-kicad-board` always strips (it
-  moves the parts).
+  moves the parts), and leaves out a zone its moves left without a pad
+  of the zone's net ([agents.md](../agents.md)).
 
 ## Compare explicit copper pour policies
 

@@ -106,7 +106,7 @@ pub(super) fn place(ctx: &LayoutContext, ledger: &mut WorkLedger) -> Result<Plac
             placement
                 .constraints
                 .iter()
-                .filter(|status| !status.requirement_satisfied())
+                .filter(|status| status.binding_miss())
                 .count()
                 + placement.unplaced.len()
                 + placement.illegal.len()
