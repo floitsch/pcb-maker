@@ -255,6 +255,7 @@ pub fn pair_row_statuses(
                 }
             };
             crate::placement_constraints::KiCadConstraintStatus {
+                advisory: false,
                 kind: "pair_row".into(),
                 part: references[row.first].clone(),
                 other: Some(references[row.other].clone()),

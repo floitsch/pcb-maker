@@ -101,6 +101,7 @@ impl Confirmed {
                     })
                     .count();
                 KiCadConstraintStatus {
+                    advisory: false,
                     kind: "sub_board".into(),
                     part: references[part].clone(),
                     other: Some(format!("piece {}", piece + 1)),

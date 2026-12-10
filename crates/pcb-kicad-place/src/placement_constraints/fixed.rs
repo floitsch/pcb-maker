@@ -229,6 +229,40 @@ pub(super) fn fix_pinned_and_fixed(
     Ok(())
 }
 
+/// The `edge` entries about a part that stays where it is (`fixed`, a
+/// `place` with `x` and `y`, the placer's own holds) and is not at that
+/// edge there: no placement can keep both, and the part does not move, so
+/// the placer would search its whole budget (and larger outlines) for a
+/// place the entry itself rules out, and report the part as without one
+/// (trial of 2026-12-10, UPduino's J1: 15 minutes). Said before the run,
+/// each with its entry.
+pub(super) fn edges_held_parts_miss(
+    problem: &core::Problem,
+    parts: &Parts,
+    entries: &[KiCadEdgeConstraint],
+) -> Result<Vec<String>, String> {
+    let mut used = BTreeMap::new();
+    let mut missed = Vec::new();
+    for entry in entries {
+        let index = parts.instance(&entry.part, entry.uuid.as_deref(), &mut used)?;
+        if !problem.components[index].fixed {
+            continue;
+        }
+        let violation = core::constraints::hard_violation(problem, index, problem.poses[index]);
+        if violation <= 1.0e-6 {
+            continue;
+        }
+        let reach = entry.max_mm.unwrap_or(if entry.flush { 0.0 } else { 1.0 });
+        missed.push(format!(
+            "edge entry for {part} ({edge}, within {reach} mm{overhang}) cannot be kept: {part} is held where the board has it (fixed, or a place with x and y) and misses the entry there by {violation:.2} mm. Drop the edge entry (a held part needs none: it does not move), or drop the hold and the placer puts {part} at the edge",
+            part = entry.part,
+            edge = entry.edge,
+            overhang = if entry.overhang.is_some() { ", overhang" } else { "" },
+        ));
+    }
+    Ok(missed)
+}
+
 /// Refuses the constraints no placement can keep, all of them at once:
 /// those collected (`cannot`), then a row's or an edge's parts the outline
 /// cannot hold; and notes the room the board would need.

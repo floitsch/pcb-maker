@@ -284,7 +284,7 @@ fn offered_placement(
 fn missed_constraints(lowered: &LoweredPlacement, poses: &[placer::Pose]) -> Vec<String> {
     report::constraints_at(lowered, poses, None)
         .into_iter()
-        .filter(|status| !status.requirement_satisfied())
+        .filter(|status| status.binding_miss())
         .map(|status| format!("{} {}", status.kind, status.part))
         .collect()
 }

@@ -11,15 +11,20 @@ use super::*;
 pub(super) struct WrittenPoses {
     pub footprints: Vec<KiCadPlacedFootprint>,
     pub uuids: Vec<Option<String>>,
+    /// The input's zones left out: the placement moved every pad of
+    /// their net away from them (`stale_pours`).
+    pub dropped_pours: Vec<stale_pours::KiCadDroppedPour>,
 }
 
 /// Writes `placement`'s poses into the board's footprints, and drops the
-/// board's tracks and vias.
+/// board's tracks and vias, and the zones the moves left without a pad of
+/// their net (`stale_pours`).
 pub(super) fn write_poses(
     pcb: &mut Expr,
     lowered: &LoweredPlacement,
     placement: &core::Placement,
 ) -> Result<WrittenPoses, String> {
+    let pads_before = stale_pours::BoardPads::of(pcb)?;
     let Expr::List(items) = pcb else {
         return Err("PCB root is not a list".into());
     };
@@ -48,7 +53,12 @@ pub(super) fn write_poses(
             at,
         });
     }
-    Ok(WrittenPoses { footprints, uuids })
+    let dropped_pours = stale_pours::drop_stale_pours(pcb, &pads_before)?;
+    Ok(WrittenPoses {
+        footprints,
+        uuids,
+        dropped_pours,
+    })
 }
 
 /// The written board must put every pad where the placer believed it is.

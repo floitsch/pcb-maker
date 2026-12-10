@@ -497,8 +497,38 @@ fn note_placement_constraints(
     let mut body_pin_misses = 0;
     let mut refinable = Vec::new();
     let mut geometry_misses = Vec::new();
+    // An advisory entry's miss (`"advisory": true`, the starter
+    // template's decoupling entries) is reported and does not decide the
+    // verdict: the measured distance and the limit, as a binding one's.
+    facts.advisory_missed = constraints
+        .iter()
+        .filter(|status| status.advisory && !status.requirement_satisfied())
+        .map(|status| {
+            if let Some(near) = &status.body_near_pin {
+                format!(
+                    "near {} body to {} ({:.3} mm, limit {} mm)",
+                    status.part, near.pin_of, near.distance_mm, near.max_mm
+                )
+            } else if let Some(near) = status.pad_near.as_ref()
+                && let Some(limit) = near.max_mm
+            {
+                format!(
+                    "near {}:{} to {} ({:.3} mm, limit {} mm)",
+                    status.part, near.pad, near.pin_of, near.distance_mm, limit
+                )
+            } else {
+                format!(
+                    "near {} {} ({:.2} mm over)",
+                    status.part,
+                    status.other.as_deref().unwrap_or(""),
+                    status.violation_mm
+                )
+            }
+        })
+        .collect();
     facts.constraints_missed = constraints
         .iter()
+        .filter(|status| !status.advisory)
         .filter_map(|status| {
             if let Some(geometry) = &status.near_geometry {
                 let source = geometry.pad.as_deref().map_or_else(
@@ -4136,6 +4166,31 @@ mod tests {
             spelled("/tmp/out/repair result-filled-drc.json"),
             spelled("/tmp/out/repair result-filled")
         )));
+    }
+
+    /// The template's decoupling entries (trial of 2026-12-10, xESC:
+    /// `near C40 body to U4:48 (5.065000 mm, limit 5 mm)` alone made a
+    /// routed, clean board incomplete).
+    #[test]
+    fn an_advisory_near_miss_is_listed_apart_and_is_no_missed_constraint() {
+        let statuses =
+            serde_json::from_value::<Vec<pcb_kicad::KiCadConstraintStatus>>(serde_json::json!([
+                {"kind":"near","part":"C40","other":"U4","satisfied":false,"violation_mm":0.065,
+                 "distance_mm":5.065,"advisory":true,
+                 "body_near_pin":{"pin_of":"U4:48","distance_mm":5.065,"max_mm":5.0}},
+                {"kind":"near","part":"C41","other":"U4","satisfied":true,"violation_mm":0.0,
+                 "advisory":true},
+                {"kind":"near","part":"C5","other":"U1","satisfied":false,"violation_mm":0.19}
+            ]))
+            .unwrap();
+        let mut facts = KiCadRunFacts::new("layout-kicad-board");
+        note_placement_constraints(&mut facts, &statuses, false);
+        assert_eq!(
+            facts.advisory_missed,
+            ["near C40 body to U4:48 (5.065 mm, limit 5 mm)"]
+        );
+        assert_eq!(facts.constraints_missed, ["near C5 U1 (0.19 mm)"]);
+        assert_eq!(facts.body_near_pin_misses, 0);
     }
 
     #[test]

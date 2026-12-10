@@ -856,6 +856,18 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         },
         "move_all: every part is placed anew, wherever it starts (remove it to keep the parts that look deliberately placed).".into(),
     ];
+    // A locked part of a placed board stays where it is (`move_all` does
+    // not move it), unless an entry names it: an entry would free it and
+    // ask for a place the board's own does not give (trial of 2026-12-10:
+    // UPduino's locked J1, 2.1 mm from the edge, got a flush edge entry
+    // and no legal place after 15 minutes). So it gets none.
+    let locked: BTreeSet<&str> = parts
+        .iter()
+        .zip(&footprints)
+        .filter(|(_, footprint)| has_placement && footprint_locked(footprint))
+        .map(|(part, _)| part.reference.as_str())
+        .collect();
+    let mut locked_left = BTreeSet::new();
     // Plug-in connectors: edge candidates.
     let mut edges = Vec::new();
     let mut other_connectors = Vec::new();
@@ -869,6 +881,10 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
             if matches!(prefix(&part.reference), "J" | "P" | "CN" | "CON" | "USB") {
                 other_connectors.push(part.reference.clone());
             }
+            continue;
+        }
+        if locked.contains(part.reference.as_str()) {
+            locked_left.insert(part.reference.clone());
             continue;
         }
         let mouth = crate::footprint_bodies::connector_mouth(footprint)?;
@@ -926,6 +942,10 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         let Some((direction, from_zone)) = antenna_direction(footprint, part.at)? else {
             continue;
         };
+        if locked.contains(part.reference.as_str()) {
+            locked_left.insert(part.reference.clone());
+            continue;
+        }
         let facing = edge_of(direction);
         let turns = turns_to_edges(direction, part.at[2]);
         if from_zone {
@@ -979,6 +999,10 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
     let order = |part: &Part| parts.iter().position(|other| std::ptr::eq(other, part));
     entries.sort_by_key(|((part, _, _), _)| order(part));
     for ((part, net, center), supplies) in entries {
+        if locked.contains(part.reference.as_str()) {
+            locked_left.insert(part.reference.clone());
+            continue;
+        }
         let pins = &supplies[net];
         let pin = if has_placement {
             closest_supply_pin(pins, *center).map(|(pin, _)| pin.clone())
@@ -1032,14 +1056,21 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
             }
             _ => default,
         };
+        // Advisory: these are the tool's reading of the board (which pin,
+        // the designer's distance), not a requirement of the user. They
+        // steer the placement and are reported; a miss does not make a
+        // routed, clean board incomplete (trial of 2026-12-10: irtoy for
+        // two rounds, xESC and Bus Pirate 6 for good, each relaxed limit
+        // moving the miss to another capacitor).
         near.push(serde_json::json!({
             "part": part.reference,
             "pin_of": pin,
             "max_mm": max_mm,
+            "advisory": true,
         }));
     }
     if !near.is_empty() {
-        comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, body to pin: 1.5 mm (3 mm for 4.7 uF and more), or what the footprints can keep where that is more (a ball inside a grid array, a second capacitor at one pin). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail, whichever IC suits (1 mm of the nearest supply pin with the placer's decoupling_near), softer; the verdict's decoupling_at_pins says per IC how far they ended and which IC got none; written down, place-kicad-board checks them and the verdict reports a miss. More capacitors than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
+        comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, body to pin: 1.5 mm (3 mm for 4.7 uF and more), or what the footprints can keep where that is more (a ball inside a grid array, a second capacitor at one pin). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail, whichever IC suits (1 mm of the nearest supply pin with the placer's decoupling_near), softer; the verdict's decoupling_at_pins says per IC how far they ended and which IC got none; written down, place-kicad-board checks them and the verdict reports a miss. They are written \"advisory\": true: the placer works towards each, the verdict lists the misses (advisory_missed) and stays complete with them. Remove \"advisory\" from the entry of a capacitor that must be at its pin: a miss of that entry then makes the result incomplete (constraints_missed). More capacitors than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
     }
     if !near.is_empty() && !decoupling.skipped.is_empty() {
         comment.push(format!(
@@ -1051,6 +1082,12 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         comment.push(format!(
             "near: these lie farther from their pin on this board than that, so their max_mm is that distance rounded up to 0.5 mm, which the board's own placement keeps; tighten them where the design wants the capacitor closer: {}.",
             widened.join(", ")
+        ));
+    }
+    if !locked_left.is_empty() {
+        comment.push(format!(
+            "Locked on this board, so they stay where they are and get no entry (an entry for a locked part frees it to move): {}. To place one anew, unlock it in KiCad or write its entry here.",
+            locked_left.iter().cloned().collect::<Vec<_>>().join(", ")
         ));
     }
     let held: BTreeSet<String> = near
@@ -1660,8 +1697,8 @@ mod tests {
         assert_eq!(
             template["near"],
             serde_json::json!([
-                {"part": "C1", "pin_of": "U1:1", "max_mm": 4.0},
-                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0}
+                {"part": "C1", "pin_of": "U1:1", "max_mm": 4.0, "advisory": true},
+                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0, "advisory": true}
             ])
         );
         let comments = template["comment"].to_string();
@@ -1705,6 +1742,36 @@ mod tests {
         assert!(!supply_pin(None, None, "1", "SIG"));
     }
 
+    /// A locked part of a placed board gets no entry: it stays, and an
+    /// entry would free it (trial of 2026-12-10, UPduino's locked J1 with
+    /// a flush edge entry: no legal place after 15 minutes).
+    #[test]
+    fn a_locked_part_of_a_placed_board_gets_no_entry() {
+        let dir = std::env::temp_dir().join(format!("ux2-template-locked-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        board(&dir, true);
+        let path = dir.join("t.kicad_pcb");
+        let text = fs::read_to_string(&path).unwrap();
+        let lock = |text: &str, reference: &str| {
+            let property = format!("(property \"Reference\" \"{reference}\")");
+            assert!(text.contains(&property));
+            text.replace(&property, &format!("(locked yes) {property}"))
+        };
+        fs::write(&path, lock(&lock(&text, "J1"), "C1")).unwrap();
+        let template = constraints_template(&dir, "t").unwrap();
+        fs::remove_dir_all(&dir).ok();
+        assert!(template.get("edge").is_none(), "{template}");
+        assert_eq!(
+            template["near"],
+            serde_json::json!([{"part": "C2", "pin_of": "U1:2", "max_mm": 3.0, "advisory": true}])
+        );
+        let comments = template["comment"].to_string();
+        assert!(
+            comments.contains("Locked on this board, so they stay where they are and get no entry (an entry for a locked part frees it to move): C1, J1."),
+            "{comments}"
+        );
+    }
+
     #[test]
     fn the_template_names_the_connectors_and_the_decoupling_pairs() {
         let dir = std::env::temp_dir().join(format!("ux2-template-{}", std::process::id()));
@@ -1720,8 +1787,8 @@ mod tests {
         assert_eq!(
             template["near"],
             serde_json::json!([
-                {"part": "C1", "pin_of": "U1:1", "max_mm": 2.0},
-                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0}
+                {"part": "C1", "pin_of": "U1:1", "max_mm": 2.0, "advisory": true},
+                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0, "advisory": true}
             ])
         );
         let comments = template["comment"].to_string();

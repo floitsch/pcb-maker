@@ -31,7 +31,9 @@ separate steps below.
    (parts, pads, nets with their class, `REF:PAD` names for constraints; `classes` as a table
    with the custom rules' widths per layer, `custom_rules` with what the router keeps of each);
    `--constraints-template <file>`
-   writes a starter (the plug-in connectors' `edge`, the decoupling capacitors' `near`,
+   writes a starter (the plug-in connectors' `edge`, the decoupling capacitors' `near`
+   as `"advisory": true`: a miss is listed in the verdict's `advisory_missed` and does not make
+   the result incomplete; remove `"advisory"` from one that must hold,
    an RF module's antenna at an edge where its footprint draws the keepout, and for a bank of parts
    on two nets (bulk capacitors) the `row` to paste in a comment; read its comments).
 3. Say what the user wants in `<project-dir>/constraints.json` (below).

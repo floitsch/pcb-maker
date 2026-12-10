@@ -97,6 +97,7 @@ pub fn constraint_report_at(
             .zip(&constraints.relations[..authored])
             .enumerate()
         {
+            row.advisory = lowered.advisory_near.contains(&index);
             if lowered.authored_near.contains(&index)
                 && let Relation::Near {
                     part,
@@ -317,6 +318,40 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// An advisory entry is the same relation for the placer and a row
+    /// that says it was missed, and no binding miss.
+    #[test]
+    fn an_advisory_entry_steers_like_any_and_its_miss_does_not_bind() {
+        let entries = |advisory: bool| {
+            let mut entry = serde_json::json!({"part":"C1","pin_of":"U1:3","max_mm":1.5});
+            if advisory {
+                entry["advisory"] = true.into();
+            }
+            serde_json::json!([entry])
+        };
+        let binding = fixture(BOARD, entries(false), false);
+        let advisory = fixture(BOARD, entries(true), false);
+        assert_eq!(
+            binding.problem.constraints.relations,
+            advisory.problem.constraints.relations
+        );
+        let row = |placement: &LoweredPlacement| {
+            constraint_report_at(placement, &placement.problem.poses, None)
+                .into_iter()
+                .find(|row| row.kind == "near")
+                .unwrap()
+        };
+        let (binding, advisory) = (row(&binding), row(&advisory));
+        assert!(!binding.advisory && !binding.satisfied && binding.binding_miss());
+        assert!(advisory.advisory && !advisory.satisfied && !advisory.binding_miss());
+        assert_eq!(advisory.violation_mm, binding.violation_mm);
+        assert_eq!(advisory.body_near_pin.unwrap().pin_of, "U1:3");
+        assert_eq!(
+            serde_json::to_value(&binding).unwrap().get("advisory"),
+            None
+        );
     }
 
     fn request(body: f64, pad: f64) -> serde_json::Value {

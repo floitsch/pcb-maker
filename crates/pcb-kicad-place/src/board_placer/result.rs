@@ -366,6 +366,11 @@ impl KiCadSizedOutline {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct KiCadBoardPlacerResult {
+    /// The input's copper zones left out of the placed board: the
+    /// placement moved every pad of their net away from them
+    /// (`place/stale_pours.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped_pours: Vec<super::place::KiCadDroppedPour>,
     /// Initial pose offered to one seed. The reported final pose may differ.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal_anchor_seed: Option<KiCadSignalAnchorSeed>,

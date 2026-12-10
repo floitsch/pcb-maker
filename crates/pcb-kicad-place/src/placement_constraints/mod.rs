@@ -58,8 +58,8 @@ pub use board_outline::{KiCadOutlineConstraint, KiCadSettledOutline};
 pub use edge::KiCadEdgeConstraint;
 use edge::{apply_edges, edge};
 use fixed::{
-    apply_move_all, fix_pinned_and_fixed, free_constrained, free_parts_off_the_outline,
-    refuse_what_cannot_be_kept,
+    apply_move_all, edges_held_parts_miss, fix_pinned_and_fixed, free_constrained,
+    free_parts_off_the_outline, refuse_what_cannot_be_kept,
 };
 pub use held::{HELD_BOUNDING_BOXES, overlap_warning};
 pub(crate) use held::{
@@ -190,6 +190,11 @@ pub struct KiCadConstraintStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other: Option<String>,
     pub satisfied: bool,
+    /// The row of a `near` entry marked `"advisory": true`: kept or
+    /// missed as measured, but a miss does not decide the verdict
+    /// (`binding_miss`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub advisory: bool,
     pub violation_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_mm: Option<f64>,
@@ -252,6 +257,14 @@ pub struct KiCadPadNearStatus {
 }
 
 impl KiCadConstraintStatus {
+    /// Whether the row is a requirement the placement missed: what makes
+    /// a result incomplete and what a continued board may not keep a
+    /// pose against. An advisory entry's miss is not one; the placement
+    /// search still works on it (`requirement_satisfied`).
+    pub fn binding_miss(&self) -> bool {
+        !self.advisory && !self.requirement_satisfied()
+    }
+
     pub fn requirement_satisfied(&self) -> bool {
         self.pad_near
             .as_ref()
@@ -389,6 +402,7 @@ pub(crate) fn apply_constraints(
         &constraints.fixed,
         configured_fixed,
     )?;
+    cannot.extend(edges_held_parts_miss(problem, &parts, &constraints.edge)?);
     refuse_what_cannot_be_kept(problem, references, constraints, &user_rows, cannot)?;
     // The sides `apply_sides` flipped the parts to, reported as kept
     // constraints.
@@ -434,6 +448,7 @@ pub fn constraint_report(
             body_near_pin: None,
             near_geometry: None,
             detail: None,
+            advisory: false,
         })
         .chain(report_module_envelopes(problem, poses, references))
         .collect()

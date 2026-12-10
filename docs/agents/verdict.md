@@ -122,8 +122,12 @@ graphics, whose geometry and nets no placement or route changes: a
 mounting hole's ring of overlapping pads) is the reference's. **Without
 a reference** (a layout from a schematic: there is no designer's board)
 such a finding is the footprint's own and does not count either
-(`footprint_findings`), except a short (`shorting_items`: the
-schematic's nets on its pads, which stays judged): a library footprint
+(`footprint_findings`), except a short between two of its pads
+(`shorting_items`: the schematic's nets on its pads, which stays judged;
+a short between a pad and the footprint's own copper graphic without a
+net is the footprint's and does not count: a bridged solder jumper's or a
+net tie's strip over its pads, which KiCad reports against each pad where
+the footprint does not declare `net_tie_pad_groups`): a library footprint
 whose pads lie closer to its own holes than the project's rule (GND pads 0.19 mm from their locating
 holes against a 0.25 mm hole clearance) would otherwise fail every layout and refuse
 the fab release. `next_actions` names them and the exact custom rule
@@ -318,6 +322,18 @@ Use `erc.json` to inspect the schematic finding. The summary's
 `schematic_parity_checked` is true after a native parity check or an exact
 verification cache match for such a check. Board-only verification leaves
 it false and applies the existing completion policy.
+
+**A board from KiCad 6 or 7 with automatic net names.** Those versions
+named a net without a label after a pad (`Net-(C3-Pad1)`); KiCad 8 and
+later name it after a pin (`Net-(U3-BST)`), so KiCad's parity check
+reports every pad of such a net as a `net_conflict` on a board that
+joins exactly the schematic's pads. The verdict compares these nets by
+their pads: a board net and a schematic net that both carry a generated
+name and join the same pads are one net, listed in
+`renamed_automatic_nets` and not counted. A pad in another net, a net
+split or joined, and a written name that differs (`VBUS` against `+5V`)
+are differences and make the result `incomplete` as before
+([verdict-fields.md](verdict-fields.md)).
 
 The other commands exit 0 when done, 1 when their result is incomplete
 (`repair-kicad-silkscreen` with findings left, `import-kicad-netlist` with

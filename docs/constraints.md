@@ -82,7 +82,7 @@ downwards, so `top` is the smaller y.
 | `back`, `front` | These parts go on the bottom (top) side. A part on the other side is flipped as KiCad flips it (mirrored, layers swapped) before placement. A locked part retains its origin unless another placement constraint moves it. Assigning its current face preserves the full locked pose. A part named in both is an error. | hard |
 | `hollow` | Only these parts' pads (and holes) block other parts; the rest of their courtyard may hold parts: a shield's outline around its headers, a module mounted above parts. Parts with holes (through-hole parts, mounting holes) still stay out of the courtyard, as KiCad's DRC forbids holes inside one; where the courtyard is drawn as several separate shapes (a Raspberry Pi outline marking only its connectors), only those shapes. KiCad's DRC will report the courtyard overlap it allows. Usually fixed as well. | hard |
 | `module_nonoverlap` | The mounted outlines of the listed modules must clear each other when mounted on the same face. Each must have a unique reference and a closed convex footprint contour on the specified graphics layer. See [Mounted module outlines](#mounted-module-outlines). | hard |
-| `near` | The gap between the part's body and another part's body (`part_of`) or a pad (`pin_of`, `REF:PAD`) is at most `max_mm`. Set `pad` to a pad number on `part` alongside `pin_of` to measure the straight-line distance between the two pad centres. With both pad identities, `minimize: true` requests the smallest feasible distance the placer can find. Each named pad must have one centre. | soft |
+| `near` | The gap between the part's body and another part's body (`part_of`) or a pad (`pin_of`, `REF:PAD`) is at most `max_mm`. Set `pad` to a pad number on `part` alongside `pin_of` to measure the straight-line distance between the two pad centres. With both pad identities, `minimize: true` requests the smallest feasible distance the placer can find. Each named pad must have one centre. With `"advisory": true` the entry is a wish: the placer works towards it like any other and its row says whether it was kept, but a miss does not make the result incomplete ([Advisory entries](#advisory-entries)). | soft |
 | `group` | The parts (references or globs) stay together: each body within `max_mm` of the central part's body, `around` (default: the largest member). Reported as one `near` per member. | soft |
 | `row` | The parts (in the order given; a glob's parts in natural order, D2 before D10) lie in a line along the board's `axis` (`x`, default, or `y`), `pitch_mm` apart, turned alike. With `columns`, the parts fill a grid line by line (a keyboard's switches), the lines `row_pitch_mm` apart (default `pitch_mm`). The row is placed as one part: it moves and turns (by half turns) as a whole. Its parts keep, within the row, the angle they have on the board; for parts that stand a quarter turn from the row's line (vertical jacks down a narrow board) give the row the other axis and its first part a `rotation` a quarter turn from its angle: trial 6's eight jacks (12 x 18.2 mm) down a 110 mm eurorack board at 13.79 mm were `"axis": "x"` with `"rotation": [{"part": "J11", "angle": 90}]`, the parts given J11 first (with `"axis": "y"` the row was 114.7 mm long and refused); the refusal says so where the turned parts fit (since 2026-11-04). The row runs from its first part along the axis in that part's frame: `x` turned 90 degrees runs up the board (towards smaller y), 270 down, so a placed first part goes at the end the row leaves from; a `place` that sends the row off the board is refused (since 2026-11-04; trial 6's J4 placed at the top, turned 90, had its seven jacks 96 mm beyond the outline). Other constraints name its first part only, and then hold the whole row (`"below": "SW1"` is below the grid); naming another part of a row is an error. The exception: `near`'s `part_of` and `pin_of` may name any part of a row (a keyboard's diode at its switch), measured to that part's place in the row and reported against it. A pitch at which two members' pads meet, or pads of two nets come closer than the copper clearance (every member takes the first part's angle, so two lines of a bank face each other with opposite nets), is refused before the run with the pitch needed along the board's axis and the setting it is: `pitch_mm` for neighbours in a line, `row_pitch_mm` for two lines of a grid (since 2026-11-08; trial 8's bank of capacitors was told "pitch_mm" with the parts' size in their own frame while its lines were too close, and a row whose lines cleared by 0.1 mm left 16 clearance findings). `describe-kicad-board --constraints-template` writes the row for a bank of parts on two nets, with the pitches from their pads, in a `bank:` comment ([agents/board.md](agents/board.md#look-at-the-board)). | hard |
 | `apart` | Every body of `parts` stays at least `min_mm` from every body of `from` (references or globs): a temperature sensor away from the regulator, an audio input away from the switcher. Reported per pair. | soft |
@@ -91,6 +91,12 @@ downwards, so `top` is the smaller y.
 A part named by any constraint may move even where a default rule would fix
 it (a connector at the edge, a part hanging over the outline), unless `fixed`
 names it.
+That holds for a locked part too: `move_all` leaves it where it is, an
+`edge`, `place`, `near` or other entry about it moves it (the starter
+template therefore writes none for a locked part). An `edge` entry about a
+part that stays where it is (`fixed`, a `place` with `x` and `y`) and is
+not at that edge there is refused before the run (exit 2), the entry
+named with how far the part misses it: no placement can keep both.
 
 **Hard** constraints are part of legality. Every placement stage keeps them:
 global placement, annealing, legalization, refinement and the router-driven
@@ -102,6 +108,43 @@ force in global placement. A repair pass then searches around every violated
 relation, and router nudges may not make a violated one worse. When the
 geometry makes a soft constraint impossible, the placement comes as close as
 it can, and the report says by how much it misses.
+
+### Advisory entries
+
+A soft constraint you write is binding: the placement comes as close as
+it can, and a miss makes the result `incomplete` (`constraints_missed` in
+the verdict, exit 1). That is right for what the design requires, and
+wrong for what the tool only reads off the board. The starter template
+(`describe-kicad-board --constraints-template`) writes one `near` entry
+per decoupling capacitor, at the supply pin it sits closest to and at
+1.5 mm or the designer's own distance: on three of eight unseen boards a
+routed, DRC-clean layout was `incomplete` for one such entry missed by
+0.07 to 0.4 mm, and raising that limit moved the miss to another
+capacitor (trial of 2026-12-10).
+
+So a `near` entry can say that it is a wish:
+
+```json
+"near": [{"part": "C5", "pin_of": "U4:8", "max_mm": 3, "advisory": true}]
+```
+
+- The placer treats it exactly as it treats the same entry without the
+  key: the same pull, the same repair passes, the same placement.
+- Its row in `constraints[]` carries `"advisory": true` and says
+  `satisfied` and `violation_mm` as measured.
+- A miss is listed in the verdict's `advisory_missed` (the distance
+  reached and the limit) and in one `next_actions` entry; it is not in
+  `constraints_missed`, and the verdict is `complete` when nothing else
+  stands against it. `place-kicad-board` then says `every binding
+  constraint kept (N advisory near entries missed: advisory_missed)`.
+- A layout continued with `--reuse-routes` does not give up a part's
+  previous pose for an advisory entry it misses.
+
+The template writes every decoupling entry so. Remove `"advisory"` from
+the entry of a capacitor that must be at its pin (or write the entry
+yourself without it): it is then binding as every `near` was before the
+key existed. A `constraints.json` without the key reads as before;
+`advisory` is accepted on `near` entries only.
 
 ## Mounted module outlines
 
@@ -284,6 +327,7 @@ each decoupling capacitor's `near` to the closest supply pin of its IC
 (on a placed board; on a stacked one the IC the schematic draws it at,
 else the rail's pins in turn) at 1.5 mm or what the footprints can keep
 where that is more ([agents/board.md](agents/board.md#look-at-the-board)),
+each marked `"advisory": true` ([Advisory entries](#advisory-entries)),
 with the plug-in connectors as `edge` entries and an RF module whose
 footprint draws its antenna keepout as an `edge` entry with `overhang`
 (without a keepout, a comment with the rotations that turn its antenna

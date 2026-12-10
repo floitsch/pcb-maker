@@ -37,7 +37,11 @@ pub(super) fn placement_report(
         alternative_seed_metrics,
         alternative_exits,
     } = picked;
-    let WrittenPoses { footprints, uuids } = written;
+    let WrittenPoses {
+        footprints,
+        uuids,
+        dropped_pours,
+    } = written;
     let names = |indices: &[usize]| -> Vec<String> {
         indices
             .iter()
@@ -92,7 +96,9 @@ pub(super) fn placement_report(
         &held,
         &mut constraint_warnings,
     );
+    constraint_warnings.extend(super::stale_pours::warning(&dropped_pours));
     KiCadBoardPlacerResult {
+        dropped_pours,
         signal_anchor_seed: None,
         pad_objective_composition,
         sparse_legalization: placement.sparse_legalization.map(Into::into),

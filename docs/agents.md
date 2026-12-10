@@ -57,8 +57,14 @@ the project directory).
 Four things that surprise:
 
 - **`layout-kicad-board` always removes the board's tracks and vias** (it
-  moves the parts); copper zones stay. Only `route-kicad-board` keeps
-  existing copper, and only without `--strip`.
+  moves the parts); copper zones stay, but for a zone the moves left
+  without a pad of its net (the designer's pour of a motor phase under
+  its MOSFETs once they are elsewhere): it would fill as copper on no
+  pad, so it is left out of the result and named (`dropped_pours` in
+  `placed/board-placer.json`, a `next:` line; `add_pours` in the router
+  config draws a pour where the parts are now, `fixed` keeps the parts
+  and with them the designer's). Only `route-kicad-board` keeps existing
+  copper, and only without `--strip`.
 - **Say which parts stay.** Without `move_all` the placer keeps by default
   the parts that look deliberately placed (locked parts, parts without a
   net, parts at the edge) and moves the rest. With `"move_all": true`
@@ -151,7 +157,10 @@ honest result is the verdict with its open connections.
    `region`, a looser `edge` or `near` limit, fewer `fixed` parts.
 4. **Constraints missed** (`constraints_missed`, with the miss in mm).
    Relax the limit, or place the part yourself with `place` (`x`, `y`,
-   `angle`).
+   `angle`). The starter template's decoupling entries are not among
+   them: they are `"advisory": true`, a miss is listed in
+   `advisory_missed` and does not make the result incomplete
+   ([constraints.md](constraints.md#advisory-entries)).
 5. **Connections stay open** (`kicad_unconnected_items` above 0). First
    see which: `pcb-maker inspect-routing-run OUT --summary` prints the
    counts, the open nets, the parts with the most pads cut off and, per

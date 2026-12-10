@@ -85,6 +85,7 @@ stable ones are those an agent needs to decide what to do next:
 | `kicad_checked`, `kicad_unconnected_items`, `new_findings_strict` (a map from KiCad's finding type to a count) | stable |
 | `open_connections`, `unconnected_terminals` | stable |
 | `constraints_missed`, `unplaced` | stable |
+| `advisory_missed` (the advisory `near` entries missed; no reason for `incomplete`) | stable (new on 2026-12-10) |
 | `cut` | stable |
 | `next_actions` (a list of texts, in the order of importance) | stable as a list; the texts are not |
 | `outputs` (`board` and the other paths of the result) | stable |
@@ -116,7 +117,11 @@ version 1 files keep being read through 0.x.
 
 Whether a constraint is hard or soft ([../constraints.md](../constraints.md))
 is part of its meaning and stable. How close a soft constraint comes is
-not.
+not. `"advisory": true` on a `near` entry (new on 2026-12-10, stable) makes
+its miss a report and no reason for `incomplete`; a version 1 file
+without the key means what it meant, every `near` entry binding. The
+starter template writes its decoupling entries with the key, so a
+template of this release is refused by an older binary (an unknown key).
 
 ## Settings files (`layout.json`, the router config, the placer config)
 

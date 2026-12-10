@@ -57,7 +57,8 @@ pub use footprint_clearance::{KiCadFootprintClearance, KiCadFootprintClearancePa
 pub use invalid_padstack::KiCadInvalidPadstack;
 pub use parity::{
     KiCadFootprintFilterMismatch, KiCadMissingSchematicFootprint, KiCadMissingSchematicPad,
-    KiCadSchematicNetMismatch, KiCadSchematicPinConnection, KiCadSchematicPinEvidence,
+    KiCadRenamedNet, KiCadSchematicNetMismatch, KiCadSchematicPinConnection,
+    KiCadSchematicPinEvidence,
 };
 pub use retry::{KiCadFixedPadFinding, KiCadFixedPadItem, KiCadRetryGuidance};
 pub use via_cost::KiCadViaCostRetry;
@@ -175,6 +176,10 @@ pub struct DrcTally {
     /// The same findings one by one, with their items.
     pub findings: Vec<DrcFinding>,
     pub cosmetic: usize,
+    /// The cosmetic findings the project's severities rate an error, by
+    /// type (`isolated_copper` where a project says so): they do not
+    /// count either, and a line that gives KiCad's errors names them.
+    pub cosmetic_errors: BTreeMap<String, usize>,
     /// Warning-severity findings that are not cosmetic.
     pub warnings: usize,
     pub unconnected: usize,
@@ -195,6 +200,10 @@ pub struct DrcTally {
     pub missing_schematic_footprints: Vec<KiCadMissingSchematicFootprint>,
     pub missing_schematic_pads: Vec<KiCadMissingSchematicPad>,
     pub schematic_net_mismatches: Vec<KiCadSchematicNetMismatch>,
+    /// Automatic nets the board carries under an older KiCad's generated
+    /// name, over the same pads as the schematic's (`parity/renamed.rs`):
+    /// taken out of `schematic_net_mismatches`, they do not count.
+    pub renamed_nets: Vec<KiCadRenamedNet>,
     pub footprint_filter_mismatches: Vec<KiCadFootprintFilterMismatch>,
 }
 
@@ -249,6 +258,9 @@ pub fn tally_drc(report: &Value) -> DrcTally {
         }
         if is_cosmetic(kind) {
             tally.cosmetic += 1;
+            if finding["severity"].as_str() == Some("error") {
+                *tally.cosmetic_errors.entry(kind.to_string()).or_default() += 1;
+            }
             if kind == "isolated_copper" {
                 for item in finding["items"].as_array().into_iter().flatten() {
                     if let Some(layer) = item["description"]
@@ -676,12 +688,57 @@ pub fn footprint_own(finding: &DrcFinding) -> bool {
 /// library footprint whose pads lie closer to its own holes than the
 /// project's rule (the schematic trial's USB4105: GND pads 0.19 mm from
 /// its locating holes against 0.25 mm) fails every layout from a schematic
-/// otherwise, and no placement or route changes it; a short within one
-/// footprint is the schematic's nets on its pads, which stays judged.
+/// otherwise, and no placement or route changes it; a short between two
+/// pads of one footprint is the schematic's nets on its pads, which stays
+/// judged, but not one the footprint's own copper drawing makes
+/// (`footprint_bridge`).
 pub fn footprint_own_unreferenced(finding: &DrcFinding) -> bool {
     (finding.kind != "shorting_items" && footprint_own(finding))
+        || footprint_bridge(finding)
         || pad_own(finding)
         || footprint_shape_own(finding)
+}
+
+/// Whether a short is a footprint's own bridge: between a pad of the
+/// footprint and a copper graphic of the same footprint that has no net
+/// ("Polygon [<no net>] of SJ31 on F.Cu" against "Pad 1 [+3V3] of SJ31 on
+/// F.Cu"). A bridged solder jumper, a net tie and a shorting link are
+/// drawn so: a strip of copper in the footprint over two of its pads,
+/// which joins their nets on purpose until it is cut. Where the footprint
+/// declares the tie (`net_tie_pad_groups`) KiCad reports nothing; where it
+/// does not (a project's own jumper, an older library), KiCad reports the
+/// strip against each pad it touches, on the designer's board as on every
+/// layout, and no placement or route changes it (trial of 2026-12-10:
+/// UPduino's four bridged jumpers were six "new DRC errors" of a layout
+/// from the schematic). The strip has no net of its own to short; two pads
+/// of one footprint that touch each other on different nets have, and
+/// stay judged.
+pub fn footprint_bridge(finding: &DrcFinding) -> bool {
+    finding.kind == "shorting_items"
+        && footprint_own(finding)
+        && finding
+            .item_descriptions
+            .iter()
+            .all(|description| is_pad_item(description) || netless_graphic(description))
+        && finding
+            .item_descriptions
+            .iter()
+            .any(|description| netless_graphic(description))
+        && finding
+            .item_descriptions
+            .iter()
+            .any(|description| is_pad_item(description))
+}
+
+/// Whether an item of KiCad's report is a footprint's copper graphic
+/// without a net ("Polygon [<no net>] of SJ31 on F.Cu", "Rectangle [<no
+/// net>] of JP2 on B.Cu"): not a pad, a track, a via or a zone.
+fn netless_graphic(description: &str) -> bool {
+    !is_pad_item(description)
+        && description.contains(" [<no net>] of ")
+        && !["Track ", "Via ", "Zone ", "Blind/Buried Via ", "Micro Via "]
+            .iter()
+            .any(|prefix| description.starts_with(prefix))
 }
 
 /// Whether a finding is a footprint's own drawing on its one item, the
@@ -1689,6 +1746,10 @@ pub struct KiCadRunFacts {
     pub open_pad_concentration: Option<crate::KiCadOpenPadConcentration>,
     pub hot_spots: usize,
     pub constraints_missed: Vec<String>,
+    /// The advisory `near` entries the placement missed (the starter
+    /// template's decoupling entries): reported, and no reason for
+    /// `incomplete`.
+    pub advisory_missed: Vec<String>,
     pub strict_pad_near_misses: usize,
     pub body_near_pin_misses: usize,
     pub geometry_near_misses: Vec<String>,
@@ -2900,6 +2961,7 @@ impl KiCadRunFacts {
             open_pad_concentration: None,
             hot_spots: 0,
             constraints_missed: Vec::new(),
+            advisory_missed: Vec::new(),
             strict_pad_near_misses: 0,
             body_near_pin_misses: 0,
             geometry_near_misses: Vec::new(),
@@ -3121,6 +3183,10 @@ pub struct KiCadVerdict {
     pub missing_schematic_pads: Vec<KiCadMissingSchematicPad>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub schematic_net_mismatches: Vec<KiCadSchematicNetMismatch>,
+    /// The board's automatic nets that differ from the schematic's in
+    /// their generated name alone (the same pads): not a difference.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renamed_automatic_nets: Vec<KiCadRenamedNet>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub footprint_filter_mismatches: Vec<KiCadFootprintFilterMismatch>,
     /// Clearance violations the router's own exact check found.
@@ -3129,6 +3195,12 @@ pub struct KiCadVerdict {
     /// `new_findings` as `starved_thermal` too).
     pub starved_thermals: usize,
     pub constraints_missed: Vec<String>,
+    /// The `near` entries marked `"advisory": true` that the placement
+    /// missed, each with the distance reached and its limit. They steer
+    /// the placement and are reported here; they do not make the result
+    /// incomplete (`constraints_missed` holds the binding ones).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advisory_missed: Vec<String>,
     pub unplaced: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rear_placement_recovery: Option<crate::KiCadRearPlacementRecovery>,
@@ -3617,7 +3689,13 @@ fn decide_with_padstacks(
             _ => "",
         };
         let reason = if !facts.routes {
-            "complete: every part placed, every constraint kept".to_string()
+            match facts.advisory_missed.len() {
+                0 => "complete: every part placed, every constraint kept".to_string(),
+                missed => format!(
+                    "complete: every part placed, every binding constraint kept ({missed} advisory near {} missed: advisory_missed)",
+                    if missed == 1 { "entry" } else { "entries" }
+                ),
+            }
         } else if let Some(input) = facts
             .input_connectivity
             .as_ref()
@@ -4333,6 +4411,7 @@ fn next_actions(
         }
         actions.push(action);
     }
+    actions.extend(advisory_missed_note(&facts.advisory_missed));
     if facts.routes && status != KiCadRunStatus::Complete && !facts.unmodelled_rules.is_empty() {
         actions.push(unmodelled_rules_action(&facts.unmodelled_rules));
     }
@@ -6936,6 +7015,11 @@ pub(crate) fn judge_at(
             .as_ref()
             .map(|native| native.schematic_net_mismatches.clone())
             .unwrap_or_default(),
+        renamed_automatic_nets: facts
+            .native
+            .as_ref()
+            .map(|native| native.renamed_nets.clone())
+            .unwrap_or_default(),
         footprint_filter_mismatches: facts
             .native
             .as_ref()
@@ -6944,6 +7028,7 @@ pub(crate) fn judge_at(
         internal_violations: facts.internal_violations,
         starved_thermals: facts.starved_thermals,
         constraints_missed: facts.constraints_missed.clone(),
+        advisory_missed: facts.advisory_missed.clone(),
         unplaced: facts.unplaced.clone(),
         rear_placement_recovery: facts
             .rear_placement_recovery
@@ -7081,6 +7166,36 @@ pub fn error_verdict(
     verdict
 }
 
+/// The note for the advisory `near` entries a placement missed
+/// (`advisory_missed`): which, by how much, and that they do not decide
+/// the verdict. `None` where none was missed.
+pub(crate) fn advisory_missed_note(missed: &[String]) -> Option<String> {
+    if missed.is_empty() {
+        return None;
+    }
+    let shown = missed
+        .iter()
+        .take(6)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = missed.len().saturating_sub(6);
+    Some(format!(
+        "nothing to do: {} advisory near {} missed ({shown}{}): entries marked \"advisory\": true in constraints.json (the starter template's decoupling entries) steer the placement and do not decide the verdict. To require one, remove \"advisory\" from its entry; to see how each IC's capacitors ended, read decoupling_at_pins and the constraints[] rows (advisory_missed lists every one)",
+        missed.len(),
+        if missed.len() == 1 {
+            "entry was"
+        } else {
+            "entries were"
+        },
+        if more > 0 {
+            format!(", and {more} more")
+        } else {
+            String::new()
+        },
+    ))
+}
+
 /// The router's facts for a route's verdict (`directory`: the routed
 /// project, with KiCad's `drc.json`). When KiCad checked the board, its
 /// report must be there: a missing or unreadable one is an error (the
@@ -7174,6 +7289,7 @@ pub fn route_facts(
             && let Some(native) = &mut facts.native
         {
             native.footprint_filter_mismatches = parity::footprint_filter_matches(report, &board);
+            parity::set_aside_renamed_nets(native, &board);
             facts.class_clearance_warnings = class_clearance::collect(&board, report);
             facts.via_in_pad_retries = Some(via_in_pad::grouped_retries(
                 &board,
@@ -9340,6 +9456,39 @@ mod tests {
         .findings;
         assert!(!footprint_own(&outline[0]) && !footprint_own_unreferenced(&outline[0]));
         assert_eq!(unreferenced_apart(&outline[0], None), None);
+        // A bridged solder jumper's own strip against its pads (trial of
+        // 2026-12-10, UPduino's SJ31): the footprint's; two pads of one
+        // footprint shorting each other, a track on the strip and another
+        // footprint's pad on it are not.
+        let shorts = tally_drc(&report(vec![
+            between(
+                "shorting_items",
+                "Polygon [<no net>] of SJ31 on F.Cu",
+                "Pad 1 [+3V3] of SJ31 on F.Cu",
+            ),
+            between(
+                "shorting_items",
+                "Pad 1 [+3V3] of SJ31 on F.Cu",
+                "Pad 2 [GND] of SJ31 on F.Cu",
+            ),
+            between(
+                "shorting_items",
+                "Polygon [<no net>] of SJ31 on F.Cu",
+                "Track [GND] on F.Cu, length 1.0000 mm",
+            ),
+            between(
+                "shorting_items",
+                "Polygon [<no net>] of SJ31 on F.Cu",
+                "Pad 1 [+3V3] of R1 on F.Cu",
+            ),
+        ]))
+        .findings;
+        assert!(footprint_bridge(&shorts[0]));
+        assert_eq!(unreferenced_apart(&shorts[0], None), Some(Apart::Footprint));
+        for other in &shorts[1..] {
+            assert!(!footprint_bridge(other));
+            assert_eq!(unreferenced_apart(other, None), None);
+        }
         let capped: Vec<DrcFinding> = tally_drc(&report(
             (0..KICAD_FINDING_CAP)
                 .map(|index| finding("clearance", &[("z", index as f64, 40.0)]))
@@ -10305,6 +10454,36 @@ mod tests {
                 .next_actions
                 .iter()
                 .any(|action| action.starts_with("this run searched"))
+        );
+    }
+
+    /// The starter template's decoupling entries are advisory (trial of
+    /// 2026-12-10: irtoy, xESC and Bus Pirate 6 routed and clean, and
+    /// `incomplete` for one of them missed by 0.065 to 0.4 mm): a miss is
+    /// reported and the verdict stays what the board is.
+    #[test]
+    fn an_advisory_near_entry_missed_is_reported_and_does_not_decide() {
+        let mut facts = KiCadRunFacts::new("place-kicad-board");
+        facts.routes = false;
+        facts.advisory_missed = vec!["near C40 body to U4:48 (5.065 mm, limit 5 mm)".into()];
+        let verdict = judge(&facts);
+        assert_eq!(verdict.status, KiCadRunStatus::Complete);
+        assert_eq!(
+            verdict.reason,
+            "complete: every part placed, every binding constraint kept (1 advisory near entry missed: advisory_missed)"
+        );
+        assert!(verdict.constraints_missed.is_empty());
+        assert_eq!(verdict.advisory_missed, facts.advisory_missed);
+        assert!(verdict.next_actions.iter().any(|action| action.starts_with(
+            "nothing to do: 1 advisory near entry was missed (near C40 body to U4:48 (5.065 mm, limit 5 mm))"
+        )));
+        // A binding miss beside it decides as before.
+        facts.constraints_missed = vec!["near C1 U1 (1.00 mm)".into()];
+        let verdict = judge(&facts);
+        assert_eq!(verdict.status, KiCadRunStatus::Incomplete);
+        assert_eq!(
+            verdict.reason,
+            "incomplete: constraints missed: near C1 U1 (1.00 mm)"
         );
     }
 

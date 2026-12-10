@@ -20,6 +20,11 @@ and the cache's calls and hits: the counts `fab-kicad-board` prints for the
 same board, and a layout's verdict (`new_findings_strict` beside
 `footprint_findings` and `input_findings`). KiCad's report file keeps every
 finding.
+A cosmetic type the project's severities rate an error (`isolated_copper`
+in some projects) does not count either; the line then says how many of
+the cosmetic findings KiCad reports as errors, by type (`155 cosmetic (41
+of them errors by the project's severities, not blocking: isolated_copper
+41)`), so that it agrees with what plain `kicad-cli pcb drc` prints.
 Use `--no-refill` to check the copper actually saved in the PCB.
 For layouts, `fill_publication` in the verdict records whether the
 verified fill was saved. An unfilled board can show extra opens in a

@@ -2183,7 +2183,9 @@ mod tests {
                         {"x": [105, 110], "y": [125, 128], "origin": "absolute"}],
             "region": [{"parts": ["U1"], "x": [0, 50], "y": [0, 10]}],
             "place": [{"part": "U1", "x": 20, "y": 1}],
-            "edge": [{"part": "J1", "edge": "top"}]
+            // (J1 is held 25 mm from the top: an entry it keeps there, since
+            // one a held part misses is refused before the run)
+            "edge": [{"part": "J1", "edge": "top", "max_mm": 40}]
         }))
         .unwrap();
         let mut dimension = free("top");
