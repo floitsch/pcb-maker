@@ -630,8 +630,8 @@ a via among the pins of a part was only ever priced by the pours it
 pierced, so give it a price that does not depend on planes, and judge it on
 the six boards and the expansion tier. Three prices were tried, one after
 the other; none met the bar (four of the six complete, the expansion tier
-not above about 520 unconnected with no strict pass lost), and the branch
-ends with the router as on main. The three as patches on main 7e6e4d62:
+not above about 520 unconnected with no strict pass lost, hdmi-mipi-bridge
+still complete), and the branch ends with the router as on main. The three as patches on main 7e6e4d62:
 `experiments/pin-field-vias/` (`share-field.patch`, `short-link.patch`,
 `contested-pads.patch`; each with its unit and routing test in
 `router/pin_field.rs`; the first and the third with the temporary
@@ -675,8 +675,9 @@ factor on the via's price in `expand.rs`, read per node behind a bit of
 
 ### The mechanism on MokyaLora
 
-Route mode on the designer's placement, scale 0.542, one thread (the first
-three rows `run.py`, the others the same inputs routed directly). "In the
+Route mode on the designer's placement, scale 0.542, one thread (the rows
+of the old price, of main's and of the share through `run.py`, the others
+the same inputs routed directly). "In the
 field": vias in the box of the two resistor rows and U2's pins (x 128.9 to
 133.4, y 96.4 to 101.7; `vias.py`).
 
