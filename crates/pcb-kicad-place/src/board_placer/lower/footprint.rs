@@ -900,6 +900,13 @@ fn body_shape(
             &context.loops.outline,
             footprint,
             bounds_of(parts.own_pads),
+        )
+        // Nor one whose body would leave the board's other parts no room.
+        && !super::perimeter::frames_parts(
+            context.pcb,
+            &context.loops.outline,
+            footprint,
+            bounds_of(parts.own_pads),
         );
     let hollow = hollow_shape(
         context,
