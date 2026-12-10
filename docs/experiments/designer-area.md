@@ -315,8 +315,8 @@ EVIDENCE
   courtyard whose pads stand in rows and so has a body
   (`legality-kicad-board` on the designer's board: 2 of 20 parts illegal
   at the last level, 3 before this branch). The outline found by placing
-  on larger rectangles fell from 27.0 x 49.5 mm to 21.5 x 38.5 mm (2.4
-  to 1.5 times the designer's area; path C).
+  on larger rectangles fell from 27.0 x 49.5 mm to 21.5 x 38.5 mm (2.2
+  to 1.4 times the designer's 18.1 x 33.3 mm; path C).
 - **On an outline the tool sizes, a frame is a body still** (the size
   comes from the bodies), so nrfmicro from its schematic alone stays on
   55.5 x 37 mm.
