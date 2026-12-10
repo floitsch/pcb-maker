@@ -13,6 +13,15 @@ use pcb_kicad_file::{
 };
 use pcb_router::{Board, ObstacleKind, Shape};
 
+/// The work booked for planning the prepared row escapes of `config`: a
+/// fixed millisecond a requested pad (the plan reads one footprint's row
+/// of at most four pads), zero without any. A model, not the clock: until
+/// 2026-12-10 the plan's wall time was booked, and the work left for the
+/// ladder followed the machine's load.
+pub(crate) fn planned_work(config: &KiCadBoardRouterConfig) -> f64 {
+    0.001 * config.prepared_row_escape_pads.len() as f64
+}
+
 pub(super) fn lower(
     pcb: &Expr,
     config: &KiCadBoardRouterConfig,
