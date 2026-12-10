@@ -387,10 +387,11 @@ pads).
 
 ### Gate
 
-At 2a106557 (the code of 62aae58e): `cargo fmt --check` clean;
-`cargo clippy --workspace --all-targets -- -D warnings` clean;
-`bash scripts/check.sh --fast`: "all checks passed (fast) on 2a106557";
-`cargo test --release --test agent_walkthrough`: 3 passed.
+At bf5893e0 (the code of 62aae58e and a comment): `cargo fmt --check`
+clean; `cargo clippy --workspace --all-targets -- -D warnings` clean;
+`bash scripts/check.sh --fast`: "all checks passed (fast) on bf5893e0";
+`cargo test --release --test agent_walkthrough`: 3 passed. The commit
+after it changes this paragraph alone.
 
 ## Not verified, and left
 
