@@ -758,6 +758,21 @@ set, where the settings do not give it) skips them and their KiCad
 checks. The neck repair proper, the solid step, the fill hand-off
 (`save_zone_fills`) and the verdict's retry suggestions still run.
 
+A repair's copper is kept when KiCad's check of the board with it has
+fewer missing connections and no finding more often than the check
+before (`open_repair.rs`, `preserved_findings`; otherwise the trial says
+`new_or_incomparable_native_findings`). A violation is compared as the
+whole finding with its items. A missing connection is compared by what
+it means: the finding without its items, with its net
+(`open_witness::open_meanings`). KiCad names a missing connection by
+any item of either piece, a zone when the item touches its fill, and
+by another on the next check of the same board; a net in n pieces has
+n - 1 of them whatever the names, so no net may have more than before.
+Until 2026-12-10 the names counted, and the same remaining connection
+under another name read as a new finding (the trial was then refused,
+or kept only after two more KiCad checks of the components,
+`connectivity.rs`).
+
 When KiCad accepts an open repair's copper, in a layout as in route
 mode, the result's nets, counts and totals describe the repaired board
 (`route_open_repair.rs`, `account_open_repair`) and `nets[].open_repair`
