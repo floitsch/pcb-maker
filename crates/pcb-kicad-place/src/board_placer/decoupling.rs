@@ -8,16 +8,20 @@ use pcb_placer as core;
 
 /// Decoupling capacitors pulled to IC supply pins: every capacitor between
 /// a rail and ground goes near a supply pin of an IC on that rail, whichever
-/// suits; below 4.7 µF within `near_mm` (`decoupling_mm`: 1 mm with
+/// IC suits; below 4.7 µF within `near_mm` (`decoupling_mm`: 1 mm with
 /// `decoupling_near`, else 2.5 mm) of the pin, bulk capacitors within 5 mm.
-/// With `every_pin` (`decoupling_near`) the anchors are every supply pin of
-/// the rail on every IC, else each IC's first pin on it. Crystals go within
-/// 3 mm of the IC pins they drive. Capacitors that a user constraint names,
-/// fixed ones and ones a row carries keep to those. A fitted capacitor is
-/// not pulled to an IC the board marks as not fitted (`quality::unfitted`,
-/// KiCad's DNP) while a fitted IC has a supply pin on its rail: it would
-/// decouple an empty footprint. A capacitor that is itself not fitted may
-/// go to any of them.
+/// At an IC with several supply pins on the rail the small capacitors are
+/// dealt over its pins (`deal_round`, `spread_order`): each has one pin
+/// per IC, so those that gather at one IC end at different pins of it, the
+/// pins far apart first. A bulk capacitor's anchors are each IC's first
+/// pin on the rail. With `every_pin` (`decoupling_near`) the anchors of
+/// every capacitor are every supply pin of the rail on every IC. Crystals
+/// go within 3 mm of the IC pins they drive. Capacitors that a user
+/// constraint names, fixed ones and ones a row carries keep to those. A
+/// fitted capacitor is not pulled to an IC the board marks as not fitted
+/// (`quality::unfitted`, KiCad's DNP) while a fitted IC has a supply pin
+/// on its rail: it would decouple an empty footprint. A capacitor that is
+/// itself not fitted may go to any of them.
 pub(super) fn decoupling_relations(
     pcb: &Expr,
     problem: &core::Problem,
@@ -32,6 +36,8 @@ pub(super) fn decoupling_relations(
         offset: [f64; 2],
         net: String,
         fitted: bool,
+        /// The IC's first pin on the rail.
+        first: bool,
     }
     let mut named_pads = DecouplingPads::default();
     let net_names = NetNames::of(pcb);
@@ -177,18 +183,16 @@ pub(super) fn decoupling_relations(
                             .or_default()
                             .push((index, *offset));
                     }
-                    // Every supply pin (`decoupling_near`), else one anchor
-                    // per rail and IC: its first supply pin.
-                    if !ground(net)
-                        && (*power || rail_name(net))
-                        && (seen.insert(net.clone()) || every_pin)
-                    {
+                    // Every supply pin of the IC on the rail, the first
+                    // marked: a bulk capacitor's anchor.
+                    if !ground(net) && (*power || rail_name(net)) {
                         supplies.push(Supply {
                             part: index,
                             pin: (*name).to_string(),
                             offset: *offset,
                             net: net.clone(),
                             fitted: !unfitted(footprint),
+                            first: seen.insert(net.clone()),
                         });
                     }
                 }
@@ -258,9 +262,14 @@ pub(super) fn decoupling_relations(
             _ => {}
         }
     }
-    // Each capacitor near whichever supply pin of its rail the placer finds
-    // best: the netlist does not say which IC a capacitor serves.
+    // Each capacitor near a supply pin of whichever IC of its rail the
+    // placer finds best: the netlist does not say which IC a capacitor
+    // serves. At an IC with several pins on the rail the small capacitors
+    // are dealt over the pins (`deal_round`), so that those that gather at
+    // the IC end at different pins of it; a bulk capacitor is near any
+    // IC's first pin.
     let mut relations = Vec::new();
+    let mut dealt: BTreeMap<String, usize> = BTreeMap::new();
     for (index, rail, bulk, fitted) in capacitors {
         // The rail's pins on fitted ICs for a fitted capacitor, where
         // there is one; else all of the rail's.
@@ -268,10 +277,40 @@ pub(super) fn decoupling_relations(
             && supplies
                 .iter()
                 .any(|supply| supply.net == rail && supply.fitted);
-        let targets: Vec<&Supply> = supplies
+        let candidates: Vec<&Supply> = supplies
             .iter()
             .filter(|supply| supply.net == rail && (supply.fitted || !fitted_only))
             .collect();
+        let targets: Vec<&Supply> = if every_pin {
+            candidates
+        } else if bulk {
+            candidates
+                .into_iter()
+                .filter(|supply| supply.first)
+                .collect()
+        } else {
+            // The pins by IC, each IC's spread out (`spread_order`).
+            let mut by_ic: BTreeMap<usize, Vec<&Supply>> = BTreeMap::new();
+            for supply in candidates {
+                by_ic.entry(supply.part).or_default().push(supply);
+            }
+            let by_ic: Vec<Vec<&Supply>> = by_ic
+                .into_values()
+                .map(|pins| {
+                    let points: Vec<[f64; 2]> = pins.iter().map(|pin| pin.offset).collect();
+                    spread_order(&points)
+                        .into_iter()
+                        .map(|at| pins[at])
+                        .collect()
+                })
+                .collect();
+            let sizes: Vec<usize> = by_ic.iter().map(Vec::len).collect();
+            let key = format!("{rail}\u{0}{fitted_only}");
+            let count = dealt.entry(key).or_default();
+            let round = deal_round(&sizes, *count);
+            *count += 1;
+            by_ic.iter().map(|pins| pins[round % pins.len()]).collect()
+        };
         let anchors: Vec<Anchor> = targets
             .iter()
             .map(|supply| Anchor::Point(supply.part, supply.offset))
@@ -339,6 +378,54 @@ pub(super) fn decoupling_relations(
         }
     }
     Ok((relations, named_pads))
+}
+
+/// The order in which an IC's supply pins on one rail take capacitors:
+/// the first as the footprint lists them, then each time the pin farthest
+/// from those already taken (the earliest listed among equals). So few
+/// capacitors go to pins far apart, on different sides of the package,
+/// and two pins side by side, which one capacitor serves, come late.
+pub(super) fn spread_order(points: &[[f64; 2]]) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::with_capacity(points.len());
+    let mut least = vec![f64::INFINITY; points.len()];
+    let mut next = (!points.is_empty()).then_some(0);
+    while let Some(at) = next {
+        order.push(at);
+        least[at] = f64::NEG_INFINITY;
+        next = None;
+        for (index, point) in points.iter().enumerate() {
+            if least[index] == f64::NEG_INFINITY {
+                continue;
+            }
+            least[index] =
+                least[index].min((point[0] - points[at][0]).hypot(point[1] - points[at][1]));
+            if next.is_none_or(|best: usize| least[index] > least[best]) {
+                next = Some(index);
+            }
+        }
+    }
+    order
+}
+
+/// The round of a rail's `count`-th small capacitor, for ICs with `sizes`
+/// supply pins on the rail: the capacitors are dealt one to each IC, then
+/// a second to each IC with a second pin, and so on, and start over when
+/// every pin has one. A capacitor of round r is pulled to the r-th pin
+/// (`spread_order`, modulo the IC's pins) of whichever IC it ends at: the
+/// ICs are not dealt, only the pins at each. A rail with no more
+/// capacitors than ICs has every capacitor at the ICs' first pins.
+pub(super) fn deal_round(sizes: &[usize], count: usize) -> usize {
+    let pins: usize = sizes.iter().sum();
+    let mut left = count % pins.max(1);
+    let mut round = 0;
+    loop {
+        let in_round = sizes.iter().filter(|size| **size > round).count();
+        if left < in_round || in_round == 0 {
+            return round;
+        }
+        left -= in_round;
+        round += 1;
+    }
 }
 
 /// The pads of the decoupling relations, for the report: each capacitor's
