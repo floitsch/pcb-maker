@@ -261,7 +261,10 @@ contract.
   get there (1698 s wall, 159 vias, 3362 mm; both from the night's
   prepared input, 2 threads). One board each way is no case for a
   default.
-  BP6LAYOUT
+  Bus Pirate 6's layout with those sides left 22 connections open
+  (2138 s; 49 in the trial with 206 parts on the back, 7 with the
+  designer's own sides on path A): better, not complete. The mechanism
+  is b2859ed5 if a wider judge is wanted.
 - **Another edge for a part on `"edge": "any"` that the placement leaves
   without a place** (50edef01, removed in 1af6e575): the board placed
   again with that part at each other edge before any larger outline.
@@ -271,7 +274,51 @@ contract.
 
 ## Evidence
 
-EVIDENCE
+All runs at 2 threads, at most four side by side, on a machine at a load
+of 50, `PCB_MAKER_LEDGER_SHORT=1` and a cold cache each; main is
+802f5702 (`bin/pcb-maker-main`), this branch c0fadd2e
+(`bin/pcb-maker-fin`; later commits change comments and documents).
+Wall seconds depend on the load.
+
+### The place check on the designer's outline
+
+`place-kicad-board` of the trial's projects (`pc.sh`): path A the
+designer's board with the unedited constraints template, path C the
+schematic imported on the designer's outline.
+
+PLACETABLE
+
+The misses of path A's template `near` entries and the locked connector
+with a flush `edge` entry (UPduino A) are the trial's findings 1 and 7,
+another package's. Where the lowering did not change the placement is
+the same file: irtoy C, OtterPill C and xESC2 C were placed with both
+binaries and the placed boards are byte-identical; the rows "not run"
+are by that argument (the corpus check below covers the benchmark, not
+these).
+
+### Layouts
+
+LAYOUTS
+
+### The benchmark
+
+- The lowering: `corpus.py` over the night's prepared tasks (109, the
+  boards with their constraints as `layout-kicad-board` lowers them) and
+  over the designers' boards as they are: 0 of 109 differ in any
+  footprint's body, blocking flag or in the room, with main's model
+  (76ad2988, the census alone) against this branch's. No task has a
+  movable part longer than its board with the edge margin.
+- The short tier in layout mode, one run each, from the night's prepared
+  inputs at a third of the budget (`short.sh`: `layout-kicad-board` on
+  `build/nightly/2026-12-10/short/<task>/source` with the task's
+  `router.json` and `layout.json`; not through run.py, whose memory
+  ledger had 20 runs of other packages reserved and 8 waiting):
+
+SHORTTABLE
+
+### Gate
+
+GATE
 
 ## Not verified, and left
 
