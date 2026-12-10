@@ -688,12 +688,57 @@ pub fn footprint_own(finding: &DrcFinding) -> bool {
 /// library footprint whose pads lie closer to its own holes than the
 /// project's rule (the schematic trial's USB4105: GND pads 0.19 mm from
 /// its locating holes against 0.25 mm) fails every layout from a schematic
-/// otherwise, and no placement or route changes it; a short within one
-/// footprint is the schematic's nets on its pads, which stays judged.
+/// otherwise, and no placement or route changes it; a short between two
+/// pads of one footprint is the schematic's nets on its pads, which stays
+/// judged, but not one the footprint's own copper drawing makes
+/// (`footprint_bridge`).
 pub fn footprint_own_unreferenced(finding: &DrcFinding) -> bool {
     (finding.kind != "shorting_items" && footprint_own(finding))
+        || footprint_bridge(finding)
         || pad_own(finding)
         || footprint_shape_own(finding)
+}
+
+/// Whether a short is a footprint's own bridge: between a pad of the
+/// footprint and a copper graphic of the same footprint that has no net
+/// ("Polygon [<no net>] of SJ31 on F.Cu" against "Pad 1 [+3V3] of SJ31 on
+/// F.Cu"). A bridged solder jumper, a net tie and a shorting link are
+/// drawn so: a strip of copper in the footprint over two of its pads,
+/// which joins their nets on purpose until it is cut. Where the footprint
+/// declares the tie (`net_tie_pad_groups`) KiCad reports nothing; where it
+/// does not (a project's own jumper, an older library), KiCad reports the
+/// strip against each pad it touches, on the designer's board as on every
+/// layout, and no placement or route changes it (trial of 2026-12-10:
+/// UPduino's four bridged jumpers were six "new DRC errors" of a layout
+/// from the schematic). The strip has no net of its own to short; two pads
+/// of one footprint that touch each other on different nets have, and
+/// stay judged.
+pub fn footprint_bridge(finding: &DrcFinding) -> bool {
+    finding.kind == "shorting_items"
+        && footprint_own(finding)
+        && finding
+            .item_descriptions
+            .iter()
+            .all(|description| is_pad_item(description) || netless_graphic(description))
+        && finding
+            .item_descriptions
+            .iter()
+            .any(|description| netless_graphic(description))
+        && finding
+            .item_descriptions
+            .iter()
+            .any(|description| is_pad_item(description))
+}
+
+/// Whether an item of KiCad's report is a footprint's copper graphic
+/// without a net ("Polygon [<no net>] of SJ31 on F.Cu", "Rectangle [<no
+/// net>] of JP2 on B.Cu"): not a pad, a track, a via or a zone.
+fn netless_graphic(description: &str) -> bool {
+    !is_pad_item(description)
+        && description.contains(" [<no net>] of ")
+        && !["Track ", "Via ", "Zone ", "Blind/Buried Via ", "Micro Via "]
+            .iter()
+            .any(|prefix| description.starts_with(prefix))
 }
 
 /// Whether a finding is a footprint's own drawing on its one item, the
@@ -9361,6 +9406,39 @@ mod tests {
         .findings;
         assert!(!footprint_own(&outline[0]) && !footprint_own_unreferenced(&outline[0]));
         assert_eq!(unreferenced_apart(&outline[0], None), None);
+        // A bridged solder jumper's own strip against its pads (trial of
+        // 2026-12-10, UPduino's SJ31): the footprint's; two pads of one
+        // footprint shorting each other, a track on the strip and another
+        // footprint's pad on it are not.
+        let shorts = tally_drc(&report(vec![
+            between(
+                "shorting_items",
+                "Polygon [<no net>] of SJ31 on F.Cu",
+                "Pad 1 [+3V3] of SJ31 on F.Cu",
+            ),
+            between(
+                "shorting_items",
+                "Pad 1 [+3V3] of SJ31 on F.Cu",
+                "Pad 2 [GND] of SJ31 on F.Cu",
+            ),
+            between(
+                "shorting_items",
+                "Polygon [<no net>] of SJ31 on F.Cu",
+                "Track [GND] on F.Cu, length 1.0000 mm",
+            ),
+            between(
+                "shorting_items",
+                "Polygon [<no net>] of SJ31 on F.Cu",
+                "Pad 1 [+3V3] of R1 on F.Cu",
+            ),
+        ]))
+        .findings;
+        assert!(footprint_bridge(&shorts[0]));
+        assert_eq!(unreferenced_apart(&shorts[0], None), Some(Apart::Footprint));
+        for other in &shorts[1..] {
+            assert!(!footprint_bridge(other));
+            assert_eq!(unreferenced_apart(other, None), None);
+        }
         let capped: Vec<DrcFinding> = tally_drc(&report(
             (0..KICAD_FINDING_CAP)
                 .map(|index| finding("clearance", &[("z", index as f64, 40.0)]))

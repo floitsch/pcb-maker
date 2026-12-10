@@ -122,8 +122,12 @@ graphics, whose geometry and nets no placement or route changes: a
 mounting hole's ring of overlapping pads) is the reference's. **Without
 a reference** (a layout from a schematic: there is no designer's board)
 such a finding is the footprint's own and does not count either
-(`footprint_findings`), except a short (`shorting_items`: the
-schematic's nets on its pads, which stays judged): a library footprint
+(`footprint_findings`), except a short between two of its pads
+(`shorting_items`: the schematic's nets on its pads, which stays judged;
+a short between a pad and the footprint's own copper graphic without a
+net is the footprint's and does not count: a bridged solder jumper's or a
+net tie's strip over its pads, which KiCad reports against each pad where
+the footprint does not declare `net_tie_pad_groups`): a library footprint
 whose pads lie closer to its own holes than the project's rule (GND pads 0.19 mm from their locating
 holes against a 0.25 mm hole clearance) would otherwise fail every layout and refuse
 the fab release. `next_actions` names them and the exact custom rule
