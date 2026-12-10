@@ -283,7 +283,7 @@ pub(super) fn try_one(
     // The two comparison checks, the two partition scans, a local
     // trial with contact repair, then the final check if it succeeds.
     if report.budget_seconds - report.work_seconds < 8.0 * trial.check_seconds + 1.0
-        || config.deadline.is_some_and(|limit| Instant::now() >= limit)
+        || run_deadline_passed(config.deadline, "a terminal launch's detour")
     {
         return Ok(None);
     }
@@ -355,9 +355,10 @@ pub(super) fn try_one(
     let version = before["kicad_version"]
         .as_str()
         .ok_or("missing native version")?;
-    let limit = Instant::now() + std::time::Duration::from_secs(40);
-    let limit = config.deadline.map_or(limit, |wall| limit.min(wall));
-    let expired = || Instant::now() >= limit;
+    // KiCad's checks under their own timeout; the run's deadline alone
+    // ends them early, noted as a cut (40 s of wall clock for the two,
+    // on any machine, until 2026-12-10).
+    let expired = || run_deadline_passed(config.deadline, "a detour's connectivity check");
     let partition = |text: &str, charged: &mut TerminalLaunchRetry| -> Result<Partition, String> {
         if expired() || charged.work_seconds + trial.check_seconds > charged.budget_seconds {
             return Err("not enough time for native detour connectivity verification".into());

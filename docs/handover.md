@@ -578,6 +578,23 @@ CPU pairs reserve for both sides at once and start both inside it
   finding as before). Violations are compared whole as before: their
   items and the items' order were equal in 8 cold checks each of three
   routed boards (MegaDrive, osprey, link; only the list's order moved).
+  The wall clock was the second input (Wonkle, 2026-12-10: 358, 359 or
+  363 unconnected items from one input): the repairs read the run's
+  deadline and fixed wall caps of their own and tried or accepted less
+  in silence. Every such read in the repairs, the kept-input checks,
+  the reuse trial, the via detour, the round contact, the parallel feed
+  and the router's restart and via-reduction allowance is now a noted
+  cut (`repair`, `kicad`, `deadline`; exit 3), and
+  `PCB_ROUTER_NO_WALL_GUARD` also drops `deadline_seconds` and the
+  steps' safety stops, so a determinism check has no wall clock in it.
+  Still wall clock without a note: the wall time of `plan_row_escapes`
+  booked as work (`route.rs`, `diff_pairs/plan.rs`: only with
+  `prepared_row_escape_pads`), the decoupling shortcut's 60 s publish
+  and the candidate ranker's reference check (`verdict.rs`), and the
+  memory ledger's room deciding how many probes run side by side
+  (`routers_side_by_side`). The expansion tier's `deadline_seconds` of
+  three times the budget passes inside the repairs of boards with slow
+  checks (Wonkle: 7 checks of 9 to 13 s): such a row is now CUT.
   What still reads the names, and can decide otherwise when a side
   reads `Zone`: where the local open repair searches (`local.rs`: an
   open with a zone on a side has no endpoint there,

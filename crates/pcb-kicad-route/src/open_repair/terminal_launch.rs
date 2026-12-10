@@ -7,7 +7,6 @@ use super::plane_escape::{open_count, rejection, snapshot};
 use super::*;
 use pcb_router::Point;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
 
 mod detour;
 mod row;
@@ -489,13 +488,12 @@ impl Trial<'_> {
         }
         report.native_checks += 1;
         report.work_seconds += self.check_seconds;
-        let limit = Instant::now() + Duration::from_secs(60);
-        let deadline = self
-            .config
-            .deadline
-            .map_or(limit, |deadline| deadline.min(limit));
+        // KiCad's check under its own timeout; the run's deadline alone
+        // ends it early, noted as a cut (60 s of wall clock on any
+        // machine until 2026-12-10).
+        let deadline = self.config.deadline;
         native_report::check_kept_route_input(board, output, true, true, || {
-            Instant::now() >= deadline
+            run_deadline_passed(deadline, "a terminal launch's KiCad check")
         })
     }
 

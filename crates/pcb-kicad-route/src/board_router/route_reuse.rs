@@ -1736,10 +1736,7 @@ fn try_reuse(
     let baseline = scratch.join("input-reuse-drc.json");
     report.write_drc(&staged, board_id, &baseline)?;
     report.check_baseline_parity(&baseline)?;
-    if config
-        .deadline
-        .is_some_and(|deadline| Instant::now() >= deadline)
-    {
+    if pcb_router::router::wall_passed(config.deadline, "deadline", "the reuse's input check") {
         return Err("the routing deadline expired during the input check".into());
     }
     fs::write(staged_board, format!("{}\n", encode(candidate)))
@@ -1810,6 +1807,7 @@ pub fn route_kicad_board_reusing(
     }
     let mut base = config.clone();
     if base.deadline.is_none()
+        && pcb_router::router::wall_guard()
         && let Some(seconds) = base.deadline_seconds
     {
         let stretch = crate::work_rate::work_rate().wall_stretch(false);
@@ -1837,10 +1835,7 @@ pub fn route_kicad_board_reusing(
             report.reason = Some(
                 "route-mode pin swaps may change terminal membership after reuse matching".into(),
             );
-        } else if base
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
-        {
+        } else if pcb_router::router::wall_passed(base.deadline, "deadline", "the reuse trial") {
             report.status = "skipped".into();
             report.reason = Some("the routing deadline expired before the reuse trial".into());
         } else {

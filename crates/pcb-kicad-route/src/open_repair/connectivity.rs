@@ -236,12 +236,13 @@ impl Trial<'_> {
         let version = before["kicad_version"]
             .as_str()
             .ok_or("missing native version")?;
-        let wall = Instant::now() + std::time::Duration::from_secs(20);
-        let wall = budget
-            .as_ref()
-            .and_then(|budget| budget.router.deadline)
-            .map_or(wall, |limit| limit.min(wall));
-        let expired = || Instant::now() >= wall;
+        // Two KiCad checks, each under kicad-cli's own timeout
+        // (`PCB_KICAD_TIMEOUT`); the run's deadline alone ends them early,
+        // noted as a cut. Until 2026-12-10 the two shared 20 s of wall
+        // clock, on any machine and under any load, and a proof that ran
+        // out of them refused its trial in silence.
+        let deadline = budget.as_ref().and_then(|budget| budget.router.deadline);
+        let expired = || run_deadline_passed(deadline, "a repair's connectivity proof");
         let candidate = fs::read(self.board).map_err(|error| error.to_string())?;
         write_additions(self.board, self.original, &self.additions[..self.previous])?;
         let baseline = fs::read(self.board).map_err(|error| error.to_string())?;

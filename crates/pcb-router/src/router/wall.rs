@@ -10,13 +10,15 @@ pub(super) static WALL_CUT_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
 /// The kinds of wall-clock cut, in bit order.
-pub const WALL_CUTS: [&str; 6] = [
+pub const WALL_CUTS: [&str; 8] = [
     "deadline",
     "negotiation guard",
     "budget guard",
     "ladder",
     "placement",
     "layout",
+    "repair",
+    "kicad",
 ];
 
 /// Records that the wall clock, not the work, stopped `what` (one of
@@ -33,6 +35,33 @@ pub fn note_wall_cut(what: &str, detail: std::fmt::Arguments) {
         eprintln!(
             "wall guard: the wall clock cut the run short ({what}: {detail}); its result depends on the machine's load"
         );
+    }
+}
+
+/// Whether the wall clock passed `limit` (never without one), noted as a
+/// cut of `kind` in `what`: for a step outside the router's own loops (a
+/// repair's search, proof or trial, a kicad-cli run) that a wall-clock
+/// limit ends or refuses, so that no such step changes a result in
+/// silence.
+pub fn wall_passed(limit: Option<std::time::Instant>, kind: &str, what: &str) -> bool {
+    let passed = limit.is_some_and(|limit| std::time::Instant::now() >= limit);
+    if passed {
+        note_wall_cut(kind, format_args!("{what}"));
+    }
+    passed
+}
+
+/// A step's wall-clock safety stop from now: `safety_cap(cap)`, or none
+/// with the wall guard off (`PCB_ROUTER_NO_WALL_GUARD`: work and counts
+/// alone end the step), and never later than the caller's `deadline`.
+pub fn safety_limit(
+    cap: std::time::Duration,
+    deadline: Option<std::time::Instant>,
+) -> Option<std::time::Instant> {
+    let own = wall_guard().then(|| std::time::Instant::now() + safety_cap(cap));
+    match (own, deadline) {
+        (Some(own), Some(deadline)) => Some(own.min(deadline)),
+        (own, deadline) => own.or(deadline),
     }
 }
 
@@ -74,4 +103,30 @@ pub fn safety_cap(cap: std::time::Duration) -> std::time::Duration {
 pub fn wall_guard() -> bool {
     static GUARDED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *GUARDED.get_or_init(|| std::env::var_os("PCB_ROUTER_NO_WALL_GUARD").is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_passed_limit_is_a_noted_cut_and_no_limit_never_passes() {
+        assert!(!wall_passed(None, "repair", "a step"));
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        assert!(!wall_passed(Some(later), "repair", "a step"));
+        assert!(!wall_cuts().contains(&"repair".to_string()));
+        assert!(wall_passed(
+            Some(std::time::Instant::now()),
+            "repair",
+            "a step"
+        ));
+        assert!(wall_cuts().contains(&"repair".to_string()));
+    }
+
+    #[test]
+    fn a_safety_limit_is_never_later_than_the_deadline() {
+        let deadline = std::time::Instant::now();
+        let limit = safety_limit(std::time::Duration::from_secs(20), Some(deadline));
+        assert_eq!(limit, Some(deadline));
+    }
 }

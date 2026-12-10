@@ -74,9 +74,16 @@ impl Drop for NativeInput {
     }
 }
 
-fn deadline(config: &KiCadBoardRouterConfig) -> std::time::Instant {
-    let limit = std::time::Instant::now() + pcb_router::router::safety_cap(CHECK_WALL);
-    config.deadline.map_or(limit, |wall| limit.min(wall))
+/// The wall-clock safety stop of one of these checks (none with the wall
+/// guard off and no deadline).
+fn deadline(config: &KiCadBoardRouterConfig) -> Option<std::time::Instant> {
+    pcb_router::router::safety_limit(CHECK_WALL, config.deadline)
+}
+
+/// Whether that stop passed, noted as a cut (`kicad`): the input is then
+/// kept or routed by the wall clock, and the run says so.
+fn passed(limit: Option<std::time::Instant>) -> bool {
+    pcb_router::router::wall_passed(limit, "kicad", "a check of the input's kept copper")
 }
 
 pub(super) fn probe_input(
@@ -107,7 +114,7 @@ pub(super) fn probe_input(
     }
 
     let deadline = deadline(config);
-    let expired = || std::time::Instant::now() >= deadline;
+    let expired = || passed(deadline);
     if expired() {
         return None;
     }
@@ -384,7 +391,7 @@ impl NativeInput {
             return Err("trial added copper to a protected plane net".into());
         }
         let limit = deadline(config);
-        let expired = || std::time::Instant::now() >= limit;
+        let expired = || passed(limit);
         if expired() {
             return Err("the wall guard expired before validating the protected planes".into());
         }
@@ -497,7 +504,7 @@ impl NativeInput {
         trial: Option<TrialRejection>,
     ) -> KiCadInputConnectivity {
         let limit = deadline(config);
-        let expired = || std::time::Instant::now() >= limit;
+        let expired = || passed(limit);
         let stored = if expired() {
             None
         } else {

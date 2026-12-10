@@ -11,7 +11,15 @@ const WINDOW_MARGIN_MM: f64 = 11.0;
 const MAX_LAYER_CELLS: f64 = 4_500_000.0;
 const MAX_COMPONENTS: usize = 8;
 const MAX_BRANCHES: usize = 4;
+/// The wall-clock safety stop of a local step, in seconds on the idle
+/// reference machine (`step_limit`: a net for a step that hangs, its
+/// firing noted as a cut).
 pub(super) const LOCAL_WALL: std::time::Duration = std::time::Duration::from_secs(20);
+/// The work of one local search without a caller's budget (the
+/// standalone repair), in seconds at the reference rates. Until
+/// 2026-12-10 such a search ended by `LOCAL_WALL` of wall clock alone,
+/// and the same command found a path or none with the machine's load.
+const LOCAL_WORK_SECONDS: f64 = 20.0;
 const POSITION_TOLERANCE_MM: f64 = 0.000_01;
 
 #[derive(Serialize)]
@@ -347,8 +355,11 @@ pub(super) fn propose(
                     }
                     let witness = teardrop::witness(item, target.native_net)?;
                     let filled = filled_board.get_or_init(|| {
-                        let deadline = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
-                        native_report::read_refilled_board(path, || Instant::now() >= deadline).ok()
+                        let limit = step_limit(LOCAL_WALL.as_secs(), None);
+                        native_report::read_refilled_board(path, || {
+                            step_limit_passed(limit, "reading KiCad's refilled board")
+                        })
+                        .ok()
                     });
                     let contact = teardrop::contact(
                         pcb,
@@ -438,9 +449,8 @@ pub(super) fn propose(
                         || (!teardrop_contacts.is_empty() && pairs.len() > 1)
                     {
                         let mut branch_rules = rules.clone();
-                        let end = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
-                        let deadline = rules.deadline.map_or(end, |limit| limit.min(end));
-                        branch_rules.deadline = Some(deadline);
+                        let deadline = step_limit(LOCAL_WALL.as_secs(), rules.deadline);
+                        branch_rules.deadline = deadline;
                         let search_work =
                             budget.as_ref().map(|budget| budget.branch_search_limit());
                         return search_branches(
@@ -465,7 +475,7 @@ pub(super) fn propose(
                     if search_scope == SearchScope::LargeNet {
                         return Proposal::skipped("native_large_net_not_reproduced_in_local_model");
                     }
-                    let started = Instant::now();
+                    let alternative_limit = step_limit(LOCAL_WALL.as_secs(), None);
                     let net = scope.net;
                     let mut first = search(
                         &board,
@@ -485,9 +495,9 @@ pub(super) fn propose(
                             compact_via(&rules, board.classes[board.nets[net].class])
                     {
                         let alternate = board_with_preset(board.clone(), net, size);
-                        let deadline = started + pcb_router::router::safety_cap(LOCAL_WALL);
+                        let deadline = alternative_limit;
                         let mut branch_rules = rules.clone();
-                        branch_rules.deadline = Some(deadline);
+                        branch_rules.deadline = deadline;
                         let mut alternative = search_branches(
                             &alternate,
                             net,
@@ -645,7 +655,7 @@ pub fn propose_generated_branch(
     compact: bool,
     work: &mut GeneratedBranchWork,
 ) -> Result<Option<GeneratedBranch>, String> {
-    if Instant::now() >= deadline
+    if step_limit_passed(Some(deadline), "a generated branch's search")
         || work.exhausted()
         || native["coordinate_units"] != "mm"
         || report_capped(native)
@@ -804,10 +814,11 @@ fn refilled_partition(
         budget.native_checks += 1;
     }
     let original = fs::read(path).map_err(|error| error.to_string())?;
-    let limit = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
-    let end = deadline.map_or(limit, |deadline| deadline.min(limit));
-    let result =
-        native_report::connectivity_partition(path, version, true, || Instant::now() >= end);
+    // KiCad's check under its own timeout; the run's deadline alone ends
+    // it early (noted as a cut).
+    let result = native_report::connectivity_partition(path, version, true, || {
+        run_deadline_passed(deadline, "the refilled partition of a plane net")
+    });
     if fs::read(path).map_err(|error| error.to_string())? != original {
         return Err("KiCad's connectivity check modified the board".into());
     }
@@ -1159,7 +1170,7 @@ fn search_branches(
     net: usize,
     mut pairs: Vec<[Endpoint; 2]>,
     mut search: impl FnMut(Focus, Option<f64>) -> Proposal,
-    deadline: Instant,
+    deadline: Option<Instant>,
     work_limit: Option<f64>,
 ) -> Proposal {
     let length = |pair: &[Endpoint; 2]| {
@@ -1180,7 +1191,9 @@ fn search_branches(
         .take(MAX_BRANCHES)
     {
         let remaining = work_limit.map(|limit| limit - work);
-        if Instant::now() >= deadline || remaining.is_some_and(|left| left <= 0.0) {
+        if step_limit_passed(deadline, "a local repair's branches")
+            || remaining.is_some_and(|left| left <= 0.0)
+        {
             break;
         }
         let mut proposal = search(scope, remaining);
@@ -1339,7 +1352,9 @@ fn search(
             false
         }
     });
-    let local_deadline = Instant::now() + pcb_router::router::safety_cap(LOCAL_WALL);
+    // The search ends by its work: the caller's, or the standalone
+    // repair's `LOCAL_WORK_SECONDS`. The wall clock is its safety stop.
+    let deadline_work = deadline_work.or(Some(LOCAL_WORK_SECONDS));
     let config = core::router::Config {
         pitches: vec![size.pitch],
         via_cost: 2.0,
@@ -1357,11 +1372,7 @@ fn search(
         parallel: false,
         pin_lines: core::pin_lines::Lines::Off,
         share_static_maps: false,
-        deadline: Some(
-            rules
-                .deadline
-                .map_or(local_deadline, |limit| limit.min(local_deadline)),
-        ),
+        deadline: step_limit(LOCAL_WALL.as_secs(), rules.deadline),
         deadline_work,
         limits_count_all: deadline_work.is_some(),
         net_rules: rules.net_rules.clone(),
@@ -1377,7 +1388,7 @@ fn search(
             + routed.expansions as f64 / core::router::expansions_per_second();
         search.completed = routed.negotiation_stop == "conflict_free"
             && routed.searches > 0
-            && config.deadline.is_some_and(|end| Instant::now() < end)
+            && !step_limit_passed(config.deadline, "a local repair's search")
             && deadline_work.is_none_or(|limit| search.work_seconds < limit)
             && routed
                 .diagnostics

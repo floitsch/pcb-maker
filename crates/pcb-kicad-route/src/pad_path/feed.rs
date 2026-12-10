@@ -606,7 +606,7 @@ fn search_path(
     let result = core::router::route(board, &config);
     report.expanded_nodes = result.expansions;
     let mut route = result.routes.into_iter().nth(focus).expect("routed net");
-    if Instant::now() >= deadline
+    if pcb_router::router::wall_passed(Some(deadline), "repair", "a parallel feed's search")
         || matches!(
             result.negotiation_stop,
             "work_deadline" | "wall_guard" | "past_wall_deadline"
@@ -709,7 +709,13 @@ fn accept_feed(
             &reports.join(format!("{label}.json")),
             true,
             refill,
-            || Instant::now() >= deadline,
+            || {
+                pcb_router::router::wall_passed(
+                    Some(deadline),
+                    "repair",
+                    "a parallel feed's KiCad checks",
+                )
+            },
         )
         .map_err(|reason| Rejection::Unchanged(at_native_check(&reports, label, &reason)))
     };

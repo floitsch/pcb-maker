@@ -965,7 +965,21 @@ and a layout at `wall_guard` (2) × `total_seconds`. With a pinned rate
 faster than the machine they stretch by the pinned over the measured rate,
 at most 4 (`wall_stretch`), so they do not become budgets in disguise.
 `deadline_seconds` sets a hard wall deadline; `PCB_ROUTER_NO_WALL_GUARD`
-drops the guards. Wall-clock stops are reported in `cut` (exit 3).
+drops the guards, the deadline of `deadline_seconds` and the repairs'
+safety stops with them. Wall-clock stops are reported in `cut` (exit 3):
+the router's and the ladder's, and since 2026-12-10 those inside the
+repairs (`repair`: the run's deadline read before a KiCad check, a
+proof or a trial; a local search's safety stop) and around kicad-cli
+(`kicad`: its timeout, a probe's or an input check's safety stop).
+Until then a repair that ran into the deadline tried or accepted less
+without a word: Wonkle's fifth trial was refused ("remaining layout
+work does not cover two native connectivity checks") whenever the 90 s
+deadline of its 30 s budget passed during the repair's seven KiCad
+checks, and the board had 358, 359 or 363 unconnected items by the
+load. A repair's connectivity proof, a terminal launch's check and a
+detour's checks no longer share fixed 20, 60 and 40 s of wall clock
+(kicad-cli's timeout bounds each check), and the standalone local
+repair's search ends at 20 s of work, not of wall clock.
 
 ### Memory
 

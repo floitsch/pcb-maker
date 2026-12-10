@@ -425,10 +425,18 @@ pub(super) fn repair(
                         .as_str()
                         .ok_or("missing KiCad version")?;
                     let added = footprint_uuid(&addition).ok_or("missing bridge UUID")?;
-                    let wall = Instant::now()
-                        + pcb_router::router::safety_cap(std::time::Duration::from_secs(20));
-                    let wall = deadline.map_or(wall, |limit| wall.min(limit));
-                    let expired = || Instant::now() >= wall;
+                    let wall = pcb_router::router::safety_limit(
+                        std::time::Duration::from_secs(20),
+                        deadline,
+                    );
+                    // Noted as a cut: the bridge is then refused by the wall clock.
+                    let expired = || {
+                        pcb_router::router::wall_passed(
+                            wall,
+                            "repair",
+                            "a round contact's connectivity check",
+                        )
+                    };
                     result.round_contact_native_checks += 1;
                     let trial =
                         native_report::connectivity_partition(&staged, version, false, expired)?;
