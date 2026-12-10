@@ -422,7 +422,7 @@ history) and (1 + present price × occupancy). On top come
 `pin_row_cost` (2 mm) in another net's pin-row gap and `bend_cost` (0.1 mm
 per 45°; setting `tuning.bend_cost`). A via costs `via_cost` (8) with the same factors
 (of the plane cut only the outer layers': its hole does not cut an inner plane, [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
-(2) toward a pour, and ten times its price on another net's short link (below). The heuristic is an octile bound aware of layer
+(2) toward a pour. The heuristic is an octile bound aware of layer
 directions for up to 12 targets and an exact distance transform for larger
 trees. In *hard* mode (the repairs) any occupied cell is a wall.
 
@@ -435,24 +435,6 @@ Gaps up to 1.5 mm are charged everywhere, gaps from 1.5 to 2.6 mm only in
 the clean-up and the bend round. At 2 mm the expansion tier went 625 to 592
 unconnected; at 3 mm a gap costs more than a thermal guard and starved
 thermals appear.
-
-### Pin field
-
-A via is copper on every layer, so on the straight way between two near
-pads of another net (a series resistor and its pin) it takes that way on
-all of them at once; until 2026-12-10 nothing priced that but the pours
-the via happened to pierce
-([supply-planes](experiments/supply-planes.md), "The fifth round").
-`mark_pin_field` (`router/pin_field.rs`) marks the nodes where a via would
-cut a short link: per net, the edges of the minimum spanning forest over
-its terminals' anchors no longer than half `via_cost` (4 mm: the way
-around over another layer costs such a link four times its length or
-more), without terminals that join a pour; a link's nodes are those within
-the via's keep-out of its straight track (half the via's diameter, the
-clearance and half a track, of the link's class). A via of another net
-there costs `thermal_guard_cost` (10) times its price, as a track that
-starves a thermal spoke does. Fixed for a router's life (it follows the
-parts in `update`); no setting.
 
 ### Two-level search
 
@@ -1710,6 +1692,14 @@ code is in git history.
   and added 12 vias and 292 mm of trace. Both pairs reached zero native opens
   and zero new strict errors. Verified copper retention checks and keeps
   eligible tracks and vias before routing the remaining opens.
+- A price for a via among pins that does not depend on planes (2026-12-10;
+  [supply-planes](experiments/supply-planes.md), "The fifth round"): the
+  share of the nearby pads' directions a via's keep-out covers (expansion
+  tier 506 to 753 unconnected), the same for pads in conflict only (open
+  terminals 1056 to 1285), ten times the price on another net's short link
+  (506 to 513 with one strict pass fewer, hdmi-mipi-bridge one link short,
+  three of the night's six lost designer boards back). Each kept
+  MokyaLora's vias out of U2's pin field.
 - Fixed escape stubs for fine-pitch rows before the negotiation
   (`escape_stub_mm`): no gain; removed 2026-11-10.
 - Bus bundles (`bus_bundles`: buses of four or more nets routed first,

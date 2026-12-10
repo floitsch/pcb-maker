@@ -45,7 +45,6 @@ mod open;
 mod order;
 mod output;
 mod pad_exits;
-mod pin_field;
 mod planner;
 mod pour_analysis;
 mod pour_dump;
@@ -1856,8 +1855,8 @@ pub struct Router {
     /// (16 bits since 2026-10-23, as the search records hold it).
     guard: Vec<Vec<u16>>,
     /// Per node: bit 0 when any layer's `covered`, bit 1 when any layer's
-    /// `guard` holds a net there, bit 2 in the pin field (`pin_field`). A
-    /// via step skips the maps of the bits not set.
+    /// `guard` holds a net there (most nodes: neither, and a via step
+    /// skips the per-layer maps).
     via_marks: Vec<u8>,
     /// Per node with bit 0 of `via_marks`: the one pour net covering it
     /// (`owner`, low 16 bits) and the layers it covers (bits 16 to 30),
@@ -1866,15 +1865,6 @@ pub struct Router {
     /// A via step reads one word for what were up to a cache line a layer.
     /// Empty when no layer has a `covered` map.
     via_cover: Vec<u32>,
-    /// Per node with bit 2 of `via_marks`: the pin field (`pin_field.rs`),
-    /// the nets (as `owner16`s, low and high half) whose short links a via
-    /// standing there would cut; the high half is `BLOCKED16` for three
-    /// nets or more. Empty without a marked node.
-    pin_field: Vec<u32>,
-    /// What a via pays there: `Config::thermal_guard_cost`.
-    pin_field_cost: f32,
-    /// The longest short link, in millimetres (`pin_field::SHORT_LINK`).
-    pin_field_reach: f64,
     /// Per layer and node: the pour (as `owner16`) covering the node, if
     /// any.
     covered: Vec<Vec<u16>>,
