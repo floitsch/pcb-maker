@@ -176,6 +176,10 @@ pub struct DrcTally {
     /// The same findings one by one, with their items.
     pub findings: Vec<DrcFinding>,
     pub cosmetic: usize,
+    /// The cosmetic findings the project's severities rate an error, by
+    /// type (`isolated_copper` where a project says so): they do not
+    /// count either, and a line that gives KiCad's errors names them.
+    pub cosmetic_errors: BTreeMap<String, usize>,
     /// Warning-severity findings that are not cosmetic.
     pub warnings: usize,
     pub unconnected: usize,
@@ -254,6 +258,9 @@ pub fn tally_drc(report: &Value) -> DrcTally {
         }
         if is_cosmetic(kind) {
             tally.cosmetic += 1;
+            if finding["severity"].as_str() == Some("error") {
+                *tally.cosmetic_errors.entry(kind.to_string()).or_default() += 1;
+            }
             if kind == "isolated_copper" {
                 for item in finding["items"].as_array().into_iter().flatten() {
                     if let Some(layer) = item["description"]

@@ -71,6 +71,12 @@ pub struct KiCadFabDrc {
     pub unconnected_items: usize,
     pub warnings: usize,
     pub cosmetic: usize,
+    /// Those of `cosmetic` that KiCad reports at error severity (the
+    /// project's setting), by type: they do not block, and the count line
+    /// says so beside its errors (xESC's project rates `isolated_copper`
+    /// an error: plain kicad-cli showed 41 errors where the line said 0).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cosmetic_errors: BTreeMap<String, usize>,
     /// No error and no unconnected item.
     pub clean: bool,
     /// Findings remained and `--allow-findings` let the release go ahead.
@@ -733,6 +739,17 @@ impl KiCadFabDrc {
             self.warnings,
             self.cosmetic
         );
+        if !self.cosmetic_errors.is_empty() {
+            text.push_str(&format!(
+                " ({} of them errors by the project's severities, not blocking: {})",
+                self.cosmetic_errors.values().sum::<usize>(),
+                self.cosmetic_errors
+                    .iter()
+                    .map(|(kind, count)| format!("{kind} {count}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         if !self.footprint_own.is_empty() {
             text.push_str(&format!(
                 ", {} within one footprint each (not blocking)",
@@ -807,6 +824,7 @@ fn release_gate(
         unconnected_items: tally.unconnected,
         warnings: tally.warnings,
         cosmetic: tally.cosmetic,
+        cosmetic_errors: tally.cosmetic_errors.clone(),
         findings_allowed: false,
         report: "drc.json".into(),
     }
@@ -2071,5 +2089,33 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(fab_layers(&pcb, &defined, &options).unwrap(), ["F.Cu"]);
+    }
+
+    /// xESC's project rates `isolated_copper` an error (trial of
+    /// 2026-12-10): the line said "0 errors" where kicad-cli shows 41.
+    #[test]
+    fn the_count_line_names_the_cosmetic_findings_kicad_rates_errors() {
+        let island = serde_json::json!({
+            "type": "isolated_copper", "severity": "error",
+            "description": "Isolated copper fill",
+            "items": [{"description": "Zone [/PHASE_U_RAW] on F.Cu"}],
+        });
+        let silk = serde_json::json!({
+            "type": "silk_overlap", "severity": "warning", "description": "", "items": [],
+        });
+        let tally = tally_drc(&serde_json::json!({
+            "violations": [island.clone(), island, silk], "unconnected_items": [],
+        }));
+        let gate = release_gate(&tally, "b.kicad_dru", None, true);
+        assert!(gate.clean);
+        assert_eq!(
+            gate.counts_text(),
+            "0 errors, 0 unconnected items, 0 warnings, 3 cosmetic (2 of them errors by the project's severities, not blocking: isolated_copper 2)"
+        );
+        let tally = tally_drc(&serde_json::json!({"violations": [silk], "unconnected_items": []}));
+        assert_eq!(
+            release_gate(&tally, "b.kicad_dru", None, true).counts_text(),
+            "0 errors, 0 unconnected items, 0 warnings, 1 cosmetic"
+        );
     }
 }
