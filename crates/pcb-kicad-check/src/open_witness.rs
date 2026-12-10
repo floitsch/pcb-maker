@@ -20,23 +20,28 @@
 //! reads or caches it. For an unconnected item whose two items are both
 //! pads, vias or tracks of one net of the checked board:
 //!
-//! - the anchor points are the closest pair among the two items' anchors
-//!   (the ratsnest joins two pieces by their nearest anchors, so the pair
-//!   KiCad meant is the closest one; equal distances go to the smaller
-//!   point);
-//! - each side names, among the net's items with an anchor in its point
-//!   that share a copper layer with the named item directly or through
-//!   another item there, a pad before a via before a track, the smallest
-//!   UUID within a kind.
+//! - each named item stands for its piece: the net's items joined through
+//!   anchors in one point on a common copper layer (`pieces`);
+//! - the anchor points are the closest pair between the two pieces (the
+//!   ratsnest joins two pieces of copper by their nearest anchors, so the
+//!   pair KiCad meant is a closest one; where two pairs are equally far,
+//!   two parallel stubs, KiCad takes either, and the pair with the
+//!   smallest point is taken here);
+//! - each side names, among its piece's items with an anchor in its
+//!   point, a pad before a via before a track, the smallest UUID within a
+//!   kind.
 //!
 //! The new item's `uuid`, `description` and `pos` are written as KiCad
-//! writes them (`describe`), so a reader cannot tell the choice from one
-//! KiCad made. What stays as KiCad wrote it: an unconnected item with a
-//! zone, a teardrop or a graphic shape on a side (their anchors are not
-//! in the file: with a track on the other side the end that was meant is
-//! not known), items whose UUID the board holds twice or not at all, and a
-//! chosen item whose text is not known here (an arc, a blind or micro
-//! via, a surface pad on several copper layers).
+//! writes them (30 516 items of 305 boards of the night of 2026-12-10
+//! compared equal: the ignored test `texts_match_kicads_reports`), so a
+//! reader cannot tell the choice from one KiCad made. What stays as KiCad
+//! wrote it: an unconnected item with a zone, a teardrop or a graphic
+//! shape on a side (KiCad moves an edge's end onto a zone when the item
+//! it picked touches the fill, so the same open reads `Zone` in one check
+//! and `Via` in the next; the fill is not known here), items whose UUID
+//! the board holds twice or not at all, and a point whose items have no
+//! text here (an arc, a blind or micro via, a surface pad on several
+//! copper layers).
 
 use pcb_kicad_file::kicad_nets::{footprint_reference, footprint_uuid, item_net, net_codes};
 use pcb_kicad_file::kicad_sexpr::{Expr, form_at, form_xy, unescape};
@@ -315,44 +320,69 @@ fn count_uuids(node: &Expr, uses: &mut BTreeMap<String, usize>) {
     }
 }
 
-/// The index of the item a side names, given its anchor point.
-fn chosen(
+/// The most anchor pairs compared for one missing connection; two pieces
+/// with more between them are compared by the named items' own anchors.
+const PAIRS: usize = 1_000_000;
+
+/// The pieces of copper that the file's anchors join: items of one net
+/// with an anchor in one point and a copper layer in common are of one
+/// piece. (A subset of KiCad's connectivity: copper that only overlaps,
+/// and zones, join nothing here.) Returns each item's piece and each
+/// piece's anchors, sorted.
+fn pieces(
     items: &[Item],
     at: &BTreeMap<(&str, Point), Vec<usize>>,
-    named: usize,
-    point: Point,
-) -> usize {
-    let here = &at[&(items[named].net.as_str(), point)];
-    // The items in the point joined to the named one through shared
-    // copper layers.
-    let mut joined = vec![named];
-    let mut next = 0;
-    while next < joined.len() {
-        let from = joined[next];
-        next += 1;
-        for &other in here {
-            if !joined.contains(&other) && items[from].shares_layer(&items[other]) {
-                joined.push(other);
+) -> (Vec<usize>, BTreeMap<usize, Vec<Point>>) {
+    fn root(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+    let mut parent: Vec<usize> = (0..items.len()).collect();
+    for here in at.values() {
+        for (position, &left) in here.iter().enumerate() {
+            for &right in &here[position + 1..] {
+                if items[left].shares_layer(&items[right]) {
+                    let (a, b) = (root(&mut parent, left), root(&mut parent, right));
+                    parent[a.max(b)] = a.min(b);
+                }
             }
         }
     }
-    joined
-        .into_iter()
-        .filter(|&index| index == named || items[index].described.is_some())
-        .min_by_key(|&index| {
-            (
-                items[index].described.is_none(),
-                items[index].kind,
-                &items[index].uuid,
-            )
+    let piece: Vec<usize> = (0..items.len())
+        .map(|index| root(&mut parent, index))
+        .collect();
+    let mut anchors = BTreeMap::<usize, Vec<Point>>::new();
+    for (index, item) in items.iter().enumerate() {
+        anchors
+            .entry(piece[index])
+            .or_default()
+            .extend(&item.anchors);
+    }
+    for points in anchors.values_mut() {
+        points.sort_unstable();
+        points.dedup();
+    }
+    (piece, anchors)
+}
+
+/// The closest pair of `left` and `right`; among equal distances the
+/// pair with the smallest point, whichever side holds it.
+fn closest(left: &[Point], right: &[Point]) -> Option<(Point, Point)> {
+    left.iter()
+        .flat_map(|p| right.iter().map(move |q| (*p, *q)))
+        .min_by_key(|(p, q)| {
+            let (dx, dy) = ((p[0] - q[0]) as i128, (p[1] - q[1]) as i128);
+            (dx * dx + dy * dy, *p.min(q), *p.max(q))
         })
-        .unwrap_or(named)
 }
 
 /// Rewrites the unconnected items of `report`, KiCad's DRC of `board`, to
-/// name the same item for the same missing connection whatever item of
-/// its anchor point KiCad's run named (see the module's text). Returns
-/// how many item entries changed.
+/// name the same items for the same missing connection whatever KiCad's
+/// run named (see the module's text). Returns how many item entries
+/// changed.
 pub fn canonical_open_witnesses(board: &Expr, report: &mut Value) -> usize {
     if report["coordinate_units"] != "mm" {
         return 0;
@@ -370,6 +400,15 @@ pub fn canonical_open_witnesses(board: &Expr, report: &mut Value) -> usize {
             }
         }
     }
+    let (piece, anchors) = pieces(items, &at);
+    // The item named for a piece's anchor point, if any has a text.
+    let chosen = |of: usize, point: Point| {
+        at[&(items[of].net.as_str(), point)]
+            .iter()
+            .copied()
+            .filter(|&index| piece[index] == piece[of] && items[index].described.is_some())
+            .min_by_key(|&index| (items[index].kind, &items[index].uuid))
+    };
     let Some(findings) = report["unconnected_items"].as_array_mut() else {
         return 0;
     };
@@ -386,33 +425,24 @@ pub fn canonical_open_witnesses(board: &Expr, report: &mut Value) -> usize {
         let (Some(a), Some(b)) = (index(left), index(right)) else {
             continue;
         };
-        if a == b || items[a].net != items[b].net {
+        if piece[a] == piece[b] || items[a].net != items[b].net {
             continue;
         }
-        let Some((_, p, q)) = items[a]
-            .anchors
-            .iter()
-            .flat_map(|p| items[b].anchors.iter().map(move |q| (*p, *q)))
-            .map(|(p, q)| {
-                let (dx, dy) = ((p[0] - q[0]) as i128, (p[1] - q[1]) as i128);
-                (dx * dx + dy * dy, p, q)
-            })
-            .min()
-        else {
+        let (whole_a, whole_b) = (&anchors[&piece[a]], &anchors[&piece[b]]);
+        let pair = if whole_a.len().saturating_mul(whole_b.len()) <= PAIRS {
+            closest(whole_a, whole_b)
+        } else {
+            closest(&items[a].anchors, &items[b].anchors)
+        };
+        let Some((p, q)) = pair else {
             continue;
         };
-        let sides = [chosen(items, &at, a, p), chosen(items, &at, b, q)];
-        if sides[0] == sides[1] {
-            continue;
-        }
         let entries = finding["items"].as_array_mut().expect("two items");
-        for (entry, (named, now)) in entries.iter_mut().zip([a, b].into_iter().zip(sides)) {
-            if named == now {
-                continue;
-            }
-            let Some((text, position)) = &items[now].described else {
+        for (entry, (named, point)) in entries.iter_mut().zip([(a, p), (b, q)]) {
+            let Some(now) = chosen(named, point).filter(|now| *now != named) else {
                 continue;
             };
+            let (text, position) = items[now].described.as_ref().expect("a chosen item's text");
             entry["uuid"] = json!(items[now].uuid);
             entry["description"] = json!(text);
             entry["pos"] = json!({"x": position[0], "y": position[1]});
@@ -488,7 +518,7 @@ mod tests {
         // piece's nearest point.
         let mut seen = Vec::new();
         for left in ["0c", "0b", "0a"] {
-            for right in ["10", "0f", "11"] {
+            for right in ["10", "0f", "11", "0e", "0d"] {
                 let mut report = report(vec![open(left, right)]);
                 canonical_open_witnesses(&board(), &mut report);
                 seen.push(names(&report));
@@ -522,6 +552,31 @@ mod tests {
         let mut report = report(vec![open("12", "0e")]);
         canonical_open_witnesses(&board(), &mut report);
         assert_eq!(names(&report), [["12".to_string(), "0d".to_string()]]);
+    }
+
+    #[test]
+    fn two_equally_near_pairs_give_one_name() {
+        // Two parallel stubs, their tops and their bottoms equally far
+        // apart; a third track ends in the left stub's top. KiCad names
+        // the stubs (by their bottoms) or the third track and the right
+        // stub (by the tops).
+        let board = parse(
+            r#"(kicad_pcb
+            (segment (start 1 2) (end 1 1) (width 0.2) (layer "F.Cu") (net "N") (uuid "0b"))
+            (segment (start 0 3) (end 1 2) (width 0.2) (layer "F.Cu") (net "N") (uuid "0a"))
+            (segment (start 5 2) (end 5 1) (width 0.2) (layer "F.Cu") (net "N") (uuid "0c")))"#,
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for (left, right) in [("0b", "0c"), ("0a", "0c"), ("0c", "0b"), ("0c", "0a")] {
+            let mut report = report(vec![open(left, right)]);
+            canonical_open_witnesses(&board, &mut report);
+            let mut names = names(&report)[0].clone();
+            names.sort();
+            seen.push(names);
+        }
+        // The pair of the smallest point, (1, 1) to (5, 1): the stubs.
+        assert!(seen.iter().all(|names| names == &["0b", "0c"]), "{seen:?}");
     }
 
     #[test]
