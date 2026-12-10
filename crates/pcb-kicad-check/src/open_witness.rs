@@ -452,6 +452,66 @@ pub fn canonical_open_witnesses(board: &Expr, report: &mut Value) -> usize {
     changed
 }
 
+/// The net of a missing connection, read from KiCad's texts of its two
+/// items: every copper item's text carries its net in brackets (`Pad 2
+/// [ROW] of KEY1 on F.Cu`, `Zone [GND] on F.Cu and B.Cu, priority 0`).
+/// A net's name may hold brackets itself, so each text gives every
+/// reading from its first `[` to one of its `]`, and the net is the
+/// longest reading the two texts share. `None` when the finding has not
+/// two items or they share none.
+pub fn open_net(finding: &Value) -> Option<&str> {
+    fn readings(text: &str) -> impl Iterator<Item = &str> {
+        let inner = text.find('[').map_or("", |start| &text[start + 1..]);
+        inner
+            .match_indices(']')
+            .map(move |(end, _)| &inner[..end])
+            .filter(|net| !net.is_empty())
+    }
+    let [left, right] = finding["items"].as_array()?.as_slice() else {
+        return None;
+    };
+    let (left, right) = (
+        left["description"].as_str()?,
+        right["description"].as_str()?,
+    );
+    readings(left)
+        .filter(|net| readings(right).any(|other| other == *net))
+        .last()
+}
+
+/// What a missing connection means, whatever items KiCad named for it:
+/// the finding without its items, with its net. KiCad reports one
+/// missing connection per pair of a net's pieces that its ratsnest still
+/// joins, so a net in n pieces has n - 1 of them, and which items stand
+/// for a piece is KiCad's choice per check (any item of the anchor
+/// point; a zone when the item touches its fill). Two checks say the
+/// same about a net's connections exactly when they hold these keys
+/// equally often. `None` where the net cannot be read (`open_net`): such
+/// a finding is compared whole.
+pub fn open_meaning(finding: &Value) -> Option<Value> {
+    let net = open_net(finding)?;
+    let mut meaning = finding.clone();
+    let fields = meaning.as_object_mut()?;
+    fields.remove("items");
+    fields.insert("net".into(), json!(net));
+    Some(meaning)
+}
+
+/// How often `report` holds each missing connection, by its meaning
+/// (`open_meaning`); one whose net cannot be read counts as the whole
+/// finding, its items in one order.
+pub fn open_meanings(report: &Value) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for finding in report["unconnected_items"].as_array().into_iter().flatten() {
+        let mut finding = open_meaning(finding).unwrap_or_else(|| finding.clone());
+        if let Some(items) = finding["items"].as_array_mut() {
+            items.sort_by_cached_key(Value::to_string);
+        }
+        *counts.entry(finding.to_string()).or_default() += 1;
+    }
+    counts
+}
+
 /// KiCad's text and position for every item this module can name, by
 /// UUID: what a check of the texts against KiCad's own reports reads.
 pub fn described_items(board: &Expr) -> BTreeMap<String, (String, [f64; 2])> {
@@ -607,6 +667,47 @@ mod tests {
         .unwrap();
         let mut report = report(vec![open("02", "03")]);
         assert_eq!(canonical_open_witnesses(&board, &mut report), 0);
+    }
+
+    #[test]
+    fn a_missing_connection_means_its_net_whatever_items_name_it() {
+        let open = |left: &str, right: &str| {
+            json!({"type": "unconnected_items", "severity": "error",
+                "description": "Missing connection between items",
+                "items": [{"uuid": "a", "description": left}, {"uuid": "b", "description": right}]})
+        };
+        let via = open(
+            "Via [GND] on F.Cu - B.Cu",
+            "Track [GND] on B.Cu, length 0.7333 mm",
+        );
+        let zone = open(
+            "Zone [GND] on F.Cu and B.Cu, priority 0",
+            "Track [GND] on B.Cu, length 0.7333 mm",
+        );
+        assert_eq!(open_net(&via), Some("GND"));
+        assert_eq!(open_meaning(&via), open_meaning(&zone));
+        assert_eq!(
+            open_meaning(&via).unwrap(),
+            json!({"type": "unconnected_items", "severity": "error",
+                "description": "Missing connection between items", "net": "GND"})
+        );
+        // A net's own brackets, and a bracket in a layer's name after it.
+        let bus = open(
+            "Pad 3 [/D[0]] of U1 on F.Cu",
+            "Track [/D[0]] on In1[x].Cu, length 1.0000 mm",
+        );
+        assert_eq!(open_net(&bus), Some("/D[0]"));
+        assert_ne!(open_meaning(&bus), open_meaning(&via));
+        // Texts without a common net, or another number of items.
+        assert_eq!(
+            open_net(&open("Via [A] on F.Cu - B.Cu", "Via [B] on F.Cu - B.Cu")),
+            None
+        );
+        assert_eq!(open_net(&open("a", "b")), None);
+        assert_eq!(
+            open_net(&json!({"items": [{"description": "Via [A] on F.Cu - B.Cu"}]})),
+            None
+        );
     }
 
     /// The texts and positions of this module against KiCad's own: every

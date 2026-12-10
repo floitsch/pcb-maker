@@ -32,10 +32,12 @@ it, and but for one input that is not the tool's: KiCad's DRC names a
 missing connection by other items from run to run on the same board
 bytes, and the repairs after the route read the names. The names of
 pads, vias and tracks are made the same before anything reads them
-(`open_witness.rs`, 2026-12-10); a missing connection with a zone on a
-side is still named by the zone in one check and by a via or track of
-its island in the next, so a board whose repairs work on such an open
-can still come out two ways (see "Gotchas"). A layout's default budget is 1500 s of work:
+(`open_witness.rs`, 2026-12-10), and a repair's copper is accepted by
+what the missing connections mean, not by their names; a missing
+connection with a zone on a side is still named by the zone in one
+check and by a via or track of its island in the next, and where a
+repair searches still follows the names, so a board whose repairs work
+on such an open can still come out two ways (see "Gotchas"). A layout's default budget is 1500 s of work:
 the placement race gets up to 40 %, the moves up to 65 % of the total,
 the final ladder what is left.
 
@@ -563,10 +565,31 @@ CPU pairs reserve for both sides at once and start both inside it
   points being the closest pair between the two pieces of copper: where
   two pairs are equally far (two parallel stubs) KiCad takes either
   (Wonkle, one of its 364 opens).
-  Not covered: a zone on a side (KiCad moves the edge's end onto the
+  Not renamed: a zone on a side (KiCad moves the edge's end onto the
   zone when the item it picked touches the fill, so the same open reads
   `Zone` or `Via`/`Track`; MSign's routed board, 7 of 14 checks each
-  way), arcs, blind vias and items without a unique UUID.
+  way), arcs, blind vias and items without a unique UUID. Since
+  2026-12-10 two reports' missing connections are compared by what they
+  mean, not by the names (`open_witness::open_meanings`, behind
+  `finding_counts`, `preserved` and the repairs' "same opens" tests): a
+  net in n pieces has n - 1 missing connections whatever items stand
+  for them, so a finding counts as itself without its items, with its
+  net (read from the two items' texts; where that fails, the whole
+  finding as before). Violations are compared whole as before: their
+  items and the items' order were equal in 8 cold checks each of three
+  routed boards (MegaDrive, osprey, link; only the list's order moved).
+  What still reads the names, and can decide otherwise when a side
+  reads `Zone`: where the local open repair searches (`local.rs`: an
+  open with a zone on a side has no endpoint there,
+  `native_endpoints_unavailable`, and the window follows the named
+  positions), `terminal_launch/detour.rs` (wants two pads named),
+  `zone_island.rs` (wants a zone named on both sides), the relocation's
+  witness (`relocated_open_repair/generated.rs`: pads and route items
+  only), the fill hand-off's witness proof
+  (`fill_handoff/connectivity.rs`: two more KiCad probes, or a refusal
+  on an ordered board), `open_repair/connectivity.rs` `open_pairs`,
+  `panel_witness.rs`, `zone_open.rs` and `rule_area_open_repair.rs`
+  `opened`.
 - KiCad check cost: a DRC with the user's global library tables costs
   seconds and gigabytes per call on any board, so the checks run with a
   library-free configuration (`kicad_config.rs`;

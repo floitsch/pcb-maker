@@ -164,7 +164,8 @@ fn only_width_improves(before: &Value, trial: &Value) -> Result<bool, String> {
     };
     Ok(
         without_active_widths(before) == without_active_widths(trial)
-            && keys(before, "unconnected_items") == keys(trial, "unconnected_items")
+            && pcb_kicad_check::open_witness::open_meanings(before)
+                == pcb_kicad_check::open_witness::open_meanings(trial)
             && keys(before, "schematic_parity") == keys(trial, "schematic_parity"),
     )
 }

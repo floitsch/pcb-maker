@@ -449,15 +449,23 @@ fn native_open_witnesses<'a>(
 
 type Findings = BTreeMap<String, usize>;
 
+/// How often `report` holds each finding of `key`. A violation is the
+/// whole finding, its items in one order. A missing connection is what
+/// it means (`open_meaning`: the finding and its net, not the items
+/// KiCad named for it this time), so two checks compare equal when every
+/// net is in as many pieces in both.
 pub(crate) fn finding_counts(report: &Value, key: &str) -> Result<Findings, String> {
     let mut counts = BTreeMap::new();
     if matches!(key, ACROSS_KEY | "schematic_parity") && report.get(key).is_none() {
         return Ok(counts);
     }
-    for finding in report[key]
+    let findings = report[key]
         .as_array()
-        .ok_or_else(|| format!("invalid native DRC report: missing array {key}"))?
-    {
+        .ok_or_else(|| format!("invalid native DRC report: missing array {key}"))?;
+    if key == "unconnected_items" {
+        return Ok(pcb_kicad_check::open_witness::open_meanings(report));
+    }
+    for finding in findings {
         let mut finding = finding.clone();
         if let Some(items) = finding["items"].as_array_mut() {
             items.sort_by_cached_key(Value::to_string);
@@ -1694,6 +1702,49 @@ mod tests {
         trial["unconnected_items"] = json!([]);
         trial["schematic_parity"] = json!([finding("new parity")]);
         assert!(!preserved(&original, &trial).unwrap());
+    }
+
+    #[test]
+    fn a_missing_connection_under_another_name_is_no_new_finding() {
+        let open = |net: &str, left: &str, right: &str| {
+            json!({"type": "unconnected_items", "severity": "error",
+                "description": "Missing connection between items",
+                "items": [
+                    {"uuid": left, "description": format!("{left} [{net}] on F.Cu")},
+                    {"uuid": right, "description": format!("{right} [{net}] on F.Cu")}]})
+        };
+        let report = |opens: Vec<Value>| json!({"violations": [], "unconnected_items": opens});
+        // GND in three pieces and ROW in two; a repair joins two of
+        // GND's, and KiCad names the remaining one by its zone this time.
+        let before = report(vec![
+            open("GND", "Via", "Track"),
+            open("GND", "Pad", "Track"),
+            open("ROW", "Pad", "Pad"),
+        ]);
+        let after = report(vec![
+            open("GND", "Zone", "Track"),
+            open("ROW", "Pad", "Pad"),
+        ]);
+        assert!(preserved(&before, &after).unwrap());
+        // The same number of missing connections, one moved to another
+        // net: ROW is in one piece more than before.
+        let moved = report(vec![
+            open("GND", "Zone", "Track"),
+            open("ROW", "Pad", "Pad"),
+            open("ROW", "Pad", "Via"),
+        ]);
+        assert!(!preserved(&before, &moved).unwrap());
+        assert_ne!(
+            finding_counts(&before, "unconnected_items").unwrap(),
+            finding_counts(&moved, "unconnected_items").unwrap()
+        );
+        // Violations stay whole findings: another item is another finding.
+        let clearance = |uuid: &str| {
+            json!({"violations": [{"type": "clearance", "severity": "error",
+                "items": [{"uuid": uuid, "description": "Track [GND] on F.Cu"}]}],
+                "unconnected_items": []})
+        };
+        assert!(!preserved(&clearance("a"), &clearance("b")).unwrap());
     }
 
     #[test]
