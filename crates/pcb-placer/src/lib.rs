@@ -338,8 +338,8 @@ fn side_overfull(problem: &Problem, with_fixed: bool) -> bool {
 /// none at KiCad's legality): no placement at this level seats it. A
 /// header as long as the board (UPduino's two rows of 24 pins, 61.97 mm
 /// on 62.0 mm) fits only from the level on that counts its copper; the
-/// levels before it annealed and legalised in vain, and the work ran out
-/// two levels short of it. A necessary condition (the outline's box, not
+/// levels before it annealed and legalised in vain, and the placement
+/// kept was of a level two short of it. A necessary condition (the outline's box, not
 /// its shape); parts held at an edge or reaching over one, which may lie
 /// partly outside, are left out.
 fn misfit(problem: &Problem) -> bool {

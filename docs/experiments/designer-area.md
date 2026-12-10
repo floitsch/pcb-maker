@@ -277,8 +277,8 @@ EVIDENCE
 
 - **UPduino on the designer's outline still has no place for its two
   headers**, and the cause is now one test. The level skip brings the
-  placement to the level that counts the copper (it ended two levels
-  short before), and there it puts the headers where the designer has
+  placement to the level that counts the copper (the placement kept
+  was of a level two short of it before), and there it puts the headers where the designer has
   them, along the two long edges (`runs/exp/upduino-right`). The
   library's `PinHeader_1x24` has a courtyard of 61.97 x 3.54 mm; the
   outline is 62.0 mm with corners rounded at 0.7 mm and mounting holes

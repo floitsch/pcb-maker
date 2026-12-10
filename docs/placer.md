@@ -499,9 +499,13 @@ it keeps from the edge at that level (`misfit`: the edge margin, less
 its copper's inset from the level on that lets bodies near the edge,
 none at KiCad's legality). A header as long as the board (UPduino's two
 rows of 24 pins, 62.0 mm on 62.0 mm, their copper 0.9 mm inside the
-courtyard) fits from the inset level on; before, the six levels ahead
-of it annealed and legalised in vain and the work ran out at the fifth.
-The skeleton's first level is found the same way (`first_fitting_level`).
+courtyard) fits from the inset level on; before, the levels ahead of it
+annealed and legalised in vain, and the placement kept was the fifth
+level's, two short of it. The test is of the outline's box, a necessary
+condition: on UPduino's outline with its rounded corners the headers
+still have no place
+([experiments/designer-area.md](experiments/designer-area.md)). The
+skeleton's first level is found the same way (`first_fitting_level`).
 
 **At each level**, a fresh anneal runs from the global placement's poses
 (`anneal::anneal`), pair rows turn to face their pairs
