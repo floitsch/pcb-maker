@@ -91,6 +91,9 @@ pub struct KiCadAreaPart {
     pub pads_mm2: f64,
     /// The share of the body its pads' box takes.
     pub pad_box_share: f64,
+    /// The body's area beyond the outline's box (a connector over the
+    /// edge).
+    pub over_edge_mm2: f64,
     /// The nearest other body on the side and the gap to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nearest: Option<String>,
@@ -284,6 +287,15 @@ pub fn area_kicad_board(
             .tight
             .map(|tight| [tight[2] - tight[0], tight[3] - tight[1]]);
         let mine = boxes_of(component, pose);
+        let over_edge: f64 = {
+            let (center, half) = (component.center(pose), component.half_extent(pose.angle));
+            let inside = |axis: usize| {
+                ((center[axis] + half[axis]).min(bounds[axis + 2])
+                    - (center[axis] - half[axis]).max(bounds[axis]))
+                .max(0.0)
+            };
+            4.0 * half[0] * half[1] - inside(0) * inside(1)
+        };
         // The nearest other footprint's body on a side the part is on.
         let mut nearest: Option<(f64, usize)> = None;
         for other in 0..footprints {
@@ -380,6 +392,7 @@ pub fn area_kicad_board(
             } else {
                 0.0
             },
+            over_edge_mm2: round(over_edge),
             nearest: nearest.map(|(_, other)| lowered.references[other].clone()),
             gap_mm: nearest.map(|(gap, _)| (gap * 1000.0).round() / 1000.0),
         });

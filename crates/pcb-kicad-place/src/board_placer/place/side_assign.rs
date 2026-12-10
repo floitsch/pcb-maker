@@ -33,6 +33,8 @@ const LARGE_IC_PADS: usize = 32;
 
 /// The passes of the refinement after the first choice.
 const REFINE_PASSES: usize = 4;
+/// The share of the wanted area the refinement's moves may leave it by.
+const REFINE_SLACK: f64 = 0.05;
 
 /// What the sides of a board looked like before the placement and what
 /// the tool did about them (`sides` in board-placer.json): present when a
@@ -259,8 +261,24 @@ pub(super) fn assign_sides(
         transferred += candidates[slot].2;
     }
     if over && wanted > transferred {
+        // A second start, the largest parts first: where one part of few
+        // nets carries the area (a display over half the board), the
+        // growth by nets passes it by until it no longer fits the area
+        // wanted, and sends every small part instead. The start that
+        // leaves fewer nets spanning stands, where it moves at least as
+        // much area as the other or comes within the refinement's slack
+        // of the area wanted.
+        let mut by_area = partition.clone();
+        let mut carried = transferred;
+        by_area.grow_largest(&candidates, wanted, &mut carried);
+        by_area.refine(&candidates, wanted, &mut carried);
         partition.grow(&candidates, wanted, &mut transferred);
         partition.refine(&candidates, wanted, &mut transferred);
+        if by_area.spanning() < partition.spanning()
+            && (carried >= transferred || carried >= (1.0 - REFINE_SLACK) * wanted)
+        {
+            partition = by_area;
+        }
     }
     let selected: Vec<_> = (0..candidates.len())
         .filter(|&slot| partition.back[slot])
@@ -477,6 +495,7 @@ pub(crate) fn nets_on_both_sides(problem: &core::Problem) -> usize {
 
 /// The two-way partition: the candidates' sides, and per small net how
 /// many of its surface-mount parts lie on each side.
+#[derive(Clone)]
 struct Partition {
     /// Per candidate (by its place in the candidates): on the back.
     back: Vec<bool>,
@@ -599,12 +618,49 @@ impl Partition {
         }
     }
 
+    /// The other first choice: the largest part that still fits the area
+    /// goes to the back, then the next, until `wanted` area has moved
+    /// (the one that leaves fewer nets spanning first among equals).
+    fn grow_largest(
+        &mut self,
+        candidates: &[(usize, usize, f64)],
+        wanted: f64,
+        transferred: &mut f64,
+    ) {
+        while *transferred < wanted {
+            let best = (0..candidates.len())
+                .filter(|&slot| {
+                    !self.back[slot]
+                        && !self.locked[slot]
+                        && *transferred + candidates[slot].2 / 2.0 <= wanted
+                })
+                .max_by(|&a, &b| {
+                    candidates[a]
+                        .2
+                        .total_cmp(&candidates[b].2)
+                        .then(self.gain(a).cmp(&self.gain(b)))
+                        .then(b.cmp(&a))
+                });
+            let Some(slot) = best else { break };
+            self.flip(slot);
+            *transferred += candidates[slot].2;
+        }
+    }
+
+    /// The small nets with parts on both sides.
+    fn spanning(&self) -> usize {
+        self.count
+            .iter()
+            .filter(|count| count[0] > 0 && count[1] > 0)
+            .count()
+    }
+
     /// Fiduccia-Mattheyses passes: every free candidate changes sides once,
     /// best gain first, while the moved area stays within a twentieth of
     /// `wanted` (or as near as the first choice came); the pass keeps the
     /// prefix of its moves with the fewest spanning nets.
     fn refine(&mut self, candidates: &[(usize, usize, f64)], wanted: f64, transferred: &mut f64) {
-        let slack = 0.05 * wanted;
+        let slack = REFINE_SLACK * wanted;
         let low = (wanted - slack).min(*transferred);
         let high = (wanted + slack).max(*transferred);
         let pinned = self.locked.clone();
@@ -738,6 +794,38 @@ mod tests {
                 && line.contains(r#"{"front":["R*","U*"]}"#),
             "{line}"
         );
+    }
+
+    /// A display as large as every other part together, on two nets of
+    /// one IC (Bus Pirate 6: a display over 47 % of the board on twelve
+    /// pads, which the designer has on the back; grown by nets alone the
+    /// choice sent the 206 small parts there and left the display).
+    #[test]
+    fn one_large_part_of_few_nets_goes_to_the_back_alone() {
+        let display = r#"(footprint "Lib:Display" (layer "F.Cu") (at 8 5)
+                (property "Reference" "LCD1")
+                (fp_rect (start -7.25 -4.75) (end 7.25 4.75) (layer "F.CrtYd"))
+                (pad "1" smd rect (at -0.5 4) (size 0.4 0.4) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "B1"))
+                (pad "2" smd rect (at 0.5 4) (size 0.4 0.4) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "B2")))"#;
+        let mut pcb = parse(
+            &encode(&board())
+                .replacen(
+                    "(footprint \"Lib:Header\"",
+                    &format!("{display} (footprint \"Lib:Header\""),
+                    1,
+                )
+                .replacen("(end 16 11)", "(end 30 12)", 1),
+        )
+        .unwrap();
+        let lowered = lower_placement(&pcb, &config()).unwrap();
+        let choice = assign_sides(&mut pcb, &lowered, &[], None).unwrap();
+        assert!(choice.given.utilization[0] > choice.given.target_utilization);
+        assert_eq!(choice.moved, ["LCD1"]);
+        let after = lower_placement(&pcb, &config()).unwrap();
+        let report = sides_report(&after, &choice).unwrap();
+        // Its two nets span the sides; with every other candidate on the
+        // back they did too, and the net at the connector with them.
+        assert_eq!(report.nets_on_both_sides, 2);
     }
 
     /// A socket's pins take their field on the back: the back is that
