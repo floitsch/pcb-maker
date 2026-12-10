@@ -9,6 +9,10 @@
 //! KiCad's check is skipped (`skip_native_verification`), so no kicad-cli
 //! is needed, and the wall guard is off (`PCB_ROUTER_NO_WALL_GUARD`), so
 //! that the machine's load cannot cut the route. About 15 s a run.
+//!
+//! A second test routes the same board with KiCad's check and the repairs
+//! after it, twice (1 and 4 threads, each with an empty DRC cache), and
+//! compares the boards' bytes; it needs kicad-cli and is skipped without.
 
 use std::{
     fs,

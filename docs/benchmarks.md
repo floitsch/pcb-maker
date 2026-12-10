@@ -825,7 +825,13 @@ needs every footprint found (`missing`).
 A layout is deterministic for its binary, task, rates and settings,
 whatever its thread count, unless the wall clock cuts it (such rows carry
 `cut`). One run per side answers a quality question; a repeat gives the
-same rows.
+same rows. The repairs that read KiCad's report are the exception to
+check for when two runs of one binary differ: KiCad names a missing
+connection by other items from run to run (handover.md, "Gotchas";
+pads, vias and tracks are named alike since 2026-12-10, a zone's side is
+not), and a shared DRC cache makes the second run repeat the first, so
+a repeat with the same cache proves less than one with
+`PCB_MAKER_CACHE_DIR` at an empty directory.
 
 - **Reference work rates.** Budgets are in seconds of work, not wall time,
   at the reference's rates (3.15e6 expansions and 150e6 placer units a
