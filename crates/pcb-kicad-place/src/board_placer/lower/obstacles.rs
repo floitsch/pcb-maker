@@ -508,7 +508,11 @@ pub(super) fn add_footprint_rule_areas(
             // on each).
             // One that forbids pads only keeps other parts' pads out, as
             // a hole's ring does.
-            if component.side.collides(problem.components[index].side) {
+            // Not of a part that reaches over an edge with it (`overhang`):
+            // that area lies outside the board, where no part goes.
+            if component.side.collides(problem.components[index].side)
+                && problem.constraints.overhang(index).is_none()
+            {
                 // The area's own points in the part's frame: the box of
                 // its box on the board would grow with the part's angle.
                 let local = zone_local_box(zone, builder.source_at[index]).unwrap_or(local);

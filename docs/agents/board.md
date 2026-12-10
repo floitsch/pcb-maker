@@ -214,7 +214,14 @@ Full reference: [constraints.md](../constraints.md).
 - **`hollow`** lets parts sit inside a big part's outline (a shield, a
   module above parts): only its pads block. Parts with holes still stay
   out of its courtyard's shapes, as KiCad forbids holes inside a
-  courtyard.
+  courtyard. Pin rows without a courtyard that span the board and leave
+  its other parts no room (a board in a Pro Micro's form, its two rows
+  one footprint) need no entry: the tool places the other parts between
+  them, those with holes too.
+- A rule area inside a footprint (a radio module's antenna keepout)
+  goes where the footprint goes: no part is placed in it, on either
+  side it covers. To let it reach over the board's edge instead, give
+  the part an `edge` entry with `overhang`.
 - **`near`, `group` and `relative`** keep parts together; **`apart`** keeps
   them away from each other; **`row`** puts parts in a line at a pitch (LED
   bars, key rows). A row moves as its first part: other constraints name
