@@ -1885,6 +1885,19 @@ fn set_checking(megabytes: f64) {
     }
 }
 
+/// `PCB_MAKER_LEDGER_INSIDE` for a process this one starts to go on with
+/// its own run (the layout on the designers' size after the compact
+/// attempt, which waits for it and allocates no more): this process's
+/// reservation, where it holds one and does not itself run inside a
+/// harness's (that one is inherited with the environment).
+pub fn inside_value() -> Option<String> {
+    let guard = own();
+    let own = guard
+        .as_ref()
+        .filter(|own| !own.broken && own.inside.is_none())?;
+    (own.base_mb + own.extra_mb > 0.0).then(|| format!("{} {:?}", std::process::id(), own.started))
+}
+
 /// Removes this process's reservation (at exit; a process that dies
 /// without it loses it by the pid rule).
 pub fn release() {

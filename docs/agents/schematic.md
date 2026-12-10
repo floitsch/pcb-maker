@@ -46,7 +46,10 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
      `--mechanical-from <that board.kicad_pcb>` instead (delete a
      part's `place` entry in `constraints.json` to release it).
 2. **Place check: do the parts fit, and do the constraints hold?** No
-   routing; seconds to a few minutes.
+   routing; seconds to a few minutes. On an outline the tool sizes it
+   checks the compact size first (a yes there says the parts fit; the
+   layout may still go on at the larger size where the board does not
+   route on the compact one, and says so).
    - Exit 0: go on.
    - Exit 1: the `next:` lines name the edit (parts on the back, a larger
      outline as a ready `"outline"` entry, a looser constraint). Edit
@@ -56,7 +59,13 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
    shows progress. The project is `out/result/`, the verdict
    `out/verdict.json` ([verdict.md](verdict.md)).
    - Exit 0 (`verdict: complete`): go on; the `next:` lines are
-     observations (parts on the back, supply widths, decoupling).
+     observations (parts on the back, supply widths, decoupling). Where
+     the tool sized the outline, `sized_outline` in the verdict has the
+     size, whether it is the compact one, and the `outline` entry that
+     pins it for later runs; where the compact size did not complete,
+     its attempt is in `out/compact-attempt/` and the board is on the
+     larger size (the first lines of the run say so, and that a third of
+     the budget went there).
    - Exit 1 (`incomplete`): act on the first `next:` lines, in their
      order; `out/verdict.json` has each in full under `next_actions`,
      often with a ready command (another `--placement-seed`, a `near`
@@ -102,7 +111,14 @@ footprint and clearance checks.
   `--mechanical-from <board>` also holds its connectors, switches,
   indicators, parts over the edge and locked parts where they are (both
   below). Without either, `"outline": {}` in `constraints.json` sizes
-  the board from the parts. The outline of the project's own board is
+  the board from the parts: the tool tries a compact board first (1.25
+  times the parts' area with their spacing, parts on both sides where
+  the front alone would be over 70 % full) and goes on at the size
+  designers use at the median (2 times on two copper layers, 1.5 on
+  more) where parts find no place on it or the layout on it does not
+  end complete; `sized_outline` in the verdict says which size the board
+  is on and why (`compact`, `compact_attempt`), with the `outline` entry
+  that pins it. The outline of the project's own board is
   not taken without asking (it would bind a board of your own, and a
   dense board need not fit the designer's outline with this placement):
   where that board has one, `outline_from_candidate` (`board`,
@@ -247,8 +263,9 @@ and reads the schematic's reference, not the library's. Libraries outside
 the project folder (`${KIPRJMOD}/../lib`) are used but not copied. All
 footprints sit at one point and there is no outline. Next to the board it writes, unless they exist:
 - `constraints.json`: `"move_all": true`, `"outline": {}` (sized from the
-  parts, once: the place check and the layout report the same
-  `sized_outline`, with the entry that pins it), and the plug-in connectors (USB, RF, audio and barrel jacks,
+  parts: the compact size first, in the place check and in the layout
+  alike, and the designers' size where the board does not come out on
+  it; `sized_outline` reports the size with the entry that pins it), and the plug-in connectors (USB, RF, audio and barrel jacks,
   D-sub, network, video, card edges, terminal blocks by footprint name)
   on `"edge": "any"`, facing out; so is a connector by its reference (`J`,
   `P`, `CN`, `CON`, `X`) whose courtyard reaches beyond its pads on one

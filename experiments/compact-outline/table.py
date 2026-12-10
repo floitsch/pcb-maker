@@ -63,12 +63,17 @@ def row(name, factor):
     if out.exists():
         found = re.search(r"first route [0-9.]+s: (\d+) open", out.read_text())
         first = found.group(1) if found else ""
-    trials = verdict.get("outline_trials") or []
-    tried = ", ".join(f"{t['size_mm'][0]:g}x{t['size_mm'][1]:g}:{t['outcome']}" for t in trials if t.get("size_mm"))
+    attempt = sized.get("compact_attempt")
+    tried = ""
+    if sized.get("compact"):
+        tried = "the compact size"
+    elif attempt:
+        tried = (f"the designers' size after {attempt['size_mm'][0]:g} x {attempt['size_mm'][1]:g}: "
+                 f"{attempt['outcome']} ({attempt['work_seconds']:.0f} s)")
     return (f"| {name} | {factor} | {size[0]:g} x {size[1]:g} | {area / parts if parts else 0:.2f} | "
             f"{area / designer if designer else 0:.2f} | {back} | {first} | {what} | "
             f"{verdict.get('kicad_unconnected_items', verdict.get('open_connections'))} | {copper.get('vias', '')} | "
-            f"{copper.get('track_length_mm', 0):.0f} | {verdict.get('work_seconds', 0):.0f} | {wall} |"
+            f"{copper.get('track_length_mm', 0):.0f} | {verdict.get('work_seconds') or 0:.0f} | {wall} |"
             + (f" {tried} |" if tried else ""))
 
 

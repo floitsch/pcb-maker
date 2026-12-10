@@ -145,13 +145,17 @@ impl Attempt {
         );
         let executable =
             std::env::current_exe().map_err(|error| format!("the running binary: {error}"))?;
-        let status = std::process::Command::new(executable)
-            .arg("layout-kicad-board")
-            .args(arguments)
-            .env(
-                ATTEMPT_VARIABLE,
-                serde_json::to_string(&attempt).map_err(|error| error.to_string())?,
-            )
+        let mut command = std::process::Command::new(executable);
+        command.arg("layout-kicad-board").args(arguments).env(
+            ATTEMPT_VARIABLE,
+            serde_json::to_string(&attempt).map_err(|error| error.to_string())?,
+        );
+        // It runs inside this process's memory reservation: the attempt is
+        // over and this process only waits.
+        if let Some(inside) = pcb_kicad::ledger::inside_value() {
+            command.env("PCB_MAKER_LEDGER_INSIDE", inside);
+        }
+        let status = command
             .status()
             .map_err(|error| format!("the layout on the designers' size: {error}"));
         // The attempt's files, beside the layout's (where it left any).
