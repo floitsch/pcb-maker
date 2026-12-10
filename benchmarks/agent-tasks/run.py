@@ -1740,12 +1740,17 @@ class MemoryGate:
     naming it (`inside_environment`, through harness_common.run_group on
     the board's thread), so that they reserve only what they need beyond
     it. Once the board's binary has ended, each binary after it runs
-    inside a reservation of one short request (AFTER_RUN_MB: a binary's
-    own 2 GB beside one KiCad check) that the gate admits for it, short,
-    when it starts and releases when it ends (`child_done`; since
-    2026-12-10: until then one such reservation was held from the first
-    of those binaries to the board's end, 4.2 GB that nothing used between
-    them and that every other start counted whole). Before 2026-10-27 they
+    inside a reservation of one short request, the board's expected peak
+    again (at most AFTER_RUN_MB: a binary's own 2 GB beside one KiCad
+    check), that the gate admits for it, short, when it starts and
+    releases when it ends (`child_done`). The expected peak is measured
+    over the board's whole run, these binaries included; one that needs
+    more reserves the rest itself. Until 2026-12-10 one reservation of
+    AFTER_RUN_MB was held from the first of those binaries to the board's
+    end: 4.2 GB that an expansion board's check (81-174 MB for the whole
+    process tree) did not use, that every other start counted whole, and
+    that needed 6.2 GB free where the board itself had needed 3. Before
+    2026-10-27 they
     ran outside any reservation: the nightly's binaries 1.3-2.1 GB outside
     any holder in the headroom samples of 2026-10-26/27."""
 
@@ -1774,6 +1779,8 @@ class MemoryGate:
         # the tokens whose board's binary has ended: their key is one
         # binary's reservation after the run (inside_environment)
         self.after = set()
+        # token -> what the board was admitted with (MB)
+        self.sizes = {}
         self.next_token = 0
 
     def floor_mb(self, kind=None):
@@ -1795,6 +1802,7 @@ class MemoryGate:
             self.next_token += 1
             self.keys[token] = key
             self.names[token] = what
+            self.sizes[token] = expected_mb
         # The binaries this thread starts for the board run inside its
         # reservation (harness_common.run_group).
         harness_common.set_board_ledger(lambda: self.inside_environment(token), lambda: self.child_done(token))
@@ -1822,6 +1830,7 @@ class MemoryGate:
             moved = self.moved.get(token)
             what = self.names.get(token, "?")
             after = token in self.after
+            size = min(self.AFTER_RUN_MB, self.sizes.get(token) or self.AFTER_RUN_MB)
         if not after:
             if moved is None:
                 return {} if key is None else {"PCB_MAKER_LEDGER_INSIDE": harness_common.inside_value(key)}
@@ -1835,7 +1844,7 @@ class MemoryGate:
                 self.moved.pop(token, None)
                 self.after.add(token)
         if key is None:
-            key = harness_common.admit(self.ledger, self.AFTER_RUN_MB, f"run.py: {what} (after the run)",
+            key = harness_common.admit(self.ledger, size, f"run.py: {what} (after the run)",
                                        harness_common.FLOOR_KEEP_MB, poll_seconds=self.poll_seconds,
                                        log=lambda text: print(text, file=sys.stderr, flush=True),
                                        priority=self.priority, short=True)
@@ -1858,6 +1867,7 @@ class MemoryGate:
                 key = self.keys.pop(token, None)
                 self.moved.pop(token, None)
                 self.names.pop(token, None)
+                self.sizes.pop(token, None)
                 self.after.discard(token)
             self.ledger.release(key)
         harness_common.set_board_ledger(None)

@@ -986,22 +986,45 @@ who holds and who waits; `--lock` still takes the exclusive tier lock
 share the machine. The rules are the same in
 `crates/pcb-kicad-check/src/ledger.rs` and `benchmarks/harness_common.py`.
 
-- **Capacity**: MemTotal less the memory outside the ledger (the median
-  of the headroom samples of the last six hours when they are fresh: at
-  least 360, the newest at most a day old; else 25 % of MemTotal), at
-  most MemTotal less 6 GB (`PCB_MAKER_LEDGER_MARGIN_MB`).
-  `PCB_MAKER_LEDGER_TOTAL_MB` replaces it.
-- **The floor**: run.py keeps the memory available, less what the
-  reservations still grow by, above a floor per board: 2 GB to keep
-  (`FLOOR_KEEP_MB`), plus the 0.95 quantile of how far the memory outside
-  the ledger rose within 10 minutes over the last six hours of samples,
-  plus the tier's overshoot (measured peak less declared, from
-  estimates.json). Without an hour of fresh samples it is 10 GB.
-  `--min-free-gb` overrides it. A binary's new request keeps the same
-  floor (without the overshoot); a short request keeps 2 GB. The samples
-  live in `<ledger>.headroom.json`; run.py samples while it runs, and
-  `python3 benchmarks/ledger_headroom.py [--sample --for S]` samples or
-  prints the floor per kind.
+- **Capacity**: MemTotal less 6 GB (`PCB_MAKER_LEDGER_MARGIN_MB`); it
+  bounds the sum of the declared peaks. `PCB_MAKER_LEDGER_TOTAL_MB`
+  replaces it.
+- **What is free**: a request starts when, beside the capacity, the
+  memory available now (MemAvailable) less what the admitted runs have
+  reserved and not yet used covers its expected peak and a floor. A
+  reservation counts by its unused part alone (its megabytes less its
+  process's resident size, with kicad-cli's while a check runs): what a
+  run uses is gone from MemAvailable already. run.py's floor per board
+  is 2 GB to keep (`FLOOR_KEEP_MB`) plus the tier's overshoot (measured
+  peak less declared, from estimates.json); `--min-free-gb` overrides it
+  (the nightly passes 8). A binary's own request keeps the 2 GB. A run
+  that holds memory and asks for more goes by the memory available as it
+  is, less the 2 GB.
+- **What it was until 2026-12-10, and why not**: from 2026-10-27 the
+  capacity was MemTotal less the median memory outside the ledger and
+  the floor added the 0.95 quantile of how far that memory rose within
+  ten minutes, both from the headroom samples of the last six hours. On
+  this machine, whose owner runs other large jobs, that made a capacity
+  of 34 GB of 62.7 and a floor of 16-19 GB in every start, whether such a
+  job was growing or not: boards of 1.2 GB waited up to an hour with
+  26 GB available, a fresh agent's layout of 792 MB 11 minutes with
+  28 GB, and every agent set `PCB_MAKER_LEDGER_SHORT=1`, which skipped
+  the order as well. What other processes have taken is in MemAvailable;
+  what they may yet take is not every start's to reserve. The night that
+  died of memory (2026-10-22) died because runs admitted together grew
+  into each other unseen, which the reservations' unused parts prevent.
+  The samples are still recorded (`<ledger>.headroom.json`; run.py
+  samples while it runs, `python3 benchmarks/ledger_headroom.py
+  [--sample --for S]` samples or prints them) as a record; no start
+  reads them.
+- **A wait is said and bounded**: run.py logs `waiting for memory (...)`
+  at once and `still waiting` every 5 minutes. A binary started directly
+  says on stderr at once what it waits for, when it gives up and how to
+  run without the ledger; held back only by the order or a drain it goes
+  ahead after 60 s, without the memory it ends with exit 4 after 600 s
+  ([agents/machine.md](agents/machine.md)). run.py's boards wait on (a
+  queue is a harness's work); a board larger than the capacity ends
+  after `--ledger-drain-max`.
 - **Ordered admission**: a waiting request is in the ledger, and a newer
   request may not pass the one that has waited longest: it goes only if
   the oldest would still fit beside it and every reservation that began
@@ -1025,14 +1048,24 @@ share the machine. The rules are the same in
   `inspect-routing-run --native-check`, a command arming on demand for
   kicad-cli; `PCB_MAKER_LEDGER_SHORT` overrides) with at most 2 GB of its
   own beside one KiCad check (2253 MB) goes whenever the memory is there.
+  Since 2026-12-10 a route and a layout go ahead of the order after 60 s
+  too, so `PCB_MAKER_LEDGER_SHORT=1` is no longer needed to get a run
+  started (it remains for tests).
 - **kicad-cli runs under a reservation**: a check command reserves one
   check up front; other commands that run kicad-cli arm on demand; a
   route or layout raises its reservation by the check while it runs.
+  The first check of a run reserves 2253 MB (kicad-cli with the user's
+  libraries); later ones 1.25 times the largest kicad-cli the run has
+  waited for plus 128 MB, at least 512 MB (since 2026-12-10; last
+  night's expansion boards peak at 81-174 MB for the whole process
+  tree), and a check reserved up front shrinks to that.
 - **A board's reservation is its binary's**: run.py hands the board's
   reservation to its binary, whose own limit is then at least that
   (`granted_mb`); the board's other binaries run inside it
-  (`PCB_MAKER_LEDGER_INSIDE`), and those after it inside a short
-  reservation of 4301 MB.
+  (`PCB_MAKER_LEDGER_INSIDE`), and each of those after it inside a short
+  reservation of the board's expected peak again (at most 4301 MB), held
+  while that binary runs (since 2026-12-10; before, 4301 MB from the
+  first of them to the board's end).
 - **A run past its reservation waits** for room instead of ending. It
   ends with exit 4 only when the memory available falls below 2 GB, or
   after 600 s when the memory available less the other runs' growth is

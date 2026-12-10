@@ -1275,10 +1275,11 @@ class MemoryLedger(unittest.TestCase):
         # Since 2026-10-27: before the board's binary, its other binaries get
         # PCB_MAKER_LEDGER_INSIDE naming the board's reservation (through
         # run_group on the board's thread); while the board's binary runs,
-        # nothing; after it, a short reservation of AFTER_RUN_MB (2048 +
-        # 2253) admitted for each binary after the run and released when
-        # that binary ends (since 2026-12-10; before, one was held from the
-        # first of them to the board's end).
+        # nothing; after it, a short reservation of the board's expected
+        # peak (at most AFTER_RUN_MB, 2048 + 2253) admitted for each binary
+        # after the run and released when that binary ends (since
+        # 2026-12-10; before, one of AFTER_RUN_MB was held from the first
+        # of them to the board's end).
         h = run.harness_common
         gate = run.MemoryGate(0, ledger=self.ledger, poll_seconds=0.05)
         token = gate.admit("board", 1000)
@@ -1298,7 +1299,7 @@ class MemoryLedger(unittest.TestCase):
         after = gate.inside_environment(token)
         live = self.ledger.live()
         self.assertEqual([(r["pid"], r["megabytes"], r["label"], r.get("short")) for r in live],
-                         [(os.getpid(), 2048 + 2.2 * 1024, "run.py: board (after the run)", True)])
+                         [(os.getpid(), 1000, "run.py: board (after the run)", True)])
         self.assertEqual(after, {"PCB_MAKER_LEDGER_INSIDE": f"{os.getpid()} {live[0]['started']!r}"})
         # The same reservation while that binary runs; gone when it ends.
         self.assertEqual(gate.inside_environment(token), after)
@@ -1314,6 +1315,15 @@ class MemoryLedger(unittest.TestCase):
         gate.done(token)
         self.assertEqual(self.ledger.live(), [])
         self.assertEqual(h.board_ledger_environment(), {})
+        # A large board's binaries after the run: AFTER_RUN_MB at most.
+        token = gate.admit("large", 9000)
+        binary = self.sleeper()
+        gate.started(token, binary.pid)
+        binary.kill()
+        binary.wait()
+        gate.inside_environment(token)
+        self.assertEqual([r["megabytes"] for r in self.ledger.live()], [2048 + 2.2 * 1024])
+        gate.done(token)
         # Another thread's binaries are not the board's.
         token = gate.admit("other", 500)
         elsewhere = []

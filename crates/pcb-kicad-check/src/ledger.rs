@@ -695,14 +695,31 @@ pub fn may_hold(
     capacity: Option<f64>,
     ancestors: &[u32],
 ) -> bool {
-    let others: Vec<&Reservation> = reservations.iter().filter(|r| r.pid != me).collect();
-    let reserved: f64 = others.iter().map(|r| r.megabytes).sum();
-    if capacity.is_none_or(|capacity| reserved + wanted_mb <= capacity) {
-        return true;
-    }
-    let holders: Vec<&&Reservation> = others
+    let reserved: f64 = reservations
         .iter()
-        .filter(|r| r.megabytes > 0.0 && !ancestors.contains(&r.pid))
+        .filter(|r| r.pid != me)
+        .map(|r| r.megabytes)
+        .sum();
+    capacity.is_none_or(|capacity| reserved + wanted_mb <= capacity)
+        || runs_regardless(reservations, me, held_mb, started, ancestors)
+}
+
+/// Whether process `me` (holding `held_mb`, started at `started`) goes
+/// whatever the capacity and the memory available say (`may_hold`,
+/// `try_hold`): no other process holds memory (it runs alone); or every
+/// other process that holds memory waits too and `me` is the oldest of
+/// them (two runs that each wait to grow would wait for ever). Reservations
+/// of `ancestors` wait for `me` and are left out.
+pub fn runs_regardless(
+    reservations: &[Reservation],
+    me: u32,
+    held_mb: f64,
+    started: f64,
+    ancestors: &[u32],
+) -> bool {
+    let holders: Vec<&Reservation> = reservations
+        .iter()
+        .filter(|r| r.pid != me && r.megabytes > 0.0 && !ancestors.contains(&r.pid))
         .collect();
     if holders.is_empty() {
         return true;
@@ -1287,8 +1304,9 @@ pub fn reserve_check_up_front() {
     let Some((base, extra)) = reserved_mb() else {
         return;
     };
-    if extra < KICAD_CHECK_MB {
-        hold(base, KICAD_CHECK_MB, "KiCad's check (reserved up front)");
+    let check = check_mb();
+    if extra < check {
+        hold(base, check, "KiCad's check (reserved up front)");
     }
 }
 
@@ -1310,7 +1328,90 @@ pub fn kicad_check<T>(work: impl FnOnce() -> T) -> T {
             reserve_check_up_front();
         }
     }
-    while_reserved(KICAD_CHECK_MB, "KiCad's check", work)
+    let outcome = while_reserved(check_mb(), "KiCad's check", work);
+    if armed() {
+        note_check_peak(children_peak_mb());
+        shrink_check_reservation();
+    }
+    outcome
+}
+
+/// The largest kicad-cli this process has waited for, in megabytes (its
+/// children's peak resident size, getrusage), once a check has ended.
+static CHECK_PEAK_MB: Mutex<Option<f64>> = Mutex::new(None);
+
+/// The least a measured check reserves (`measured_check_mb`): a first,
+/// light kicad-cli call (a netlist) says little of a DRC's.
+pub const CHECK_LEAST_MB: f64 = 512.0;
+
+/// What a KiCad check reserves once this run has measured one (since
+/// 2026-12-10): 1.25 times the largest kicad-cli it has waited for and
+/// 128 MB, at least `CHECK_LEAST_MB` and at most `KICAD_CHECK_MB`.
+/// `KICAD_CHECK_MB` is kicad-cli's DRC with the user's footprint libraries
+/// loaded; without them (how pcb-maker runs it since 2026-10) a small
+/// board's check takes a few hundred megabytes, and every run on the
+/// machine reserved 2.2 GB for each. The board does not change size within
+/// a run: its checks so far measure the next.
+pub fn measured_check_mb(peak_mb: f64) -> f64 {
+    (peak_mb * 1.25 + 128.0).clamp(CHECK_LEAST_MB, KICAD_CHECK_MB)
+}
+
+/// What this process reserves for a KiCad check now: `KICAD_CHECK_MB`
+/// until it has measured one, then `measured_check_mb`.
+pub fn check_mb() -> f64 {
+    CHECK_PEAK_MB
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .map_or(KICAD_CHECK_MB, measured_check_mb)
+}
+
+fn note_check_peak(peak_mb: Option<f64>) {
+    let Some(peak) = peak_mb.filter(|peak| *peak > 0.0) else {
+        return;
+    };
+    let mut measured = CHECK_PEAK_MB
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *measured = Some(measured.map_or(peak, |before| before.max(peak)));
+}
+
+/// The peak resident size of the largest child this process has waited
+/// for, in megabytes (Unix's getrusage; None elsewhere or when unknown).
+fn children_peak_mb() -> Option<f64> {
+    #[cfg(unix)]
+    {
+        // SAFETY: getrusage fills the struct it is given.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        if unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) } != 0 {
+            return None;
+        }
+        // Kilobytes on Linux, bytes on macOS.
+        let divisor = if cfg!(target_os = "macos") {
+            1024.0 * 1024.0
+        } else {
+            1024.0
+        };
+        Some(usage.ru_maxrss as f64 / divisor)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// Lowers what the process holds for its children to the measured check
+/// (`check_mb`) when no check runs: a check reserved up front
+/// (`reserve_check_up_front`: 2.2 GB for the whole of a `drc-kicad-board`
+/// or `place-kicad-board`) shrinks to what the run's checks take.
+fn shrink_check_reservation() {
+    let running = own().as_ref().map_or(0.0, |own| own.checks_mb);
+    let Some((base, extra)) = reserved_mb() else {
+        return;
+    };
+    let measured = check_mb();
+    if running <= 0.0 && extra > measured {
+        let _ = try_hold(base, measured, false, false);
+    }
 }
 
 /// Whether this process reserves through the ledger.
@@ -1458,10 +1559,10 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool, pass_order: bool) -> Try {
         let others: Vec<&Reservation> = reservations.iter().filter(|r| r.pid != me).collect();
         let reserved: f64 = others.iter().map(|r| r.megabytes).sum();
         let count = others.len();
-        // Ordered admission, the drain and the floor for a new request
-        // only: a run that holds memory grows as before (the oldest waiter
-        // may wait for it to end). A binary does not know when it will end:
-        // in a drain it goes by the waiter's room alone.
+        // Ordered admission and the drain for a new request only: a run
+        // that holds memory grows whatever they say (the oldest waiter may
+        // wait for it to end). A binary does not know when it will end: in
+        // a drain it goes by the waiter's room alone.
         let new_request = held <= 0.0 && harness.is_none();
         // (The memory available is read for a new request only.)
         let available = new_request.then(|| available_less_growth(&others)).flatten();
@@ -1482,17 +1583,42 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool, pass_order: bool) -> Try {
         let ordered = ordered || (short && short_allows(wanted, available));
         // A new request starts by what is free (since 2026-12-10,
         // `start_allows`): the memory available less what the other runs
-        // have reserved and not yet used covers it and the fixed margin.
-        // Alone (no other run holds memory) it goes, as a harness's.
-        let floor = new_request.then_some(START_MARGIN_MB);
-        let alone = !others
-            .iter()
-            .any(|r| r.megabytes > 0.0 && !ancestors.contains(&r.pid));
-        let floor_ok = alone || start_allows(wanted, available, floor);
+        // have reserved and not yet used covers what it takes of it (its
+        // megabytes less what the process uses already) and the fixed
+        // margin. A run that holds memory and asks for more (a finer
+        // lattice, a KiCad check, the watchdog's raise) goes by the memory
+        // available as it is: its growth comes before what others have
+        // reserved and not used, but not before the machine's last 2 GB
+        // (until 2026-12-10 the capacity from the headroom samples bounded
+        // such growth; the capacity is now MemTotal less the margin, which
+        // alone would let runs grow into memory other processes hold).
+        // Alone, or the oldest of holders that all wait
+        // (`runs_regardless`), it goes.
+        let raising = !new_request && wanted > held;
+        let floor = (new_request || raising).then_some(START_MARGIN_MB);
+        let view = if raising {
+            crate::proc_memory::memory_available_mb()
+        } else {
+            available
+        };
+        let used = crate::proc_memory::resident_mb()
+            + if checking {
+                crate::proc_memory::children_resident_mb(me)
+            } else {
+                0.0
+            };
+        let need = (own_wanted - (used - inside_mb).max(0.0)).max(0.0);
+        let floor_ok = runs_regardless(reservations, me, held, own.started, ancestors)
+            || start_allows(need, view, floor);
         let floor_text = (!floor_ok).then(|| {
             format!(
-                "the memory available less what the other runs have reserved and not yet used is {:.1} GB, short of the request and the {:.1} GB kept free",
-                available.unwrap_or(0.0) / 1024.0,
+                "the memory available{} is {:.1} GB, short of the {need:.0} MB it would take of it and the {:.1} GB kept free",
+                if raising {
+                    ""
+                } else {
+                    " less what the other runs have reserved and not yet used"
+                },
+                view.unwrap_or(0.0) / 1024.0,
                 floor.unwrap_or(0.0) / 1024.0
             )
         });
@@ -1545,6 +1671,8 @@ fn try_hold(base_mb: f64, extra_mb: f64, wait: bool, pass_order: bool) -> Try {
             );
             if wait && new_request {
                 waiting.floor_mb = floor;
+                // (A run that waits to grow keeps the fields of its
+                // admission: the order reads them for new requests only.)
                 waiting.waits_on_floor = waits_on_floor;
             }
             reservations.push(waiting);
@@ -3939,6 +4067,85 @@ mod tests {
         assert!(error.contains("11 other runs"), "{error}");
         assert!(error.contains("PCB_MAKER_LEDGER=off"), "{error}");
         assert!(error.contains("did not start"), "{error}");
+    }
+
+    #[test]
+    fn a_check_reserves_what_the_run_s_checks_have_taken() {
+        // Unmeasured: kicad-cli with the user's libraries, 2.2 GB. A small
+        // board's check of 270 MB: 512 MB (the least); one of 1 GB: 1408;
+        // never more than the 2.2 GB.
+        assert_eq!(measured_check_mb(270.0), CHECK_LEAST_MB);
+        assert_eq!(measured_check_mb(1024.0), 1408.0);
+        assert_eq!(measured_check_mb(4000.0), KICAD_CHECK_MB);
+        assert_eq!(measured_check_mb(0.0), CHECK_LEAST_MB);
+    }
+
+    #[test]
+    fn a_run_alone_or_the_oldest_of_waiting_holders_goes_regardless() {
+        let holder = reservation(11, 5000.0, "a holder");
+        let waiting = Reservation {
+            waiting_mb: Some(9000.0),
+            ..reservation(12, 3000.0, "a holder that waits to grow")
+        };
+        let asking = Reservation {
+            waiting_mb: Some(100.0),
+            ..reservation(13, 0.0, "a request that holds nothing")
+        };
+        // Nothing holds memory (a request that only waits holds none).
+        assert!(runs_regardless(&[], 1, 0.0, 5.0, &[]));
+        assert!(runs_regardless(
+            std::slice::from_ref(&asking),
+            1,
+            0.0,
+            5.0,
+            &[]
+        ));
+        // Beside a holder: no; beside its own harness alone: yes.
+        assert!(!runs_regardless(
+            std::slice::from_ref(&holder),
+            1,
+            0.0,
+            5.0,
+            &[]
+        ));
+        assert!(!runs_regardless(
+            std::slice::from_ref(&holder),
+            1,
+            800.0,
+            5.0,
+            &[]
+        ));
+        assert!(runs_regardless(
+            std::slice::from_ref(&holder),
+            1,
+            0.0,
+            5.0,
+            &[11]
+        ));
+        // Every other holder waits to grow and this one is the oldest (it
+        // started before them): it goes, holding memory; started after, no.
+        assert!(runs_regardless(
+            std::slice::from_ref(&waiting),
+            1,
+            800.0,
+            5.0,
+            &[]
+        ));
+        assert!(!runs_regardless(
+            std::slice::from_ref(&waiting),
+            1,
+            0.0,
+            5.0,
+            &[]
+        ));
+        assert!(!runs_regardless(
+            std::slice::from_ref(&waiting),
+            1,
+            800.0,
+            now_seconds() + 100.0,
+            &[]
+        ));
+        assert!(!runs_regardless(&[waiting, holder], 1, 800.0, 5.0, &[]));
     }
 
     /// A run that died (killed, or panicked without releasing) frees its
