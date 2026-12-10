@@ -210,17 +210,9 @@ impl Proof<'_> {
             {
                 return Err("native width witness replay changed its project".into());
             }
-            let opens = |report: &Value| {
-                let mut list = report["unconnected_items"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-                    .map(ordered)
-                    .collect::<Vec<_>>();
-                list.sort_by_cached_key(Value::to_string);
-                list
-            };
+            // The same missing connections, whatever items KiCad named
+            // for them in either check.
+            let opens = pcb_kicad_check::open_witness::open_meanings;
             if opens(before) == opens(&checked) && eligible_open_partition(&expected, &checked)? {
                 return Ok(true);
             }
