@@ -856,6 +856,18 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         },
         "move_all: every part is placed anew, wherever it starts (remove it to keep the parts that look deliberately placed).".into(),
     ];
+    // A locked part of a placed board stays where it is (`move_all` does
+    // not move it), unless an entry names it: an entry would free it and
+    // ask for a place the board's own does not give (trial of 2026-12-10:
+    // UPduino's locked J1, 2.1 mm from the edge, got a flush edge entry
+    // and no legal place after 15 minutes). So it gets none.
+    let locked: BTreeSet<&str> = parts
+        .iter()
+        .zip(&footprints)
+        .filter(|(_, footprint)| has_placement && footprint_locked(footprint))
+        .map(|(part, _)| part.reference.as_str())
+        .collect();
+    let mut locked_left = BTreeSet::new();
     // Plug-in connectors: edge candidates.
     let mut edges = Vec::new();
     let mut other_connectors = Vec::new();
@@ -869,6 +881,10 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
             if matches!(prefix(&part.reference), "J" | "P" | "CN" | "CON" | "USB") {
                 other_connectors.push(part.reference.clone());
             }
+            continue;
+        }
+        if locked.contains(part.reference.as_str()) {
+            locked_left.insert(part.reference.clone());
             continue;
         }
         let mouth = crate::footprint_bodies::connector_mouth(footprint)?;
@@ -926,6 +942,10 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         let Some((direction, from_zone)) = antenna_direction(footprint, part.at)? else {
             continue;
         };
+        if locked.contains(part.reference.as_str()) {
+            locked_left.insert(part.reference.clone());
+            continue;
+        }
         let facing = edge_of(direction);
         let turns = turns_to_edges(direction, part.at[2]);
         if from_zone {
@@ -979,6 +999,10 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
     let order = |part: &Part| parts.iter().position(|other| std::ptr::eq(other, part));
     entries.sort_by_key(|((part, _, _), _)| order(part));
     for ((part, net, center), supplies) in entries {
+        if locked.contains(part.reference.as_str()) {
+            locked_left.insert(part.reference.clone());
+            continue;
+        }
         let pins = &supplies[net];
         let pin = if has_placement {
             closest_supply_pin(pins, *center).map(|(pin, _)| pin.clone())
@@ -1051,6 +1075,12 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         comment.push(format!(
             "near: these lie farther from their pin on this board than that, so their max_mm is that distance rounded up to 0.5 mm, which the board's own placement keeps; tighten them where the design wants the capacitor closer: {}.",
             widened.join(", ")
+        ));
+    }
+    if !locked_left.is_empty() {
+        comment.push(format!(
+            "Locked on this board, so they stay where they are and get no entry (an entry for a locked part frees it to move): {}. To place one anew, unlock it in KiCad or write its entry here.",
+            locked_left.iter().cloned().collect::<Vec<_>>().join(", ")
         ));
     }
     let held: BTreeSet<String> = near

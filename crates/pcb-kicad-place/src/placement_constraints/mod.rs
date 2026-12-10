@@ -58,8 +58,8 @@ pub use board_outline::{KiCadOutlineConstraint, KiCadSettledOutline};
 pub use edge::KiCadEdgeConstraint;
 use edge::{apply_edges, edge};
 use fixed::{
-    apply_move_all, fix_pinned_and_fixed, free_constrained, free_parts_off_the_outline,
-    refuse_what_cannot_be_kept,
+    apply_move_all, edges_held_parts_miss, fix_pinned_and_fixed, free_constrained,
+    free_parts_off_the_outline, refuse_what_cannot_be_kept,
 };
 pub use held::{HELD_BOUNDING_BOXES, overlap_warning};
 pub(crate) use held::{
@@ -389,6 +389,7 @@ pub(crate) fn apply_constraints(
         &constraints.fixed,
         configured_fixed,
     )?;
+    cannot.extend(edges_held_parts_miss(problem, &parts, &constraints.edge)?);
     refuse_what_cannot_be_kept(problem, references, constraints, &user_rows, cannot)?;
     // The sides `apply_sides` flipped the parts to, reported as kept
     // constraints.

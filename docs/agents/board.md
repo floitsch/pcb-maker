@@ -101,6 +101,9 @@ starter for a schematic:
   of (at a corner, the side its courtyard reaches farthest beyond its pads
   towards, else the one its mouth faces); on a board without one (a fresh
   import, the parts stacked) `any`.
+- A part the board locks gets no entry (no `edge`, no `near`) on a placed
+  board: it stays where it is, and an entry would free it to move
+  ([constraints.md](../constraints.md)); a comment names those left out.
 - `near`: each decoupling capacitor (two pins, a supply rail and ground,
   the rail on an IC's supply pin) at the closest supply pin of its IC on a
   placed board; on a board without a placement at a supply pin of the IC

@@ -612,6 +612,37 @@ fn fixed_wins_over_a_constraint_and_mistakes_are_errors() {
     }
 }
 
+/// A held part and an edge entry it misses where it is held are refused
+/// before the run, the entry named (trial of 2026-12-10: UPduino's J1
+/// searched for 15 minutes).
+#[test]
+fn an_edge_entry_a_held_part_misses_is_refused_before_the_run() {
+    // C1 lies at (10, 10) on a 30 x 20 board: 8 mm from the right edge.
+    let error = apply(
+        r#"{"version": 1, "fixed": ["C1"], "edge": [{"part": "C1", "edge": "right", "flush": true}]}"#,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("edge entry for C1 (right, within 0 mm) cannot be kept: C1 is held"),
+        "{error}"
+    );
+    // Held by an exact place, too.
+    let error = apply(
+        r#"{"version": 1, "place": [{"part": "C1", "x": 10, "y": 10}], "edge": [{"part": "C1", "edge": "top"}]}"#,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("edge entry for C1 (top, within 1 mm)"),
+        "{error}"
+    );
+    // Not held: the placer moves it to the edge. Held at the edge: kept.
+    apply(r#"{"version": 1, "edge": [{"part": "C1", "edge": "right", "flush": true}]}"#).unwrap();
+    apply(
+        r#"{"version": 1, "place": [{"part": "C1", "x": 28.4, "y": 10}], "edge": [{"part": "C1", "edge": "right"}]}"#,
+    )
+    .unwrap();
+}
+
 #[test]
 fn apart_keeps_every_named_part_from_every_other() {
     let (problem, _) =

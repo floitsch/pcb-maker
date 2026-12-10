@@ -91,6 +91,12 @@ downwards, so `top` is the smaller y.
 A part named by any constraint may move even where a default rule would fix
 it (a connector at the edge, a part hanging over the outline), unless `fixed`
 names it.
+That holds for a locked part too: `move_all` leaves it where it is, an
+`edge`, `place`, `near` or other entry about it moves it (the starter
+template therefore writes none for a locked part). An `edge` entry about a
+part that stays where it is (`fixed`, a `place` with `x` and `y`) and is
+not at that edge there is refused before the run (exit 2), the entry
+named with how far the part misses it: no placement can keep both.
 
 **Hard** constraints are part of legality. Every placement stage keeps them:
 global placement, annealing, legalization, refinement and the router-driven
