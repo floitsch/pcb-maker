@@ -243,7 +243,12 @@ Entry point and cookbook: [../agents.md](../agents.md).
     further: a net with a power-output pin, or with an inductor, a
     ferrite or a fuse of two pads on it (references `L`, `FB`, `F`: a
     converter's switch node, a motor driver's filtered output, the input
-    before its fuse), from two pads on. It takes the narrower side of
+    before its fuse), from two pads on; or a net that a sense resistor
+    (1 Ω or less by its value), a diode or a transistor's drain and
+    source join to a supply, where the current goes on to a connector,
+    a power pin or the next such part (a FET's drain to a load's
+    connector, a half bridge's phase, a driver's sense net, a load
+    switch's output). It takes the narrower side of
     its median pad where it has the room, else half of that, and so on
     down to twice the class's width; over another net's pour that
     connects pads only where the pour can still pass beside the wider
