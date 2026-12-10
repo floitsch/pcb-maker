@@ -1327,6 +1327,17 @@ Decoupling:
   signal nets around the ICs; the short tier lost strict passes with every
   variant. Only the report and the template's feasible limits were kept
   ([decoupling.md](experiments/decoupling.md)).
+- The pins of an IC dealt (2026-12-10): the small capacitors of a rail
+  dealt over the supply pins of each IC, the ICs left free, so that those
+  that gather at one IC end at different pins of it; and their limit
+  measured pad to pad. The capacitors ended nearer to the pin each was
+  pulled to, but the supply pins with a capacitor within 3 mm did not
+  rise (112 to 105 of 216 over three seeds of kolibri, MIDAS and
+  WLED_Matrix; main alone spans 12 to 25 of MIDAS's 46), and MIDAS lost a
+  connection in its layout; pad to pad was lower on four boards of six.
+  The trial's 27 % against the designer's 82 % on aioc was the score not
+  reading values from a KiCad 6 board: both are 27 %
+  ([decap-pins.md](experiments/decap-pins.md)).
 
 Race and measurement:
 
