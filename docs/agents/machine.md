@@ -10,7 +10,11 @@ Budgets are work, in seconds of a reference machine (a Ryzen 5950X,
 idle): `total_seconds` 1500 is the work that machine does in 1500 s. The
 same inputs give the same board on a slower machine, on a loaded one and
 at any thread count (`RAYON_NUM_THREADS`); only the wall clock differs.
-Nothing has to be set for that.
+Nothing has to be set for that. One exception is known: KiCad's check
+names a missing connection between a zone and a pad by other items from
+run to run, and on a board whose last repairs work on such a connection
+two runs can end with different copper there (both are checked by KiCad
+as usual).
 
 - A run measures the machine in its first second and prints it (`work
   rate: ... (reference); measured ... 0.35 and 0.16 of the reference`).

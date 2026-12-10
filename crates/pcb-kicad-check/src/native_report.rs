@@ -806,6 +806,7 @@ fn check_guarded_drc(
     if !status.success() {
         return Err(format!("KiCad input DRC failed with {status}: {log}"));
     }
+    name_opens_canonically(&fresh, board);
     let report = read_kicad_report(&fresh)?;
     let severities = report["included_severities"]
         .as_array()
@@ -1280,6 +1281,8 @@ fn run_report_command_with_policy(
             .and_then(|report| validate_report(&report, kind, input));
         match valid {
             Ok(()) => {
+                // An entry from before the names were made canonical.
+                let bytes = canonical_open_names(&bytes, input).unwrap_or(bytes);
                 crate::fs_util::write_atomically(output, &bytes).map_err(|error| {
                     format!(
                         "failed to publish native report {}: {error}",
@@ -1312,6 +1315,7 @@ fn run_report_command_with_policy(
         if !status.success() {
             return Err(format!("kicad-cli failed with {status}: {transcript}"));
         }
+        name_opens_canonically(&fresh, input);
         let report = read_kicad_report(&fresh);
         if confirm_handoff {
             if arguments.contains(&"--save-board")
@@ -1353,6 +1357,39 @@ fn run_report_command_with_policy(
             output.display()
         )
     })
+}
+
+/// `report`, the bytes of KiCad's DRC report of `board`, with every
+/// missing connection named by the same items whatever items of its two
+/// anchor points KiCad's run named (`open_witness`: the names change
+/// from run to run on one board, and repairs decide by them). `None`
+/// when nothing changes or the report or the board does not read: the
+/// report then stays as it is, for the reader that names the fault.
+fn canonical_open_names(report: &[u8], board: &Path) -> Option<Vec<u8>> {
+    let mut report: Value = serde_json::from_slice(report).ok()?;
+    report["unconnected_items"]
+        .as_array()?
+        .iter()
+        .any(|finding| {
+            finding["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 2)
+        })
+        .then_some(())?;
+    let board = pcb_kicad_file::kicad_sexpr::parse(&fs::read_to_string(board).ok()?).ok()?;
+    (crate::open_witness::canonical_open_witnesses(&board, &mut report) > 0).then_some(())?;
+    serde_json::to_vec_pretty(&report).ok()
+}
+
+/// [`canonical_open_names`] on the fresh report file `path`, before it is
+/// read, cached or published.
+fn name_opens_canonically(path: &Path, board: &Path) {
+    if let Ok(bytes) = fs::read(path)
+        && let Some(canonical) = canonical_open_names(&bytes, board)
+        && let Err(error) = fs::write(path, canonical)
+    {
+        eprintln!("kicad check: failed to rewrite {}: {error}", path.display());
+    }
 }
 
 /// kicad-cli's JSON report at `path`, after a run that exited 0. KiCad

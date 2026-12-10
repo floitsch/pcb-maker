@@ -28,7 +28,14 @@ start; `PCB_WORK_RATE` pins other rates for an experiment), not in
 wall time, so a run is deterministic for its input, binary and rates
 whatever the thread count and the load, unless the wall-clock guard
 (`wall_guard`, 8 times the budget, stretched on a slower machine) cuts
-it. A layout's default budget is 1500 s of work:
+it, and but for one input that is not the tool's: KiCad's DRC names a
+missing connection by other items from run to run on the same board
+bytes, and the repairs after the route read the names. The names of
+pads, vias and tracks are made the same before anything reads them
+(`open_witness.rs`, 2026-12-10); a missing connection with a zone on a
+side is still named by the zone in one check and by a via or track of
+its island in the next, so a board whose repairs work on such an open
+can still come out two ways (see "Gotchas"). A layout's default budget is 1500 s of work:
 the placement race gets up to 40 %, the moves up to 65 % of the total,
 the final ladder what is left.
 
@@ -540,7 +547,26 @@ CPU pairs reserve for both sides at once and start both inside it
   absolute; copper items reference nets by name, and an unknown name
   becomes a new net unless a touching pad supplies one; DRC caps a
   violation type at 499 (199 for some); its DRC is not byte-deterministic
-  (finding order, which pair names a missing connection).
+  (finding order, which pair names a missing connection). The pair: per
+  anchor point of the ratsnest edge KiCad names any one of the items
+  that end there (the pad, or a track that ends in its centre; a via, or
+  a track that ends in it), another on the next run of the same file
+  (10.0.8: seven sets of names in eight checks of Miniboard's five
+  opens; one thread and no address randomisation change nothing). Until
+  2026-12-10 the open repair accepted or refused the same copper by the
+  names (`preserved_findings` compares the items), and one binary wrote
+  two Miniboards (4 or 5 unconnected items) from one input, 2 times in
+  6 with an empty DRC cache; a shared DRC cache hides it, since the
+  second run reads the first's report. `open_witness.rs` now rewrites
+  every fresh and cached report to one name per point (pad, then via,
+  then the track of the smallest UUID, written as KiCad writes it), the
+  points being the closest pair between the two pieces of copper: where
+  two pairs are equally far (two parallel stubs) KiCad takes either
+  (Wonkle, one of its 364 opens).
+  Not covered: a zone on a side (KiCad moves the edge's end onto the
+  zone when the item it picked touches the fill, so the same open reads
+  `Zone` or `Via`/`Track`; MSign's routed board, 7 of 14 checks each
+  way), arcs, blind vias and items without a unique UUID.
 - KiCad check cost: a DRC with the user's global library tables costs
   seconds and gigabytes per call on any board, so the checks run with a
   library-free configuration (`kicad_config.rs`;
