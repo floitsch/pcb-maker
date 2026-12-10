@@ -1,0 +1,222 @@
+diff --git a/crates/pcb-kicad-route/src/board_router/config.rs b/crates/pcb-kicad-route/src/board_router/config.rs
+index e0194003..ef297d04 100644
+--- a/crates/pcb-kicad-route/src/board_router/config.rs
++++ b/crates/pcb-kicad-route/src/board_router/config.rs
+@@ -91,8 +91,8 @@ pub struct KiCadBoardRouterConfig {
+     #[serde(default)]
+     pub exclusive_planes: Option<bool>,
+     /// Cost factor of a track cutting a plane, and of a via through a
+-    /// pour on an outer layer (default 3; a via through an inner plane
+-    /// pays nothing for it).
++    /// pour on a layer that carries tracks (default 3; a via through an
++    /// exclusive plane pays nothing for it).
+     #[serde(default)]
+     pub plane_cut_cost: Option<f64>,
+     /// Narrowest track the board allows (neck-downs out of small pads).
+diff --git a/crates/pcb-router/src/router/config.rs b/crates/pcb-router/src/router/config.rs
+index 80ff813c..a52edafe 100644
+--- a/crates/pcb-router/src/router/config.rs
++++ b/crates/pcb-router/src/router/config.rs
+@@ -218,8 +218,9 @@ pub struct Config {
+     /// docs/router.md, "Giving up on a link".
+     pub give_up: super::give_up::GiveUpRule,
+     /// Cost factor for a trace step on a node covered by another net's
+-    /// pour: cutting a plane is expensive. A via pays it for the pours
+-    /// of the outer layers only: its hole does not cut an inner plane.
++    /// pour: cutting a plane is expensive. A via pays it for every pour
++    /// it pierces on a layer that carries tracks, and nothing through an
++    /// exclusive plane, which carries none.
+     pub plane_cut_cost: f64,
+     /// Weight of what a cut severs (default 0: off; two-layer boards
+     /// only; 1 on the fence lost the 46 mm board's completeness): a step
+diff --git a/crates/pcb-router/src/router/search/expand.rs b/crates/pcb-router/src/router/search/expand.rs
+index eaddff76..426cbe09 100644
+--- a/crates/pcb-router/src/router/search/expand.rs
++++ b/crates/pcb-router/src/router/search/expand.rs
+@@ -462,9 +462,9 @@ impl Router {
+                 }
+                 let mut cut = 1.0f32;
+                 if marks & 1 != 0 {
+-                    // A via's hole in another net's inner pour is no cut
+-                    // (`via_cut`; docs/router.md, "Copper pours"); what
+-                    // is left there is the pour's integrity.
++                    // A via's hole in another net's exclusive plane is no
++                    // cut (`via_cut`; docs/router.md, "Copper pours");
++                    // what is left there is the pour's integrity.
+                     for (cut_layer, covered) in self.covered.iter().enumerate() {
+                         if pierced & (1 << cut_layer) != 0
+                             && !covered.is_empty()
+@@ -687,18 +687,21 @@ fn offer(
+ }
+ 
+ impl Router {
+-    /// What a via pays for another net's pour on `layer`: `layer_cut` on
+-    /// an outer layer, nothing inside. An inner pour is a plane and closes
+-    /// around the hole; an outer pour is the fill between a signal layer's
+-    /// tracks and pads, where the via's pad takes a channel as well and the
+-    /// fill around it is narrow (2026-12-08: free on every layer, the
+-    /// expansion tier lost two passes; docs/experiments/supply-planes.md).
++    /// What a via pays for another net's pour on `layer`: `layer_cut`
++    /// wherever tracks may run, nothing through an exclusive plane. On a
++    /// layer that carries tracks (the outer layers; an inner pour that is
++    /// not exclusive carries them at the plane cut) the via's pad takes a
++    /// channel among them, and the cheapest place for it is a pin field,
++    /// where the fill does not reach. An exclusive plane carries no track
++    /// and closes around the hole (docs/experiments/supply-planes.md:
++    /// free on every layer the expansion tier lost two passes, free on
++    /// every inner layer the designer tier lost six).
+     #[inline]
+-    fn via_cut(&self, layer: usize) -> f32 {
+-        if layer == 0 || layer + 1 == self.layer_cut.len() {
+-            self.layer_cut[layer]
+-        } else {
++    pub(in crate::router) fn via_cut(&self, layer: usize) -> f32 {
++        if self.exclusive[layer] {
+             1.0
++        } else {
++            self.layer_cut[layer]
+         }
+     }
+ }
+diff --git a/crates/pcb-router/src/router/tests.rs b/crates/pcb-router/src/router/tests.rs
+index 4f28d7b4..1213cfb4 100644
+--- a/crates/pcb-router/src/router/tests.rs
++++ b/crates/pcb-router/src/router/tests.rs
+@@ -1598,6 +1598,80 @@ fn an_offset_stack_contact_does_not_emit_a_stub_to_the_other_layers_pad_center()
+     }));
+ }
+ 
++#[test]
++fn a_via_pays_the_plane_cut_where_tracks_may_run_and_nothing_through_an_exclusive_plane() {
++    // G's pours on both inner layers of four, the first an exclusive
++    // plane. In the exclusive rung another net's via pays nothing for the
++    // plane that carries no track and the cut for the pour that carries
++    // them; where no plane is exclusive it pays the cut for both.
++    let pad = |at: [f64; 2], net: NetId, label: &str| {
++        copper(
++            Shape::Circle {
++                center: at,
++                radius: 0.3,
++            },
++            net,
++            label,
++        )
++    };
++    let terminal = |pad: usize, at: [f64; 2], label: &str| Terminal {
++        anchor: at,
++        layers: 0b0001,
++        pad,
++        contact: None,
++        label: label.into(),
++    };
++    let mut inner = plane(0, 1, None);
++    inner.exclusive = true;
++    let board = board(
++        4,
++        vec![
++            pad([2.0, 3.0], 0, "G.1"),
++            pad([8.0, 3.0], 0, "G.2"),
++            pad([2.0, 7.0], 1, "S.1"),
++            pad([8.0, 7.0], 1, "S.2"),
++        ],
++        vec![
++            Net {
++                name: "G".into(),
++                class: 0,
++                terminals: vec![
++                    terminal(0, [2.0, 3.0], "G.1"),
++                    terminal(1, [8.0, 3.0], "G.2"),
++                ],
++            },
++            Net {
++                name: "S".into(),
++                class: 0,
++                terminals: vec![
++                    terminal(2, [2.0, 7.0], "S.1"),
++                    terminal(3, [8.0, 7.0], "S.2"),
++                ],
++            },
++        ],
++        vec![inner, plane(0, 2, None)],
++        Vec::new(),
++    );
++    let router = |exclusive_planes: bool| {
++        Router::new(
++            &board,
++            &Config {
++                pitches: vec![0.1],
++                exclusive_planes,
++                ..Config::default()
++            },
++        )
++    };
++    let exclusive = router(true);
++    assert!(exclusive.layer_cut[1] > 1.0 && exclusive.layer_cut[2] > 1.0);
++    assert_eq!(exclusive.via_cut(1), 1.0);
++    assert_eq!(exclusive.via_cut(2), exclusive.layer_cut[2]);
++    let shared = router(false);
++    assert_eq!(shared.via_cut(1), shared.layer_cut[1]);
++    assert_eq!(shared.via_cut(2), shared.layer_cut[2]);
++    assert!(shared.via_cut(1) > 1.0);
++}
++
+ #[test]
+ fn a_plane_stub_cut_off_from_the_main_piece_is_routed_again() {
+     // Two front pads of P reach P's plane on the back through a stub
+diff --git a/docs/config-reference.md b/docs/config-reference.md
+index 84b85c1b..ed6ae2a1 100644
+--- a/docs/config-reference.md
++++ b/docs/config-reference.md
+@@ -74,7 +74,7 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
+ | `maximum_iterations` | `Option<usize>` | unset | - | Router `max_iterations`: negotiation iterations at most (default 80). |
+ | `automatic_planes` | `Option<bool>` | unset | router.md | On a board with no copper pours: with two copper layers ground is poured on both; with four or more it becomes a plane on the first inner layer and the supply with the most pads one on the last, and further supplies of eight pads or more whose pads lie apart get a region of that layer. A supply is a net with a rail's name or a power-input pin (default true; ignored when `add_pours` is given). |
+ | `exclusive_planes` | `Option<bool>` | unset | router.md | Keep other nets' tracks off inner-layer planes entirely. |
+-| `plane_cut_cost` | `Option<f64>` | unset | router.md | Cost factor of a track cutting a plane, and of a via through a pour on an outer layer (default 3; a via through an inner plane pays nothing for it). |
++| `plane_cut_cost` | `Option<f64>` | unset | router.md | Cost factor of a track cutting a plane, and of a via through a pour on a layer that carries tracks (default 3; a via through an exclusive plane pays nothing for it). |
+ | `neck_width_mm` | `Option<f64>` | unset | router.md | Narrowest track the board allows (neck-downs out of small pads). |
+ | `min_connection_mm` | `Option<f64>` | unset | router.md | The board setup's minimum connection width (`rules.min_connection`) as a floor on every track width the router chooses: class widths, the narrow-signal width, neck-downs, stubs and spokes. Set from the project when KiCad's connection_width check reports at error or warning severity (error only with `PCB_MIN_CONNECTION_FLOOR=errors`; `project_rules::connection_width_floor`, `apply_width_floor`); `None`: no floor. |
+ | `connection_width_severity` | `Option<String>` | unset | - | The project's severity of connection_width findings (`error`, `warning`, `ignore`), for the rules summary. |
+@@ -360,7 +360,7 @@ One constraint of one rule of the project's `.kicad_dru`. Source: `KiCadCustomRu
+ | `plane_via_cost` | `f64` | `2.0` | - | Via cost when connecting to a copper pour: a short stub and a via is the preferred connection, not a long track to another pad. |
+ | `corridors` | `bool` | `true` | - | Plan every connection on a coarse tile graph first and search the lattice only inside that corridor (widening it on failure). |
+ | `give_up` | `super::give_up::GiveUpRule` | `GiveUpRule {min_rounds: 8, stall_rounds: 4, pathless_rounds: 1, max_rounds: 16, min_present: 100.0}` | - | When the negotiation gives up a net that stands in for others (`Board::attachment`'s `give_up`: a differential pair's link): docs/router.md, "Giving up on a link". |
+-| `plane_cut_cost` | `f64` | `3.0` | `plane_cut_cost` | Cost factor for a trace step on a node covered by another net's pour: cutting a plane is expensive. A via pays it for the pours of the outer layers only: its hole does not cut an inner plane. |
++| `plane_cut_cost` | `f64` | `3.0` | `plane_cut_cost` | Cost factor for a trace step on a node covered by another net's pour: cutting a plane is expensive. A via pays it for every pour it pierces on a layer that carries tracks, and nothing through an exclusive plane, which carries none. |
+ | `pour_integrity` | `f64` | `0.0` | `tuning.pour_integrity` | Weight of what a cut severs (default 0: off; two-layer boards only; 1 on the fence lost the 46 mm board's completeness): a step or via on a node of another net's pour fill where the fill is a narrow corridor that joins its pieces pays `plane_cut_cost` times `1 + 20 * weight * severed`, `severed` being the share of the pour the corridor's cut would split off from its largest part (`Router::refresh_sever`, recomputed from the fill model before every batch). It also lets the pour of a net routed as tracks price the cut (its fill, as KiCad would pour it, is `covered`). |
+ | `plane_skeleton` | `bool` | `false` | `tuning.plane_skeleton` | Route every pour net first as a tree on its best-covered layer and keep that tree fixed: the pour then only adds copper, and signal routing cannot strand a pad on an island. |
+ | `skeleton_bias` | `f64` | `6.0` | `tuning.skeleton_bias` | Cost multiplier for skeleton steps off the plane layer. |
+diff --git a/docs/router.md b/docs/router.md
+index 383928e2..bf5554a6 100644
+--- a/docs/router.md
++++ b/docs/router.md
+@@ -421,7 +421,7 @@ history) and (1 + present price × occupancy). On top come
+ `layer_preference_cost` (10) off a net's preferred layers; plus
+ `pin_row_cost` (2 mm) in another net's pin-row gap and `bend_cost` (0.1 mm
+ per 45°; setting `tuning.bend_cost`). A via costs `via_cost` (8) with the same factors
+-(of the plane cut only the outer layers': its hole does not cut an inner plane, [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
++(the plane cut on every layer that carries tracks, none through an exclusive plane, [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
+ (2) toward a pour. The heuristic is an octile bound aware of layer
+ directions for up to 12 targets and an exact distance transform for larger
+ trees. In *hard* mode (the repairs) any occupied cell is a wall.
+@@ -583,12 +583,15 @@ a pour-net pad off its pour gets a stub and a via to the nearest free pour
+ node. `PourMap::build` (`pcb-router/src/pour.rs`) labels the pieces where
+ the pour's brush fits; `router/pour_analysis/` names the main piece.
+ Other nets' tracks pay `plane_cut_cost` on a pour, scaled by the layer's coverage
+-relative to the least covered layer; their vias pay it for the pours of the two outer layers
+-only (`via_cut`; until 2026-12-04 a via paid the product over all the pours it pierced, nine
+-times its cost through two planes, and the connect rungs of a six-layer board lost their
+-probes to `pours=tracks`; free on every layer, the two-layer boards of the expansion tier
+-lost two passes to vias among the signal tracks). An *exclusive* rung (`exclusive_planes`) keeps one
+-inner plane (two from six layers) free of other nets' tracks. `add_pours` adds
++relative to the least covered layer; their vias pay it for every pour they pierce on a layer
++that carries tracks, and nothing through an exclusive plane (`via_cut`: the via's pad takes a
++channel among the tracks of such a layer, and the cheapest place for a free via is a pin field,
++where no fill reaches; a plane without tracks closes around the hole. Free on every layer, the
++two-layer boards of the expansion tier lost two passes to vias among the signal tracks; free on
++every inner layer, 2026-12-08 to 2026-12-10, the designer tier lost six strict passes, the
++rungs whose inner pours carry tracks routing with vias inside the pin fields). An *exclusive*
++rung (`exclusive_planes`) keeps one inner plane (two from six layers) free of other nets'
++tracks; it is the rung where signals change sides through the planes at the plain via cost. `add_pours` adds
+ zones (`pour_plan.rs`; entries name `net` and `layers`). Without it and without a pour
+ on the board, `planned_pours` plans the board's pours (`automatic_planes`): on two
+ layers the ground of the most pads on both (52 of 58 designers' two-layer boards have a

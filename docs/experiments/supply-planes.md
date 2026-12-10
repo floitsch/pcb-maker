@@ -26,11 +26,13 @@ Scripts: `experiments/supply-planes/` (`census.py`, `summary.py`,
   `pours=tracks` routes the supplies as surface chains. Of the 51
   designer-tier boards with four layers or more on the night of
   2026-12-04, 18 kept a `pours=tracks` attempt.
-- Changed: a via through an inner pour no longer pays the cut (tracks on
-  it still do, and so does a via through an outer layer's pour: "The
-  second round"); the automatic planes tell supplies as the supply widths do
+- Changed: the automatic planes tell supplies as the supply widths do
   (name or power-input pin) and give further supplies of eight pads a
   region of the supply layer where their pads lie apart.
+- Changed on 2026-12-08 and put back on 2026-12-10: a via through an
+  inner pour paid no cut. The night of 2026-12-10 lost six strict passes of
+  the designer tier to it ("The fourth round"); the via pays the product
+  over the pours it pierces again.
 - Tried and removed: regions on a layer of their own on six layers.
 
 ## Census
@@ -234,6 +236,8 @@ when the connect attempt leaves pour pads open.
    (`pcb-router/src/router/search/expand.rs`, both via prices, `via_cut`).
    No setting. Until 2026-12-08 the branch freed the via on every layer;
    the outer layers' pours are priced again ("The second round").
+   **Removed on 2026-12-10** ("The fourth round"): the via pays the
+   product over all the pours it pierces, as before the branch.
 2. **One recognition of a supply** (`pour_plan.rs` `planned_pours`):
    `supply_widths::supply`, a rail's name or a power-input pin, three pads.
    machdyne/eis (`/PWR3V3`, `/PWR1V2`) now plans `GND on In1.Cu; /PWR3V3 on
@@ -412,6 +416,189 @@ planes) has a cause to stand on. What can be judged is the pooled count.
 `build/scratch/supply-planes-3/judge/judge.md`): main and the change each
 under the same two perturbations, expansion tier and the 51 designer boards,
 pooled with the second judge's unperturbed runs (three runs a side).
+
+## The fourth round (2026-12-10): the night's six strict passes
+
+Branch `designer-regress`. Scripts: `experiments/designer-regress/`
+(`six.sh`, `queue.sh`, `table.py`, `near.py`, and the rule tried in
+between as `exclusive-plane-via.patch`). Outputs:
+`build/scratch/designer-regress/` (the binaries in `bin/`); the
+coordinator's bisect in `build/scratch/bisect-1210/`.
+
+The night of 2026-12-10 (main 8ded3bf6, the first night with the via price
+merged) lost six strict passes of the designer tier (109 boards, scale
+0.542): BAGEL-MK1.1-Avocado, DSP-ADAU1452 and MokyaLora 0 -> 1 unconnected,
+koeg-board and poly_kybd_split72_left 0 -> 2, poly_kybd_split72_right
+0 -> 5; it gained poly_corne_split42_right (4 -> 0). The tier's unconnected
+items went 2712 -> 2669, its strict passes 78 -> 74. Five of the six are
+the boards the second judge lost. All six had passed every night from
+2026-11-27 to 2026-12-09.
+
+### The responsible change
+
+The via price. In route mode on the same placements at scale 0.542
+(`run.py --tier designer --quality --budget-scale 0.542 --only` the six):
+
+| Binary | BAGEL-MK1.1-Avocado | DSP-ADAU1452 | MokyaLora | koeg-board-pcb | poly_kybd_split72_left | poly_kybd_split72_right | Strict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 9e43def3 (before `dense-regress` and the via price) | 0 | 0 | 0 | 0 | 0 | 0 | 6 of 6 |
+| e237bd7e (`dense-regress` merged, the old price) | 0 | 0 | 0 | 0 | 0 | 0 | 6 of 6 |
+| df859d9a (the via price merged: inner pours free) | 1 | 1 | 1 | 2 | 2 | 5 | 0 of 6 |
+| main (61fd0071), free through exclusive planes only (tried, below) | 0 | 1 | 0 | 1 | 1 | 0 | 3 of 6 |
+| main (61fd0071), the product again (this branch) | 0 | 0 | 0 | 0 | 0 | 0 | 6 of 6 |
+
+(KiCad's unconnected items; strict passes of the boards run.)
+
+e237bd7e is `dense-regress` merged, the last commit before the via price:
+the six complete on it as on 9e43def3, MokyaLora and BAGEL with the same
+work to the tenth of a second (315.8 s, 546.9 s). The budget is not the
+cause (8ded3bf6 at the old scale 0.558 completes MokyaLora only), and the
+placer's `side-assign` cannot act in route mode.
+
+### The mechanism, on two boards
+
+**MokyaLora** (six layers, the designer's pours on all six). Before, the
+plain connect rung's probe ended with no net unfinished, its continuation
+was the first attempt and completed (224 vias). With the inner pours free
+that probe ends with 23 unfinished: from its thirteenth round two nets stay
+in conflict up to the highest present price. The open link is
+`Net-(U2C-GPIO18)`, R73.1 to U2.18, 1.8 mm apart on B.Cu, with
+`no_path_hard:board`. Before, every resistor of the two rows between the
+display's connector and U2 reached its pin by a straight track, and the
+display's nets left the resistors on B.Cu to the other side. Now
+`/Display/TFT_DB10` takes a via at (129.8, 98.3), 1.2 mm beside R73.2,
+and its track down B.Cu from there crosses the way `/Display/TFT_DB11`
+took out of R71.2; DB11 leaves towards U2 instead and takes its own via at
+(132.6, 98.4), in the middle of the 1.5 mm between R73.1 and U2.18, down
+to In1; GPIO17 and GPIO19 change to F.Cu in the same field. At both
+via positions the fills of the stored board lie on F.Cu and on the four
+inner layers and not on B.Cu, the parts' side: the fill does not come
+between the pads of a pin field. The via there had paid the cut five times
+(up to 243 times its cost; each layer's cut is 1 to 3 by its coverage) and
+now pays it once, for the far outer layer. With the inner pours free a pin
+field over planes is priced like open board, and a via takes the channel
+on every layer. The exclusive rung then
+led the probes (1 unfinished) and ended with the same link open, as did
+`pours=tracks` after it.
+
+**BAGEL-MK1.1-Avocado** (four layers, 28 pours). The kept kind of attempt
+is `pours=tracks`, which has no pour to price: its probe (10 unfinished)
+and its first attempt (8 open, 274 vias) are the same on both sides. Before,
+the connect rungs' probes left 23, more than twice the leader's, and stayed
+out; the ladder gave the leader a seed round of two seeds, and seed 2
+completed. With the inner pours free the connect probes leave 17, stay in
+(`tuning.leader_first` keeps a rung whose probe is within twice the
+leader's), and the ladder keeps work for them: the seed round has one seed
+(1 open), and the four connect attempts that follow end at 8, 8, 5 and 5
+open. The price did not make the board harder to route; it made rungs that
+do not finish look better after their probes' 30 s and took the work from
+the one that does.
+
+The other four are of these two kinds (the stored runs): on DSP-ADAU1452
+and koeg-board the same or another connect rung leads and ends with one or
+two signal pins of a dense part without a path (`no_path_hard:board`, 132
+against 105 and 320 against 292 vias in the first attempt); on the two
+poly_kybd boards another connect rung leads a probe (left: the exclusive
+rung's probe went from 142 unfinished, the leader that completed, to 316).
+
+### Is it noise?
+
+The third round's answer stands as far as it goes: a tenth of a percent of
+`tuning.bend_cost` on the old price loses two and four of the six
+(`build/scratch/supply-planes-3/judge`, strict passes of the six: old price
+6, 2, 4 over the unperturbed run and the two perturbations; inner pours
+free 1, 4, 4), and pooled over the three runs the 51 boards' strict passes
+are 93 against 93. So the six are near misses, and the old price's six of
+six is the best of its three runs. What the pooled count does not say is
+that the unperturbed run is the one the nightly and a user get, and that
+there the loss has two causes one can point at, both of which act on any
+dense board: vias in the pin fields, and the ladder's work going to connect
+rungs that probe better and finish worse.
+
+### What was tried in its place: free through exclusive planes only
+
+The rule: a via pays the cut for every pour on a layer that carries tracks
+(the outer layers, and an inner pour that is not exclusive carries them at
+the plane cut), and nothing through an exclusive plane, which carries none
+and closes around the hole. In the plain connect, plane-stubs and tracks
+rungs the price is then the old one; only the exclusive rung (one inner
+plane a net, two from six layers) has the free via, and it is the rung
+hdmi-mipi-bridge completes on. The patch:
+`experiments/designer-regress/exclusive-plane-via.patch`.
+
+It restores three of the six, not the five asked for: MokyaLora and BAGEL
+run as before the change (the plain connect probe at 0 again, the seed
+round with two seeds again), poly_kybd_split72_right completes;
+DSP-ADAU1452, koeg-board and poly_kybd_split72_left end one short. With
+the free via the exclusive rung's probe is another probe: 7 -> 32
+unfinished on MokyaLora, 142 -> 362 and 163 -> 374 on the two poly_kybd
+boards, 10 -> 1 on koeg-board (where it now leads and ends one short where
+the plain rung at pitch 0.075 completed), and on DSP-ADAU1452, where it led
+before and after, the final step leaves a pour pad apart. Not kept.
+
+### Both sides
+
+The expansion tier in route mode (46 boards, `--tier expansion --threads
+1`; main's binary gives the night's numbers again, and the
+product again gives the night of 2026-12-09's on every one of the 46
+boards):
+
+| Expansion tier, route mode | Boards | Unconnected | Passes | Strict |
+| --- | ---: | ---: | ---: | ---: |
+| the night of 2026-12-09 (old price) | 46 | 569 | 27 | 28 |
+| main, `build/bin/pcb-maker-main-88b73000` (inner pours free) | 46 | 506 | 28 | 29 |
+| free through exclusive planes only (tried) | 46 | 487 | 26 | 27 |
+| the product again (this branch) | 46 | 569 | 27 | 28 |
+
+So the revert keeps none of the tier's 569 -> 506: 63 unconnected items
+and one strict pass go back. Seven boards differ between main and the
+revert: panels_g4's driver_cplex_rp2040 37 -> 105 (68 items, more than
+the tier's net 63),
+ducktop2's bms 1 -> 7, magnetorquer_control_board 0 -> 1 (the pass),
+ZSWatch, epdInky and tuxkeychain one each, and rpi_cm5_dronecarrier
+16 -> 1 the other way. The rule tried in between keeps the unconnected
+items (487) and loses two passes against main, one against the old price:
+CleverHand's pad on a ground pour in five pieces (the pour-model miss of
+the second round, on the exclusive rung now) and magnetorquer and bms as
+with the old price.
+
+The designer tier, from the nights and the table above: main 74 strict
+with the six lost and poly_corne_split42_right gained (4 -> 0, the
+plane-stubs rung on both nights, 798 and 812 vias); the revert returns the
+six, and poly_corne_split42_right is to be expected back at 4 (not run).
+
+hdmi-mipi-bridge in route mode (`experiments/designer-regress/queue.sh`,
+as the second judge ran it; the second judge had 2 unconnected with the
+old price and 0 with the inner pours free, on the exclusive rung at pitch
+0.05):
+
+| hdmi-mipi-bridge, route mode | Kept attempt | Router's open terminals | KiCad unconnected | Vias |
+| --- | --- | ---: | ---: | ---: |
+| free through exclusive planes only (tried) | the rung pours=connect (exclusive planes) pitch=[0.05] | 0 | 0 | 228 |
+| the product again (this branch) | the rung pours=tracks pitch=[0.075] | 2 | 2 | 166 |
+
+So the rule tried in between keeps hdmi and the revert does not. With the
+product the exclusive rung's probe leaves 15 nets against 11 of
+`pours=tracks`, which leads and is kept with two links open, as before
+the branch; with the via free through the exclusive planes that probe
+leaves 11, leads, and its rung completes at pitch 0.05.
+
+### Decision
+
+The via pays the product over the pours it pierces again (`expand.rs` as
+before 5b1bccfc; the plan changes 2 and 3 stay, which the second judge
+found equal to main on both tiers). What the revert gives up is in the
+table: hdmi-mipi-bridge in route mode, one strict pass and most of one
+board's open connections on the expansion tier (panels_g4's
+driver_cplex_rp2040, 105 -> 37 of the tier's 63), and
+poly_corne_split42_right.
+
+What a next attempt has to solve first, from the two mechanisms: the price
+of a via inside another part's pin field has to exist without the planes
+(today the inner pours' cut is the only thing that prices it), and the
+ladder has to tell a rung that probes within twice the leader's from one
+that finishes. With those two, the free via through a plane can be judged
+again; hdmi and cynthion still say the supplies need it.
 
 ## Not done
 
