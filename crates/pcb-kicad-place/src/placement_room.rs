@@ -468,9 +468,18 @@ pub fn room(problem: &core::Problem, references: &[String], wanting: bool) -> Ki
         if component.fixed || component.copper_only || component.side == core::Side::Neither {
             continue;
         }
+        // By its tight body with the margin, or by its body with the
+        // margin less how far its copper stays inside it (the levels that
+        // let bodies near the edge: a header as long as the board fits).
+        let inset = component.edge_margin(margin);
         let options: Vec<[f64; 2]> = sizes(component, true)
             .into_iter()
             .map(|size| [size[0] + 2.0 * margin, size[1] + 2.0 * margin])
+            .chain(
+                sizes(component, false)
+                    .into_iter()
+                    .map(|size| [size[0] + 2.0 * inset, size[1] + 2.0 * inset]),
+            )
             .collect();
         let fits = |outline: [f64; 2]| {
             options

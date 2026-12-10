@@ -332,6 +332,60 @@ fn side_overfull(problem: &Problem, with_fixed: bool) -> bool {
     used.iter().any(|used| *used > area)
 }
 
+/// Whether some movable part's body fits the outline's box at no angle it
+/// may take, with the margin it keeps from the edge at this level (its
+/// copper's inset taken off where the level lets bodies near the edge,
+/// none at KiCad's legality): no placement at this level seats it. A
+/// header as long as the board (UPduino's two rows of 24 pins, 62.0 mm
+/// on 62.0 mm) fits only from the level on that counts its copper, and
+/// every level before it annealed and legalised in vain until the work
+/// ran out. Exact: parts held at an edge or reaching over one, which may
+/// lie partly outside, are left out.
+fn misfit(problem: &Problem) -> bool {
+    if problem.outline.len() < 3 {
+        return false;
+    }
+    let bounds = problem.bounds();
+    let size = [bounds[2] - bounds[0], bounds[3] - bounds[1]];
+    problem
+        .components
+        .iter()
+        .enumerate()
+        .any(|(index, component)| {
+            if component.fixed
+                || component.copper_only
+                || component.side == Side::Neither
+                || problem.constraints.overhang(index).is_some()
+                || problem
+                    .constraints
+                    .edges
+                    .iter()
+                    .any(|(part, _, _)| *part == index)
+            {
+                return false;
+            }
+            let margin = if problem.constraints.pad_clearance {
+                0.0
+            } else {
+                component.edge_margin(problem.edge_margin)
+            };
+            let body = component.body_size;
+            !component.angle_options.is_empty()
+                && !component.angle_options.iter().any(|angle| {
+                    let turns = angle.rem_euclid(360.0) / 90.0;
+                    let extent = if (turns - turns.round()).abs() > 1.0e-6 {
+                        // Any angle: no less than the smaller side either way.
+                        [body[0].min(body[1]); 2]
+                    } else if turns.round() as i64 % 2 == 0 {
+                        body
+                    } else {
+                        [body[1], body[0]]
+                    };
+                    (0..2).all(|axis| extent[axis] + 2.0 * margin <= size[axis] + 1.0e-6)
+                })
+        })
+}
+
 /// The least extents of a part's body along x and along y over the angles
 /// it may take (a part that may turn by a quarter has its smaller side
 /// both ways; a row turned only by halves keeps its length along its axis).
@@ -864,7 +918,7 @@ pub fn level_problems(problem: &Problem, config: &Config) -> Vec<(LevelShape, Pr
 }
 
 /// The first relaxation level at which the parts' bodies and spacing fit
-/// the board by area (`overfull`), from `config.first_level` on, as `place`
+/// the board by area (`overfull`) and each of them its box (`misfit`), from `config.first_level` on, as `place`
 /// walks the levels (the last level where none does, and the first where
 /// no level can: `hopeless`). The race over skeletons places its skeleton
 /// from here: at a level where the whole board is overfull, a skeleton's
@@ -881,7 +935,12 @@ pub fn first_fitting_level(problem: &Problem, config: &Config) -> usize {
         return first;
     }
     (first..count)
-        .find(|level| *level + 1 == count || !overfull(&relax(*level)))
+        .find(|level| {
+            *level + 1 == count || {
+                let relaxed = relax(*level);
+                !overfull(&relaxed) && !misfit(&relaxed)
+            }
+        })
         .unwrap_or(count - 1)
 }
 
