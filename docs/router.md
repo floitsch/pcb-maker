@@ -422,7 +422,7 @@ history) and (1 + present price × occupancy). On top come
 `pin_row_cost` (2 mm) in another net's pin-row gap and `bend_cost` (0.1 mm
 per 45°; setting `tuning.bend_cost`). A via costs `via_cost` (8) with the same factors
 (of the plane cut only the outer layers': its hole does not cut an inner plane, [supply-planes](experiments/supply-planes.md)), `plane_via_cost`
-(2) toward a pour, and the pin field's factor (below). The heuristic is an octile bound aware of layer
+(2) toward a pour, and ten times its price on another net's short link (below). The heuristic is an octile bound aware of layer
 directions for up to 12 targets and an exact distance transform for larger
 trees. In *hard* mode (the repairs) any occupied cell is a wall.
 
@@ -438,26 +438,21 @@ thermals appear.
 
 ### Pin field
 
-A via is copper on every layer, so beside another net's pad it closes a
-part of that pad's ways out on all of them at once; until 2026-12-10
-nothing priced that but the pours the via happened to pierce
+A via is copper on every layer, so on the straight way between two near
+pads of another net (a series resistor and its pin) it takes that way on
+all of them at once; until 2026-12-10 nothing priced that but the pours
+the via happened to pierce
 ([supply-planes](experiments/supply-planes.md), "The fifth round").
-`mark_pin_field` (`router/pin_field.rs`) computes per node what a via
-standing there takes from the pads around it. A via keeps another net's
-track centre `keep` away from its own centre (half its diameter, the
-clearance and half a track, of the pad's class); at the distance `d` from
-a pad's copper that disc covers `asin(keep / d) / pi` of the pad's
-directions (a half where it reaches the pad). The field is the sum of
-these shares over the pads within four keep-outs (`PIN_FIELD_REACH`, where
-the share is a twelfth), of nets with at least two terminals, without the
-pads that join a pour; the via's own net's pads do not count (exact for
-the two nets with the largest shares at a node). A via costs `1 +
-PIN_FIELD_COST x field` times its price, with `PIN_FIELD_COST` 2: a pad
-whose exits are all taken needs a via of its own and the room for it.
-The field is fixed for a router's life (it follows the parts in `update`)
-and does not depend on what is routed: every net is routed again in every
-round of the negotiation, and a pad needs its exits each time. Through
-vias and the vias of a span pay alike. No setting.
+`mark_pin_field` (`router/pin_field.rs`) marks the nodes where a via would
+cut a short link: per net, the edges of the minimum spanning forest over
+its terminals' anchors no longer than half `via_cost` (4 mm: the way
+around over another layer costs such a link four times its length or
+more), without terminals that join a pour; a link's nodes are those within
+the via's keep-out of its straight track (half the via's diameter, the
+clearance and half a track, of the link's class). A via of another net
+there costs `thermal_guard_cost` (10) times its price, as a track that
+starves a thermal spoke does. Fixed for a router's life (it follows the
+parts in `update`); no setting.
 
 ### Two-level search
 
@@ -610,8 +605,7 @@ relative to the least covered layer; their vias pay it for the pours of the two 
 only (`via_cut`; until 2026-12-04 a via paid the product over all the pours it pierced, nine
 times its cost through two planes, and the connect rungs of a six-layer board lost their
 probes to `pours=tracks`; free on every layer, the two-layer boards of the expansion tier
-lost two passes to vias among the signal tracks; what a via takes from the pads around it is priced
-by the pin field, "The negotiated search"). An *exclusive* rung (`exclusive_planes`) keeps one
+lost two passes to vias among the signal tracks). An *exclusive* rung (`exclusive_planes`) keeps one
 inner plane (two from six layers) free of other nets' tracks. `add_pours` adds
 zones (`pour_plan.rs`; entries name `net` and `layers`). Without it and without a pour
 on the board, `planned_pours` plans the board's pours (`automatic_planes`): on two
