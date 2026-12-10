@@ -180,13 +180,6 @@ pub(super) fn with_routes(board: &core::Board, routes: &[core::NetRoute]) -> cor
 
 /// The fallback router's work deadline for a ladder of `budget` seconds.
 pub(crate) fn work_budget(budget: f64) -> f64 {
-    // `PCB_ROUTER_DIFF_PAIRS_WORK` (seconds): an experiment's override.
-    if let Some(seconds) = std::env::var("PCB_ROUTER_DIFF_PAIRS_WORK")
-        .ok()
-        .and_then(|value| value.parse::<f64>().ok())
-    {
-        return seconds;
-    }
     (WORK_SHARE * budget).max(MINIMUM_WORK)
 }
 

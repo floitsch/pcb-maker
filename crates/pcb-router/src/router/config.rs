@@ -156,8 +156,7 @@ pub struct Config {
     /// the open pads are at such rows ("The rows decided at the probes",
     /// "Lattice lines where the rows are open"), a KiCad layout
     /// at the kept placement's probe ("A layout's rows decided by its probe's
-    /// open pads"), and the KiCad router settings' `pin_lines` and
-    /// `PCB_ROUTER_PIN_LINES` set it.
+    /// open pads"), and the KiCad router settings' `pin_lines` sets it.
     pub pin_lines: crate::pin_lines::Lines,
     /// The pour model as the measurement of a written board takes it
     /// (`measured_board`'s starved thermals, its solid step, and
@@ -216,8 +215,7 @@ pub struct Config {
     pub corridors: bool,
     /// When the negotiation gives up a net that stands in for others
     /// (`Board::attachment`'s `give_up`: a differential pair's link):
-    /// docs/router.md, "Giving up on a link". `PCB_ROUTER_GIVE_UP` sets it
-    /// as `min,stall,pathless,max[,present]` (an experiment's).
+    /// docs/router.md, "Giving up on a link".
     pub give_up: super::give_up::GiveUpRule,
     /// Cost factor for a trace step on a node covered by another net's
     /// pour: cutting a plane is expensive. A via pays it for the pours
@@ -409,7 +407,7 @@ impl Default for Config {
             pour_whole_rip_up: true,
             exact_escape_stubs: true,
             corridor_escapes: super::corridors::corridor_escapes_override().unwrap_or(true),
-            pin_lines: crate::pin_lines::lines_override().unwrap_or(crate::pin_lines::Lines::Off),
+            pin_lines: crate::pin_lines::Lines::Off,
             min_spokes: 2,
             measured_thermals: false,
             neck_reach: 1.5,
@@ -427,7 +425,7 @@ impl Default for Config {
             cleanup_via_cost: 25.0,
             plane_via_cost: 2.0,
             corridors: true,
-            give_up: super::give_up::rule_override().unwrap_or_default(),
+            give_up: super::give_up::GiveUpRule::default(),
             parallel: true,
             via_reduction_rounds: 3,
             via_reduction_factor: 2.0,

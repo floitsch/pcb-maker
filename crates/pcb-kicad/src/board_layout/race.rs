@@ -315,10 +315,7 @@ fn run_race(
     // unset; not with the repair probe, whose probe is a whole first
     // route).
     let mut lines_why = None;
-    if !repair
-        && crate::board_router::layout_lines_probes().race
-        && race_lines_automatic(&ctx.router_config)
-    {
+    if !repair && race_lines_automatic(&ctx.router_config) {
         let left = ledger.left(ctx.work_deadline).max(0.0);
         let (lines_work, lead) = race_lines_probe(
             &kept.board,

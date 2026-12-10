@@ -3,6 +3,7 @@ name = "pcb-global"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "A coarse global router on tiles: per-layer boundary capacities and negotiated congestion, the placer's measure of escape demand"
 publish = false
 

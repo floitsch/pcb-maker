@@ -1405,10 +1405,10 @@ pub fn placement_check_config(
 }
 
 /// Whether the layout's race decides the lines at the pin rows: the
-/// router config's `pin_lines` unset and no `PCB_ROUTER_PIN_LINES` (true
+/// router config's `pin_lines` unset (true
 /// puts them on every route of the layout, as before; false on none).
 pub(crate) fn race_lines_automatic(config: &KiCadBoardRouterConfig) -> bool {
-    config.pin_lines.is_none() && core::pin_lines::lines_override().is_none()
+    config.pin_lines.is_none()
 }
 
 /// The lines at the pin rows decided at the kept placement's probe
@@ -1425,8 +1425,9 @@ pub(crate) fn race_lines_automatic(config: &KiCadBoardRouterConfig) -> bool {
 /// probes, the count of that probe does not decide: on RP2040_base's
 /// layout the probe with lines left 82 nets unfinished against 75
 /// without, and the first route with them ended at 11 open terminals
-/// against 40 (`PCB_LAYOUT_LINES_PROBE=lead` keeps them only where the
-/// probe with them leaves a tenth fewer, `lines_lead`). Returns the work
+/// against 40 (keeping them only where the probe with them leaves a tenth
+/// fewer, `lines_lead`, was the measured alternative; its switch went on
+/// 2026-12-10). Returns the work
 /// charged (that probe's search, as the race charges its probes; none
 /// where it did not run) and, where the lines are taken, the router and
 /// why. A placement whose probe leaves no pad at such a row routes as
@@ -1481,38 +1482,23 @@ fn race_lines_probe(
     let mut router = core::router::Router::new(board, &lines_config);
     let lines_unfinished = router.probe(probe_seconds);
     let work = router.expansions() as f64 / core::router::expansions_per_second();
-    let lead_only = crate::board_router::layout_lines_probes().lead;
-    let taken = !lead_only || crate::board_router::lines_lead(unfinished, lines_unfinished);
     let (without, with) = (kept.probe_standing(), router.probe_standing());
     eprintln!(
-        "placement race: the kept placement's probe with lines at the pin rows: {lines_unfinished} nets unfinished, {unfinished} without (work {work:.0} s; open terminals {} against {}, in conflict {} against {}): {}",
-        with.open_terminals,
-        without.open_terminals,
-        with.conflicted,
-        without.conflicted,
-        if taken {
-            "the first route and every route after it with the lines".to_string()
-        } else {
-            format!(
-                "the probe without lines leads (PCB_LAYOUT_LINES_PROBE=lead: the lines only at {:.0} % fewer)",
-                crate::board_router::LINES_PROBE_MARGIN * 100.0
-            )
-        }
+        "placement race: the kept placement's probe with lines at the pin rows: {lines_unfinished} nets unfinished, {unfinished} without (work {work:.0} s; open terminals {} against {}, in conflict {} against {}): the first route and every route after it with the lines",
+        with.open_terminals, without.open_terminals, with.conflicted, without.conflicted,
     );
     let parts =
         crate::board_router::parts_of(&at.iter().map(|pad| (*pad).clone()).collect::<Vec<_>>());
     (
         work,
-        taken.then(|| {
-            (
-                router,
-                format!(
-                    "decided at the kept placement's probe: it left {unfinished} nets unfinished with {} pad(s) at pin rows the regular lattice misses ({}), so the first route started over with lines at those rows (its probe {lines_unfinished} nets unfinished) and every route after it had them",
-                    at.len(),
-                    parts.join(", ")
-                ),
-            )
-        }),
+        Some((
+            router,
+            format!(
+                "decided at the kept placement's probe: it left {unfinished} nets unfinished with {} pad(s) at pin rows the regular lattice misses ({}), so the first route started over with lines at those rows (its probe {lines_unfinished} nets unfinished) and every route after it had them",
+                at.len(),
+                parts.join(", ")
+            ),
+        )),
     )
 }
 

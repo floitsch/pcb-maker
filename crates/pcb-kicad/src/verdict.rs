@@ -1612,7 +1612,7 @@ pub fn reuse_refused_line(reason: &str, work_seconds: f64) -> String {
 /// Environment variables that change what a run does or reports (the
 /// router's seed and switches, KiCad's check and its repairs, the budgets'
 /// guards), echoed into the verdict when set.
-pub const RESULT_ENVIRONMENT: [&str; 18] = [
+pub const RESULT_ENVIRONMENT: [&str; 17] = [
     "PCB_ROUTER_SEED",
     "PCB_ROUTER_DIFF_PAIRS",
     "PCB_ROUTER_LENGTH_MATCHING",
@@ -1626,14 +1626,13 @@ pub const RESULT_ENVIRONMENT: [&str; 18] = [
     "PCB_MAKER_KICAD_USER_LIBS",
     "PCB_PLACER_WORK_SECONDS",
     "PCB_PLACER_PAD_EXITS",
-    "PCB_NARROW_RESERVE",
     "PCB_PROBES_SIDE_BY_SIDE",
     "PCB_LADDER_STATS",
     "PCB_WORK_RATE",
     "PCB_MAKER_TEST_PANIC_ATTEMPT",
 ];
 
-/// The binary's build, `<commit> <date>` (`set_build_version`); the
+/// The binary's build, `<version> (<commit> <date>)` (`set_build_version`); the
 /// verdict's `environment` names it under `BUILD_VERSION_KEY`.
 static BUILD_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -3355,7 +3354,7 @@ pub struct KiCadVerdict {
     pub pin_lines: Option<String>,
     /// The result-changing environment variables that were set
     /// (`RESULT_ENVIRONMENT`), with their values, and the binary's build
-    /// (`pcb_maker_version`: commit and build date).
+    /// (`pcb_maker_version`: version, commit and build date).
     pub environment: BTreeMap<String, String>,
     /// How whole the pours stayed, per zone and layer, by the pour model on
     /// the board written: pieces, the largest piece's share of the pour's

@@ -26,7 +26,7 @@ pub(super) struct TroubleSettings {
     /// `per_open`).
     pub victims: usize,
     /// The victims a trouble-maker may displace per open terminal of its
-    /// own (`PCB_ROUTER_TROUBLE_PER_OPEN`, 2): its limit is the larger of
+    /// own (2): its limit is the larger of
     /// `victims` and this times its open terminals (a supply net with 20
     /// open pads may displace 40 nets, a two-pad net 12); 0 the flat
     /// limit.
@@ -37,21 +37,14 @@ pub(super) struct TroubleSettings {
 pub const TROUBLE_REPAIR_DEFAULT: bool = true;
 
 impl TroubleSettings {
-    /// The knobs: `PCB_ROUTER_TROUBLE_PRESENT` (20), `_SHARE` (0.5),
-    /// `_ROUNDS` (3), `_VICTIMS` (12) and `_PER_OPEN` (2).
-    pub(super) fn from_env() -> Self {
-        fn read<T: std::str::FromStr>(name: &str, default: T) -> T {
-            std::env::var(name)
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(default)
-        }
+    /// The repair's settings (environment knobs until 2026-12-10).
+    pub(super) fn standard() -> Self {
         Self {
-            present: read("PCB_ROUTER_TROUBLE_PRESENT", 20.0),
-            share: read("PCB_ROUTER_TROUBLE_SHARE", 0.5),
-            rounds: read("PCB_ROUTER_TROUBLE_ROUNDS", 3),
-            victims: read("PCB_ROUTER_TROUBLE_VICTIMS", 12),
-            per_open: read("PCB_ROUTER_TROUBLE_PER_OPEN", 2.0),
+            present: 20.0,
+            share: 0.5,
+            rounds: 3,
+            victims: 12,
+            per_open: 2.0,
         }
     }
 

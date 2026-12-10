@@ -596,7 +596,7 @@ impl<'a> Finish<'a> {
     ) {
         let plan = self.plan;
         for (index, entry) in self.entries.iter_mut().enumerate() {
-            if skew_matching() && kept_runs.iter().any(|(owner, ..)| *owner == index) {
+            if kept_runs.iter().any(|(owner, ..)| *owner == index) {
                 let tune_pad_approaches = plan.links.iter().any(|link| {
                     link.pair == index
                         && (link.scoped_clearance

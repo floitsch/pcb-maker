@@ -3,6 +3,7 @@ name = "pcb-kicad-route"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "A KiCad board routed: the project's rules, the lowering to pcb-router's problem, the route flow and its features, the quality report"
 publish = false
 

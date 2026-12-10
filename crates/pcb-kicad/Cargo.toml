@@ -3,7 +3,8 @@ name = "pcb-kicad"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Deterministic KiCad project materialization for pcb-maker experiments"
+repository = "https://github.com/floitsch/pcb-maker"
+description = "The layout flow for KiCad boards: placement, routing, KiCad's check, the repairs after it and the verdict"
 publish = false
 
 [dependencies]

@@ -3,6 +3,7 @@ name = "pcb-kicad-import"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "A KiCad schematic's netlist imported into a new board, with starter constraints and layout settings"
 publish = false
 

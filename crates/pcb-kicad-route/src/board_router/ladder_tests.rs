@@ -2054,49 +2054,6 @@ fn a_layouts_ladder_without_open_pads_at_missed_rows_pays_nothing() {
     }
 }
 
-#[test]
-fn the_layouts_lines_decisions_follow_the_switch() {
-    let both = LayoutLinesProbes {
-        race: true,
-        ladder: true,
-        lead: false,
-    };
-    assert_eq!(layout_lines_probes_of(None), both);
-    assert_eq!(layout_lines_probes_of(Some("1")), both);
-    assert_eq!(
-        layout_lines_probes_of(Some("lead")),
-        LayoutLinesProbes {
-            race: true,
-            ladder: true,
-            lead: true
-        }
-    );
-    assert_eq!(
-        layout_lines_probes_of(Some("0")),
-        LayoutLinesProbes {
-            race: false,
-            ladder: false,
-            lead: false
-        }
-    );
-    assert_eq!(
-        layout_lines_probes_of(Some(" race")),
-        LayoutLinesProbes {
-            race: true,
-            ladder: false,
-            lead: false
-        }
-    );
-    assert_eq!(
-        layout_lines_probes_of(Some("ladder")),
-        LayoutLinesProbes {
-            race: false,
-            ladder: true,
-            lead: false
-        }
-    );
-}
-
 /// The repairs after a layout's ladder make only the KiCad checks its
 /// budget still pays for; in route mode a check counts as no work and
 /// nothing bounds them.

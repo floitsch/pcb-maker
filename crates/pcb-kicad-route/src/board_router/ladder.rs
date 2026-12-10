@@ -223,61 +223,6 @@ pub fn lines_probe_runs(
     }
 }
 
-/// Which of a layout's decisions of the lines at the pin rows run
-/// (`layout_lines_probes`): at the kept placement's probe in the race
-/// (`race`), at the final ladder's probes (`ladder`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LayoutLinesProbes {
-    pub race: bool,
-    pub(crate) ladder: bool,
-    /// The measured alternative (`lead`): the race keeps the lines only
-    /// where the probe with them leaves a tenth fewer nets unfinished, as
-    /// route mode's probes do (`lines_lead`); by default it takes them
-    /// wherever the kept placement's probe left pads at missed rows.
-    pub lead: bool,
-}
-
-/// `PCB_LAYOUT_LINES_PROBE` (`value`): `0` neither of a layout's decisions
-/// of the lines at the pin rows (main's layout before 2026-11-08, for A/B
-/// on one binary), `race` the race's alone, `ladder` the final ladder's
-/// alone, `lead` both with the race's lines kept only where its probe
-/// with them leads (the measured alternative); unset (or anything else)
-/// both (docs/router.md, "A layout's rows decided by its probe's open pads").
-pub(crate) fn layout_lines_probes_of(value: Option<&str>) -> LayoutLinesProbes {
-    match value.map(str::trim) {
-        Some("0") | Some("off") => LayoutLinesProbes {
-            race: false,
-            ladder: false,
-            lead: false,
-        },
-        Some("race") => LayoutLinesProbes {
-            race: true,
-            ladder: false,
-            lead: false,
-        },
-        Some("ladder") => LayoutLinesProbes {
-            race: false,
-            ladder: true,
-            lead: false,
-        },
-        Some("lead") => LayoutLinesProbes {
-            race: true,
-            ladder: true,
-            lead: true,
-        },
-        _ => LayoutLinesProbes {
-            race: true,
-            ladder: true,
-            lead: false,
-        },
-    }
-}
-
-/// `layout_lines_probes_of` the environment.
-pub fn layout_lines_probes() -> LayoutLinesProbes {
-    layout_lines_probes_of(std::env::var("PCB_LAYOUT_LINES_PROBE").ok().as_deref())
-}
-
 /// The pads of `open` that are in `missed`, both sorted.
 pub fn pads_at_rows<'p>(open: &'p [String], missed: &[String]) -> Vec<&'p String> {
     open.iter()
@@ -817,11 +762,7 @@ impl<'a> Ladder<'a> {
             // the attempt after it (`keep_for_continuation`).
             reserve_wanted: config.deadline_work.is_some()
                 && (narrow_step_applies(config) || config.keep_for_continuation),
-            reserve_share: std::env::var("PCB_NARROW_RESERVE")
-                .ok()
-                .and_then(|value| value.parse::<f64>().ok())
-                .or(config.tuning.narrow_reserve_share)
-                .unwrap_or(0.75),
+            reserve_share: config.tuning.narrow_reserve_share.unwrap_or(0.75),
             // The layout's attempt after this one needs its floor
             // (`NARROW_RESERVE_FLOOR`, the continuation's 240 s) whatever
             // the cap (DSP-ADAU1452 kept 197 s and the continuation did
@@ -1572,7 +1513,7 @@ impl<'a> Ladder<'a> {
         attempt
     }
 
-    /// Route mode with `pin_lines` unset (and no `PCB_ROUTER_PIN_LINES`):
+    /// Route mode with `pin_lines` unset:
     /// after the leader's run, whether KiCad's open pads of the best board
     /// lie in parts whose pin rows the regular lattice misses an exit of
     /// (`LadderRunner::missed_row_parts`). Then the rest of the ladder (the
@@ -1613,9 +1554,9 @@ impl<'a> Ladder<'a> {
     }
 
     /// Whether the ladder chooses the lines at the pin rows: `pin_lines`
-    /// unset and no `PCB_ROUTER_PIN_LINES`.
+    /// unset.
     fn lines_automatic(&self) -> bool {
-        self.config.pin_lines.is_none() && core::pin_lines::lines_override().is_none()
+        self.config.pin_lines.is_none()
     }
 
     /// The pads of pin rows whose exit the regular lattice misses, asked
@@ -1649,7 +1590,7 @@ impl<'a> Ladder<'a> {
     /// (`pin_lines_from_here`) still applies (docs/router.md, "The rows
     /// decided at the probes"). A layout's final ladder (its leader the best
     /// probe, its share the layout's work left) decides the same way where
-    /// the layout's race left the lines to it (`PCB_LAYOUT_LINES_PROBE`; "A
+    /// the layout's race left the lines to it ("A
     /// layout's rows decided by its probe's open pads"); it has no trigger
     /// after the leader's run.
     #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -1660,18 +1601,11 @@ impl<'a> Ladder<'a> {
         probe_work: f64,
     ) -> (usize, usize, R::Probe, R::Board, KiCadBoardRouterConfig) {
         // A layout's final ladder (its work deadline) decides at its probes
-        // too, where the layout's race left the lines to it
-        // (`PCB_LAYOUT_LINES_PROBE`); what is left is the layout's work.
+        // too, where the layout's race left the lines to it; what is left
+        // is the layout's work.
         let layout = self.config.deadline_work.is_some();
-        // `PCB_LADDER_LINES_PROBE=0`: the trigger after the leader's run
-        // alone (as on 2026-11-08 before this), for A/B on one binary.
-        let wanted = if layout {
-            layout_lines_probes().ladder
-        } else {
-            std::env::var("PCB_LADDER_LINES_PROBE").map_or(true, |value| value.trim() != "0")
-        };
         let automatic =
-            wanted && (self.leader_first || layout) && self.lines_automatic() && !self.pin_lines_on;
+            (self.leader_first || layout) && self.lines_automatic() && !self.pin_lines_on;
         if !automatic || leader.0 == 0 {
             return leader;
         }

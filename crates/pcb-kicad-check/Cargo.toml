@@ -3,6 +3,7 @@ name = "pcb-kicad-check"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "KiCad's own checks through kicad-cli, their cache and reports, and the machine they run on: the memory ledger and the work rate"
 publish = false
 

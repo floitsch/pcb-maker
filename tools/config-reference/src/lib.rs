@@ -183,11 +183,6 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
         "set: the router prints one `corridor census:` line per escape pad and lattice on stderr (its escape nodes' pocket open or closed on the lattice, and whether a corridor stub leaves it); `experiments/corridors/census.py` reads them (docs/router.md, \"Corridors of pocketed pads\").",
     ),
     (
-        "PCB_ROUTER_PIN_LINES",
-        Kind::Switch,
-        "overrides the router settings' `pin_lines` (`0` or `off`: the regular lattice; `1` or `exits`: lattice lines through the pads of pin rows the regular lattice misses; off by default): a part whose row exits share a phase gets the lattice at that phase over its rows and 1 mm around (a band, where the narrow pads in it vote for that phase), other exits a line added or moved onto them; the lattice's lines are then per-axis coordinate tables (docs/router.md, \"Lattice lines at pin rows\").",
-    ),
-    (
         "PCB_ROUTER_PIN_LINES_PROBE",
         Kind::Diagnostic,
         "set: the router prints `pin lines:` lines on stderr for each lattice it builds and the finer pitches 0.075 and 0.05 mm: the lines the pin rows and pad gaps ask for, which the regular lattice misses, and what the bands and single lines would place for the exits (`2`: every missed line too) (docs/router.md, \"Lattice lines at pin rows\").",
@@ -196,31 +191,6 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
         "PCB_ROUTER_BLIND_VIAS",
         Kind::Switch,
         "overrides the router's `blind_vias` (`0` off, anything else on; off by default): where the board allows via spans short of the stack (`via_spans`, the designer's blind, buried and micro vias, a KiCad 6 or 7 project's switches), a via takes the shortest allowed span holding the two layers it joins, copper and a hole only there, written as KiCad's blind, buried or micro via; a BGA's dog-bone takes the shortest span to a routable layer (docs/router.md, \"Blind, buried and micro vias\").",
-    ),
-    (
-        "PCB_ROUTER_TROUBLE_PRESENT",
-        Kind::Switch,
-        "the trouble-makers' repair: the price of sharing a node in the trouble-maker's search (default 20).",
-    ),
-    (
-        "PCB_ROUTER_TROUBLE_SHARE",
-        Kind::Switch,
-        "the trouble-makers' repair: its work as a share of the attempt's negotiation (default 0.5, at least 30 s).",
-    ),
-    (
-        "PCB_ROUTER_TROUBLE_ROUNDS",
-        Kind::Switch,
-        "the trouble-makers' repair: rounds over the open nets (default 3).",
-    ),
-    (
-        "PCB_ROUTER_TROUBLE_VICTIMS",
-        Kind::Switch,
-        "the trouble-makers' repair: the most nets one exchange may displace (default 12).",
-    ),
-    (
-        "PCB_ROUTER_TROUBLE_PER_OPEN",
-        Kind::Switch,
-        "the trouble-makers' repair: the nets an exchange may displace per open terminal of the trouble-maker; its limit is the larger of this times its open terminals and `PCB_ROUTER_TROUBLE_VICTIMS` (default 2; 0 the flat limit).",
     ),
     (
         "PCB_ROUTER_TROUBLE_WHY",
@@ -258,24 +228,9 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
         "turns differential pairs on (1) or off (0) where the settings name none (`diff_pairs`; unset, route mode turns them on where the project's custom rules ask for pairs, else off): route mode routes the pairs KiCad names (`_P`/`_N`, `+`/`-`, `P`/`N`) as coupled runs at the rules' width and gap, each link a net of the route negotiated with the others (docs/router.md, \"Differential pairs\").",
     ),
     (
-        "PCB_ROUTER_DIFF_PAIRS_WORK",
-        Kind::Switch,
-        "differential pairs: the fallback router's work deadline in seconds, which routes what the coupled runs left open (default 0.05 of the ladder's budget, at least 1 s; for experiments).",
-    ),
-    (
         "PCB_ROUTER_DIFF_PAIRS_GIVE_UP",
         Kind::Switch,
         "differential pairs: `1` gives a link without a path, or whose conflicts stop falling, up in the negotiation: its pair's nets route uncoupled from then on, in the same attempt, and the hard repair tries it once more; where the settings name no `diff_pair_give_up` (default off: jetson-nano-baseboard's unconnected 23 and 44 down to 10 and 16, but ducktop2's left_io lost 3 of 6 coupled pairs on one seed; docs/router.md, \"Giving up on a link\").",
-    ),
-    (
-        "PCB_ROUTER_GIVE_UP",
-        Kind::Switch,
-        "the give-up's rounds as `min,stall,pathless,max[,present]` (default `8,4,1,16,100`): rounds in conflict count once the price of sharing has reached `present`; no link goes before `min` such rounds, then once its conflicts have not fallen below their lowest for `stall` rounds, and after `max` rounds whatever; a link without any path goes after `pathless` rounds (for experiments; docs/router.md, \"Giving up on a link\").",
-    ),
-    (
-        "PCB_ROUTER_DIFF_PAIRS_SKEW",
-        Kind::Switch,
-        "differential pairs: `0` turns off the meanders that match a coupled pair's two lengths to the rules' skew (else the pair's gap) or length (the skew is still measured and reported; docs/router.md, \"Skew and length\").",
     ),
     (
         "PCB_ROUTER_DIFF_PAIRS_RETURN_VIAS",
@@ -303,24 +258,9 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
         "`N`: perturbs the net order and seeds the history with noise, so that one board routes many ways.",
     ),
     (
-        "PCB_NARROW_RESERVE",
-        Kind::Switch,
-        "`share`: the share of the ladder's first attempt's work kept back for the narrow-signal step (wins over the router setting `tuning.narrow_reserve_share`; default 0.75).",
-    ),
-    (
         "PCB_WALL_STRETCH_MAX",
         Kind::Switch,
         "`cap`: the most the wall-clock guards stretch for pinned rates faster than the machine measured (the pinned rate over the measured; default 4, 1: no stretch, the guards before 2026-10-21).",
-    ),
-    (
-        "PCB_LADDER_LINES_PROBE",
-        Kind::Switch,
-        "`0`: route mode's ladder does not probe its leader's rung once more with lattice lines at the pin rows where the leader's probe leaves pads unfinished at rows the regular lattice misses; the trigger after the leader's run alone decides (as before 2026-11-08's \"The rows decided at the probes\"; for A/B on one binary).",
-    ),
-    (
-        "PCB_LAYOUT_LINES_PROBE",
-        Kind::Switch,
-        "`0`: a layout decides no lattice lines at the pin rows itself (the layout before 2026-11-08's \"A layout's rows decided by its probe's open pads\"; for A/B on one binary); `race`: only at the kept placement's probe; `ladder`: only at the final ladder's probes; unset: both (the router setting `pin_lines` and `PCB_ROUTER_PIN_LINES` win over it).",
     ),
     (
         "PCB_PROBES_SIDE_BY_SIDE",

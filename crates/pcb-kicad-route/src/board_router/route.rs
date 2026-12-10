@@ -1145,9 +1145,7 @@ pub fn core_config(config: &KiCadBoardRouterConfig) -> core::Config {
     // and skew rules"): the meanders lengthen a net, this shortens one.
     router_config.length_bounded = length_bounded_nets(config);
     core_layer_preferences(config, &mut router_config);
-    if let Some(pin_lines) = config.pin_lines
-        && core::pin_lines::lines_override().is_none()
-    {
+    if let Some(pin_lines) = config.pin_lines {
         router_config.pin_lines = if pin_lines {
             core::pin_lines::Lines::Exits
         } else {

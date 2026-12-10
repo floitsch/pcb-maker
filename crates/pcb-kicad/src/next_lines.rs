@@ -8,7 +8,8 @@
 //! lines of one kind merged into one with their count, and what the input
 //! brought along on parts the run does not move folded into one last line.
 //! A line that was cut or merged ends with the indices of the entries of
-//! `next_actions` that have the full text.
+//! `next_actions` that have the full text. A constraints entry a line gives
+//! to paste (the outline a placement was found on) survives the cut whole.
 
 use crate::verdict::{
     INPUT_FOOTPRINT_REVIEW_TAG, INPUT_HELD_REVIEW_TAG, INPUT_PARITY_REVIEW, INPUT_TAG,
@@ -235,6 +236,58 @@ fn cut(text: &str, room: usize) -> String {
     )
 }
 
+/// The constraints entry a line gives to paste (`"outline": {...}`, the
+/// size a placement was found on), with where it starts: a cut line keeps
+/// it whole.
+fn pasted_entry(line: &str) -> Option<(usize, &str)> {
+    let start = line.find("\"outline\": {")?;
+    let mut depth = 0usize;
+    for (index, letter) in line[start..].char_indices() {
+        match letter {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start, &line[start..start + index + 1]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What follows a pasted entry in a cut line.
+const ENTRY_PLACE: &str = " in constraints.json";
+
+/// The least room a cut line's head keeps before a pasted entry (the line
+/// then runs past `NEXT_LINE_CHARS` rather than lose the entry).
+const ENTRY_HEAD_CHARS: usize = 64;
+
+/// `flat` cut to `room` characters, its pasted entry (if it has one that
+/// the cut would lose) kept whole after the cut head.
+fn cut_keeping_entry(flat: &str, room: usize) -> String {
+    let short = cut(flat, room);
+    let Some((start, entry)) = pasted_entry(flat) else {
+        return short;
+    };
+    if short.contains(entry) {
+        return short;
+    }
+    let taken = entry.chars().count() + ENTRY_PLACE.len() + 1;
+    let head = cut(
+        flat[..start].trim_end(),
+        room.saturating_sub(taken).max(ENTRY_HEAD_CHARS),
+    );
+    // The head ends with ` ...` unless the entry followed it directly.
+    let head = if head.ends_with(" ...") {
+        head
+    } else {
+        format!("{} ...", head.trim_end_matches([' ', ',', ';', ':', '.']))
+    };
+    format!("{head} {entry}{ENTRY_PLACE}")
+}
+
 /// The reference to the full lines: `(next_actions[3])`, a run as
 /// `[7-10]`, others as `[0,13,14]`.
 fn reference(key: &str, indices: &[usize]) -> String {
@@ -362,7 +415,7 @@ pub fn next_lines(actions: &[String], key: &str) -> Vec<String> {
                 }
                 _ => {
                     let flat = action.replace('\n', " ");
-                    format!("{}{named}", cut(&flat, room))
+                    format!("{}{named}", cut_keeping_entry(&flat, room))
                 }
             }
         })
@@ -549,6 +602,54 @@ mod tests {
         );
         assert_eq!(rule_and_count("hot spot 0 (diagnostics"), None);
         assert_eq!(rule_and_count("parts lie on 4 of"), None);
+    }
+
+    /// The place check's line after the search by placing (2026-12-10: the
+    /// printed line ended before the entry it tells the agent to use).
+    #[test]
+    fn a_cut_line_keeps_the_outline_entry_it_gives_whole() {
+        const ENTRY: &str =
+            "\"outline\": {\"width\": 125.0, \"height\": 62.5, \"x\": 100.0, \"y\": 80.25}";
+        let action = format!(
+            "use an outline of 125.0 x 62.5 mm (room.fitted_outline): a placement on 125.0 x 62.5 mm gave every part a place (now 100.0 x 50.0 mm; the tool placed on larger rectangles, the room's estimate first, then the outline's aspect with a quarter more area each time: 110.0 x 55.0 mm 3 without a place, 125.0 x 62.5 mm 0): {ENTRY} in constraints.json gives that placement; the rectangle keeps the outline's left and top edges where they are"
+        );
+        let printed = lines(&[&action]);
+        assert_eq!(
+            printed[0],
+            format!(
+                "use an outline of 125.0 x 62.5 mm (room.fitted_outline) ... {ENTRY} in constraints.json (next_actions[0])"
+            )
+        );
+        // The head keeps its room and the entry is whole: the line may run a
+        // little past the aim, and a long entry further.
+        assert!(
+            printed[0].chars().count() <= NEXT_LINE_CHARS + 8,
+            "{printed:?}"
+        );
+        let long = action.replace(
+            "80.25",
+            "80.123456789012345678901234567890123456789012345678901234567890",
+        );
+        let printed = lines(&[&long]);
+        assert!(printed[0].contains("80.123456789012345678901234567890123456789012345678901234567890} in constraints.json (next_actions[0])"), "{printed:?}");
+        // The supplied Edge.Cuts' line, where the entry is one edit of several.
+        let edits = format!(
+            "review available room and movable constraints within the input PCB's supplied Edge.Cuts: looser region, edge, row and keepout entries in constraints.json where they bound the unplaced parts; where the board's size is yours to change, a larger board, which replaces the supplied Edge.Cuts with a rectangle: a placement on 125.0 x 62.5 mm gave every part a place (now 100.0 x 50.0 mm): {ENTRY} in constraints.json gives that placement (room.fitted_outline)"
+        );
+        let printed = lines(&[&edits]);
+        assert!(
+            printed[0].ends_with(&format!(
+                " ... {ENTRY} in constraints.json (next_actions[0])"
+            )),
+            "{printed:?}"
+        );
+        // A line without an entry, and one whose entry the cut keeps, are as before.
+        assert_eq!(cut_keeping_entry(LATTICE, 140), cut(LATTICE, 140));
+        let early = format!(
+            "{ENTRY} in constraints.json is the outline; {}",
+            "more words ".repeat(30)
+        );
+        assert_eq!(cut_keeping_entry(&early, 140), cut(&early, 140));
     }
 
     #[test]
