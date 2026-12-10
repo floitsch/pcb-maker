@@ -29,10 +29,11 @@ Scripts: `experiments/supply-planes/` (`census.py`, `summary.py`,
 - Changed: the automatic planes tell supplies as the supply widths do
   (name or power-input pin) and give further supplies of eight pads a
   region of the supply layer where their pads lie apart.
-- Changed on 2026-12-08 and put back on 2026-12-10: a via through an
-  inner pour paid no cut. The night of 2026-12-10 lost six strict passes of
-  the designer tier to it ("The fourth round"); the via pays the product
-  over the pours it pierces again.
+- Changed on 2026-12-08: a via through an inner pour pays no cut. The
+  night of 2026-12-10 lost six strict passes of the designer tier to it
+  ("The fourth round"). The branch `designer-regress` holds the revert; it
+  is not merged (the coordinator's decision at the end of that round), and
+  the price of a via inside a pin field is being given a source of its own.
 - Tried and removed: regions on a layer of their own on six layers.
 
 ## Census
@@ -236,8 +237,8 @@ when the connect attempt leaves pour pads open.
    (`pcb-router/src/router/search/expand.rs`, both via prices, `via_cut`).
    No setting. Until 2026-12-08 the branch freed the via on every layer;
    the outer layers' pours are priced again ("The second round").
-   **Removed on 2026-12-10** ("The fourth round"): the via pays the
-   product over all the pours it pierces, as before the branch.
+   On 2026-12-10 the branch `designer-regress` put the product over all
+   pierced pours back ("The fourth round"); that revert is not merged.
 2. **One recognition of a supply** (`pour_plan.rs` `planned_pours`):
    `supply_widths::supply`, a rail's name or a power-input pin, three pads.
    machdyne/eis (`/PWR3V3`, `/PWR1V2`) now plans `GND on In1.Cu; /PWR3V3 on
@@ -583,9 +584,9 @@ product the exclusive rung's probe leaves 15 nets against 11 of
 the branch; with the via free through the exclusive planes that probe
 leaves 11, leads, and its rung completes at pitch 0.05.
 
-### Decision
+### The package's proposal (not merged)
 
-The via pays the product over the pours it pierces again (`expand.rs` as
+On the branch `designer-regress` (d7a23ce7) the via pays the product over the pours it pierces again (`expand.rs` as
 before 5b1bccfc; the plan changes 2 and 3 stay, which the second judge
 found equal to main on both tiers). What the revert gives up is in the
 table: hdmi-mipi-bridge in route mode, one strict pass and most of one
@@ -599,6 +600,22 @@ of a via inside another part's pin field has to exist without the planes
 ladder has to tell a rung that probes within twice the leader's from one
 that finishes. With those two, the free via through a plane can be judged
 again; hdmi and cynthion still say the supplies need it.
+
+### The coordinator's decision (2026-12-10)
+
+The revert is not merged; main keeps the via free through inner pours.
+
+- The six boards are near misses on both sides. The third round's pooled
+  judge (the bend cost moved by 0.1 % each way) kept 2 and 4 of the six
+  with the old price and pooled the 51 designer boards to 93 strict
+  against 93. The unperturbed night is one sample of that.
+- The other tiers moved the other way on the same night: the expansion
+  tier 569 -> 506 unconnected and one strict pass more, the full sweep
+  72 -> 75 strict, hdmi-mipi-bridge complete in route mode.
+- The MokyaLora mechanism is real and is the thing to fix: a via inside a
+  pin field was only ever priced by the planes under it. The next package
+  (`pin-field-vias`) gives that price a source that does not depend on
+  planes, and is judged on these six boards and the expansion tier.
 
 ## Not done
 
