@@ -1867,13 +1867,14 @@ pub struct Router {
     /// Empty when no layer has a `covered` map.
     via_cover: Vec<u32>,
     /// Per node with bit 2 of `via_marks`: the pin field (`pin_field.rs`),
-    /// what a via standing there takes from the pads around it. Bits 0 to
-    /// 7 the sum of the shares in 32nds of a pad, then twice a net (an
-    /// `owner16`) and its share: the two nets with the largest shares,
-    /// whose own vias do not pay for them. Empty without a marked node.
-    pin_field: Vec<u64>,
-    /// `pin_field::PIN_FIELD_COST`.
+    /// the nets (as `owner16`s, low and high half) whose short links a via
+    /// standing there would cut; the high half is `BLOCKED16` for three
+    /// nets or more. Empty without a marked node.
+    pin_field: Vec<u32>,
+    /// What a via pays there: `Config::thermal_guard_cost`.
     pin_field_cost: f32,
+    /// The longest short link, in millimetres (`pin_field::SHORT_LINK`).
+    pin_field_reach: f64,
     /// Per layer and node: the pour (as `owner16`) covering the node, if
     /// any.
     covered: Vec<Vec<u16>>,

@@ -382,7 +382,11 @@ impl Router {
             pin_field_cost: std::env::var("PCB_ROUTER_PIN_FIELD")
                 .ok()
                 .and_then(|value| value.parse().ok())
-                .unwrap_or(pin_field::PIN_FIELD_COST),
+                .unwrap_or(config.thermal_guard_cost as f32),
+            pin_field_reach: std::env::var("PCB_ROUTER_PIN_REACH")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(pin_field::SHORT_LINK * config.via_cost),
             covered: vec![Vec::new(); layers],
             hot: Vec::new(),
             hot_of: Vec::new(),
@@ -675,7 +679,7 @@ impl Router {
                 self.via_marks.capacity() + 4 * self.via_cover.capacity(),
                 None,
             ),
-            ("pin field", 8 * self.pin_field.capacity(), None),
+            ("pin field", 4 * self.pin_field.capacity(), None),
             ("pour masks", pour_masks, None),
             ("stamp lists", stamp_lists, None),
             ("branches", branches, None),
@@ -727,7 +731,7 @@ impl Router {
             + bytes(&self.covered)
             + self.via_marks.capacity()
             + 4 * self.via_cover.capacity()
-            + 8 * self.pin_field.capacity();
+            + 4 * self.pin_field.capacity();
         let planes: usize = self
             .nets
             .iter()
