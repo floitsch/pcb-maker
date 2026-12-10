@@ -32,8 +32,14 @@ Scripts: `experiments/supply-planes/` (`census.py`, `summary.py`,
 - Changed on 2026-12-08: a via through an inner pour pays no cut. The
   night of 2026-12-10 lost six strict passes of the designer tier to it
   ("The fourth round"). The branch `designer-regress` holds the revert; it
-  is not merged (the coordinator's decision at the end of that round), and
-  the price of a via inside a pin field is being given a source of its own.
+  is not merged (the coordinator's decision at the end of that round).
+- Tried on 2026-12-10 and not kept ("The fifth round"): three prices for a
+  via among pins that do not depend on planes. Each keeps MokyaLora's vias
+  out of the field and completes it; none keeps the expansion tier's
+  completions. The nearest, a price on the short links a via would cut,
+  completes three of the six lost boards, leaves the expansion tier at 513
+  unconnected with one strict pass fewer, and leaves hdmi-mipi-bridge one
+  link short.
 - Tried and removed: regions on a layer of their own on six layers.
 
 ## Census
@@ -616,6 +622,189 @@ The revert is not merged; main keeps the via free through inner pours.
   pin field was only ever priced by the planes under it. The next package
   (`pin-field-vias`) gives that price a source that does not depend on
   planes, and is judged on these six boards and the expansion tier.
+
+## The fifth round (2026-12-10): a price for a via among pins
+
+Branch `pin-field-vias`. The task was the fourth round's first open point:
+a via among the pins of a part was only ever priced by the pours it
+pierced, so give it a price that does not depend on planes, and judge it on
+the six boards and the expansion tier. Three prices were tried, one after
+the other; none met the bar (four of the six complete, the expansion tier
+not above about 520 unconnected with no strict pass lost, hdmi-mipi-bridge
+still complete), and the branch ends with the router as on main. The three as patches on main 7e6e4d62:
+`experiments/pin-field-vias/` (`share-field.patch`, `short-link.patch`,
+`contested-pads.patch`; each with its unit and routing test in
+`router/pin_field.rs`; the first and the third with the temporary
+environment switch their weights were tried through), the commits
+bac91d6d, 03fe505c (1f0654a3 with its switches) and 25ef9610 of the
+branch. Scripts there too; outputs in `build/scratch/pin-field-vias/`.
+
+What the router had to build on: the present price and the history (per
+node, the same for a via and a track), the pin-row cost (tracks between
+adjacent pads of one part), the thermal guard (tracks and vias in a pour
+pad's spoke corridors), the plane cut, and `dense-regress`'s neck field (a
+narrower track inside a grid array's via field, reverted). None prices a
+via by what it takes from other nets' pads. All three variants are one more
+factor on the via's price in `expand.rs`, read per node behind a bit of
+`via_marks`, as the plane cut and the guard are; no setting.
+
+### The three prices
+
+1. **The share of the pads' directions** (`share-field.patch`). A via keeps
+   another net's track centre `keep` away from its own centre (half its
+   diameter, the clearance and half a track). From a pad at the distance
+   `d` that disc covers `asin(keep / d) / pi` of the pad's directions, a
+   half where it reaches the pad. The field is the sum over the pads within
+   four keep-outs, of nets with two terminals or more, without pads that
+   join a pour and without the via's own net's; the via costs `1 + 2 x
+   field` times its price (a pad whose exits are all taken needs a via of
+   its own and the room for it). Fixed for a router's life.
+2. **The short links a via would cut** (`short-link.patch`). Per net, the
+   edges of the minimum spanning forest over its terminals that are no
+   longer than half a via's price (4 mm: the way around over another layer
+   costs such a link four times its length or more). A via of another net
+   whose centre is within `keep` of a link's straight track costs
+   `thermal_guard_cost` (10) times its price, as a track that starves a
+   thermal spoke does. Fixed for a router's life.
+3. **The share, of contested pads only** (`contested-pads.patch`). The
+   field of 1, built at each iteration's end from the pads of the nets the
+   iteration left open or in conflict within the pad's reach: nothing
+   before the first iteration ends and nothing after a negotiation without
+   conflicts, so that a via and a short link fighting for a node beside the
+   link's pad are told apart (the via pays, the track does not).
+
+### The mechanism on MokyaLora
+
+Route mode on the designer's placement, scale 0.542, one thread (the rows
+of the old price, of main's and of the share through `run.py`, the others
+the same inputs routed directly). "In the
+field": vias in the box of the two resistor rows and U2's pins (x 128.9 to
+133.4, y 96.4 to 101.7; `vias.py`).
+
+| Binary | Kept attempt | KiCad unconnected | Vias | In the field |
+| --- | --- | ---: | ---: | ---: |
+| e237bd7e (the product over the pours) | continuation of `pours=connect` | 0 | 224 | 1 |
+| df859d9a (inner pours free, as main) | `pours=tracks` | 1 | 217 | 6, with (129.8, 98.3) and (132.6, 98.4) |
+| 1, the share, weight 2 | continuation of `pours=tracks` | 0 | 176 | 0 |
+| 1 at weight 1 | continuation of `pours=connect` | 0 | 249 | 0 |
+| 1 at weight 4 | `pours=tracks` | 1 (`Display/TFT_nCS` at R64.2) | 204 | 0 |
+| 2, short links, price 10 | continuation of `pours=tracks` | 0 | 194 | 3, neither of the two |
+| 2 at price 3 | continuation of `pours=tracks` | 0 | 192 | 1 |
+| 2 with links to 2.8 mm only | a seed round | 1 (`Display/TFT_DB10` at R70.2) | 208 | 2 |
+| 3, contested pads, weight 2 | continuation of `pours=tracks` | 0 | 195 | 0 |
+| 3 at weight 4 | continuation of `pours=tracks` | 0 | 196 | 2 |
+
+So each of the three keeps the two vias out and routes `Net-(U2C-GPIO18)`.
+The weights beside the stated ones were one run each to see that the
+result does not hang on the constant; it does not, except that the second
+row of resistors is 3.5 mm from U2 and the short links have to reach it.
+
+### The six boards and the expansion tier
+
+KiCad's unconnected items of the six (the share: `six.sh`, `run.py`; the
+short links: the same prepared inputs routed directly with `tier.sh`,
+which does not give the strict verdict):
+
+| Binary (scale 0.542) | BAGEL-MK1.1-Avocado | DSP-ADAU1452 | MokyaLora | koeg-board-pcb | poly_kybd_split72_left | poly_kybd_split72_right | Complete |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| df859d9a (inner pours free, as main) | 1 | 1 | 1 | 2 | 2 | 5 | 0 of 6 |
+| 1, the share | 2 | 0 | 0 | 1 | 2 | 2 | 2 of 6 |
+| 2, short links | 1 | 1 | 0 | 0 | 0 | 1 | 3 of 6 |
+| 3, contested pads | not run | | | | | | |
+
+The expansion tier in route mode. `run.py`'s memory ledger queued for an
+hour behind other packages' runs, so the variants were compared on the
+tier's 46 prepared boards routed directly (`tier.sh`: one thread a board,
+a cold cache, `PCB_MAKER_LEDGER_SHORT=1`; the tier's settings skip KiCad's
+check, so the count is the router's open terminals, which is not KiCad's
+count of items: main has 1056 of the one and 506 of the other):
+
+| Expansion tier, routed directly | Open terminals | Complete boards | Vias |
+| --- | ---: | ---: | ---: |
+| main, `build/bin/pcb-maker-main-eb8263e5` | 1056 | 28 | 4546 |
+| 2, short links, price 10 | 1072 | 26 | 4390 |
+| 2 at price 3 | 1104 | 25 | 4407 |
+| 3, contested pads | 1285 | 24 | 4368 |
+
+and through `run.py` (KiCad's items, the fourth round's table has the old
+price at 569 / 27 / 28 and main at 506 / 28 / 29):
+
+| Expansion tier, `run.py` | Boards | Unconnected | Passes | Strict | Vias |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| main (the fourth round's run) | 46 | 506 | 28 | 29 | 4546 |
+| 1, the share | 46 | 753 | 25 | 26 | 4135 |
+| 2, short links, price 10 | 46 | 513 | 27 | 28 | 4390 |
+
+What moved, by variant:
+
+- **The share** is a tax on every via near a pad, and on two layers every
+  change of layer is near a pad: a tenth of the tier's vias go (4546 to
+  4135) and sixteen boards get worse (mainboard 19 to 87, Wonkle 364 to
+  449, OpenDeck 12 to 34, driver_cplex_rp2040 37 to 58), three lose their
+  pass (backplane, CompassTag, anthracite-bottom).
+- **Contested pads** is the same tax where it hurts most: on a board that
+  does not finish nearly every net is in conflict, so nearly every pad is
+  contested (Wonkle's vias 651 to 471, mainboard's open terminals 201 to
+  329, OpenRX-Mono's 12 to 46). It leaves alone only the boards that
+  needed nothing.
+- **Short links** moves boards both ways. Better: rpi_cm5_dronecarrier 17
+  to 4 open terminals (its vias 254 to 163; the board every earlier variant
+  of the via price made worse), driver_cplex_rp2040 39 to 23, bms 1 to 0,
+  tuxkeychain 8 to 5. Worse: mainboard 201 to 232, node_v6_0_0 11 to 18,
+  OpenRX-Mono 12 to 18, and three boards that were complete end one or two
+  short (backplane, nervous-ecg, anthracite-bottom; at price 3 the same
+  three). On backplane and anthracite-bottom the open net is a net of two
+  or three pads at a part's pins that stays in conflict with the
+  neighbouring pin's net on the surface (`no_path_hard:board`), where on
+  main both route without a via; on nervous-ecg two pins of U3 stay in
+  conflict with ground. Why they no longer fit was not followed further.
+  `cuts.py` on the stored MokyaLora boards says the same from the other
+  side: 27 of the old price's 224 vias stand on another net's short link
+  and 31 of the 217 with the inner pours free. Vias on short links are
+  ordinary in routes that complete; the ones that hurt are few.
+
+Through `run.py` the short links lose the strict passes of backplane (0
+to 1), nervous-ecg (0 to 2) and anthracite-bottom (0 to 1) and gain those
+of bms (1 to 0) and LC_PAMV4b (1 to 0).
+
+hdmi-mipi-bridge in route mode (`hdmi.sh`, six threads, as the fourth
+round ran it; main completes it on the exclusive rung at pitch 0.05, the
+old price left 2):
+
+| hdmi-mipi-bridge, route mode | Kept attempt | Router's open terminals | KiCad unconnected | Vias |
+| --- | --- | ---: | ---: | ---: |
+| 2, short links, price 10 | the rung pours=tracks pitch=[0.075] | 1 | 1 | 172 |
+
+The open link is `Channel 1/HDMI1_CLK_N` at the ball U1.C2. The exclusive
+rung's probe leaves 15 nets, as it did with the old price and as
+`pours=tracks`' does (11 with the via free through the planes in the
+fourth round's run); it still leads, and its attempts end at 7 and 1
+open.
+
+The short tier was not run: no variant got as far as being a candidate.
+
+### What follows
+
+- A price by position alone does not separate the via that takes a pin's
+  only way from the via a dense part needs beside its own pins. The share
+  cannot (753), and the short link, the narrowest geometric statement of
+  "the via stands on the only short way", still loses completions.
+- Making the price depend on the negotiation's state (contested pads) made
+  it worse, not better: the state is "in conflict", and that is everywhere
+  on the boards that need vias most.
+- The short links are the variant worth a second look if the direction is
+  kept. Against the bar they miss each count by one: three of the six
+  where four were asked, the expansion tier at 513 unconnected with one
+  strict pass fewer (three lost, two gained), hdmi-mipi-bridge one link
+  short. They repair rpi_cm5_dronecarrier (16 to 4) and most of
+  driver_cplex_rp2040 (37 to 20), and their losses are single
+  connections. What they lack is the brief's second half, a price that
+  goes once the link is routed or has another way; as built, a routed
+  link's corridor stays priced for good.
+- The other cause of the fourth round is untouched and independent of any
+  via price: BAGEL-MK1.1-Avocado (two of the three variants leave it open)
+  loses to the ladder's work going to connect rungs that probe well and do
+  not finish.
 
 ## Not done
 

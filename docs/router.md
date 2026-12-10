@@ -1721,6 +1721,14 @@ code is in git history.
   and added 12 vias and 292 mm of trace. Both pairs reached zero native opens
   and zero new strict errors. Verified copper retention checks and keeps
   eligible tracks and vias before routing the remaining opens.
+- A price for a via among pins that does not depend on planes (2026-12-10;
+  [supply-planes](experiments/supply-planes.md), "The fifth round"): the
+  share of the nearby pads' directions a via's keep-out covers (expansion
+  tier 506 to 753 unconnected), the same for pads in conflict only (open
+  terminals 1056 to 1285), ten times the price on another net's short link
+  (506 to 513 with one strict pass fewer, hdmi-mipi-bridge one link short,
+  three of the night's six lost designer boards back). Each kept
+  MokyaLora's vias out of U2's pin field.
 - Fixed escape stubs for fine-pitch rows before the negotiation
   (`escape_stub_mm`): no gain; removed 2026-11-10.
 - Bus bundles (`bus_bundles`: buses of four or more nets routed first,
