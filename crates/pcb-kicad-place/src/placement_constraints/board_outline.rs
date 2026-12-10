@@ -140,6 +140,13 @@ pub fn default_area_factor(pcb: &Expr) -> f64 {
                 .count()
         })
         .unwrap_or(2);
+    if let Some(factor) = std::env::var("PCB_PLACER_AREA_FACTOR")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|factor| factor.is_finite() && *factor > 0.0)
+    {
+        return factor;
+    }
     if copper > 2 { 1.5 } else { 2.0 }
 }
 
