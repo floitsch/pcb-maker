@@ -8,6 +8,6 @@ declare -A ID=([nrfmicro]=nrfmicro [irtoy]=bp5-ir-toy-v3-rev3 [otterpill]=OtterP
 proj=${PROJ:-$W/$b/$p/proj}
 mkdir -p $R; out=$R/$b-$p-layout; rm -rf $out
 s=$(date +%s)
-PCB_MAKER_LEDGER_SHORT=1 PCB_MAKER_CACHE_DIR=$R/cache-$b-$p-layout RAYON_NUM_THREADS=$t "$B" layout-kicad-board "$proj" "${ID[$b]}" $out auto "$proj/layout.json" > $out.out 2> $out.err
+PCB_MAKER_LEDGER_SHORT=1 PCB_MAKER_CACHE_DIR=$R/cache-$b-$p-layout RAYON_NUM_THREADS=$t "$B" layout-kicad-board "$proj" "${ID[$b]:-$b}" $out auto "$proj/layout.json" > $out.out 2> $out.err
 rc=$?
 echo "exit: $rc wall_s: $(( $(date +%s) - s ))" > $out.rc

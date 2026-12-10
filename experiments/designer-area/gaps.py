@@ -1,8 +1,9 @@
 # Copyright (C) 2026 Florian Loitsch.
-"""Pools the area census reports (area/<board>.json): the gap from each
+"""Pools the area census reports (<dir>/<board>.json): the gap from each
 movable part's body to the nearest other body on its side, by pair kind."""
 import json, sys, collections
-boards = sys.argv[1:]
+d0 = sys.argv[1]
+boards = sys.argv[2:]
 pool = collections.defaultdict(list)
 kinds = {}
 def q(v, x):
@@ -10,7 +11,7 @@ def q(v, x):
     return v[round(x * (len(v) - 1))] if v else float('nan')
 print("board clearance | pair: n, overlap, <clearance (touching), <0.5, p10 p25 p50 p75")
 for b in boards:
-    d = json.load(open(f'area/{b}.json'))
+    d = json.load(open(f'{d0}/{b}.json'))
     parts = {p['reference']: p for p in d['parts']}
     c = d['clearance_mm']
     per = collections.defaultdict(list)

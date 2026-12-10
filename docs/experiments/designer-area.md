@@ -257,8 +257,10 @@ contract.
   (`experiments/designer-area/sides.py`), the same rule sends the power
   stage (the controller, an inductor and six FETs among 74 parts for
   120; 26 nets for 30), and the layout that was complete at the first
-  route (469 s wall, 166 vias) needed four ladder attempts to get there.
-  One board each way is no case for a default.
+  route (469 s wall, 166 vias, 3068 mm) needed four ladder attempts to
+  get there (1698 s wall, 159 vias, 3362 mm; both from the night's
+  prepared input, 2 threads). One board each way is no case for a
+  default.
   BP6LAYOUT
 - **Another edge for a part on `"edge": "any"` that the placement leaves
   without a place** (50edef01, removed in 1af6e575): the board placed
