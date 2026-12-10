@@ -197,7 +197,9 @@ is a fab release gated by KiCad's DRC:
   The order of `next_actions` is the layout verdict's: the release's own actions first (on a
   refusal what to fix, with `--input` the kept parts' findings after that
   line, then the blocking findings; released, the findings it went ahead
-  with, the parts without an LCSC number, the rotations to check), last
+  with, the nets on a power path whose track is thinner than their least
+  supply width (the layout verdict's line, below), the parts without an
+  LCSC number, the rotations to check), last
   the footprints' own and the board's own findings that do not block,
   tagged `nothing to do (the input's): ` or `review the input footprint: `; `verdict.input_observations`
   holds those two notes.
@@ -253,7 +255,16 @@ is a fab release gated by KiCad's DRC:
   placement file, by reference prefix `D`, `LED`, `LD`, `CR`, `ZD`, `Q`,
   `U`, `IC` or by footprint name: a diode's `D_`, an LED's `LED_`, a
   polarised capacitor's `CP_`, electrolytic or tantalum; the verdict's
-  rotation line names them, the first 20 with the rest counted). A stackup with copper heavier than 1 oz gets a next action naming
+  rotation line names them, the first 20 with the rest counted), and
+  `thin_power_paths` (absent where the board has none: the line `N nets on
+  a power path have track thinner than their least supply width: ...`,
+  as a layout's or a route's verdict has it, from the board's own parts
+  and tracks: the nets that carry a supply's current by their parts
+  ([routing.md](routing.md), "Supply widths") with 1 mm or more of track
+  under twice their class's width, each with that length, the narrowest
+  width and where the longest such run is, the worst four named. It does
+  not block the release and is its first next action: check the current
+  before the board is made). A stackup with copper heavier than 1 oz gets a next action naming
   the layers and their weight (`F.Cu, B.Cu (0.07 mm, 2 oz)`: a fab makes
   1 oz unless the order says otherwise). `verdict.json` adds
   `fab_release` (released, findings allowed, files, zip, manifest).

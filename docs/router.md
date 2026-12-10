@@ -1510,19 +1510,36 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   in series with it (`NetFacts::carried`,
   [experiments/power-paths.md](experiments/power-paths.md)): a two-pad
   resistor of 1 Ω or less and more than none (a sense resistor; its value
-  field), a two-pad diode from its anode to its cathode (the pins' names,
-  else pad 1 the cathode), a transistor's channel between the pins named
-  `D` and `S`, and the inductors, ferrites and fuses. A net that is no
+  field) or such a resistor of four terminals between its two largest
+  pads (a Kelvin shunt: the smaller pads are taps), a two-pad diode from
+  its anode to its cathode (the pins' names, else pad 1 the cathode), a
+  transistor's channel between the pins named `D` and `S`, a relay's
+  contacts (`K`, `RL`, `RLY`: every pad but the coil's, which the pads
+  `A1`, `A2`, a pin name with `COIL` or the flyback diode across two of
+  its nets tell; a relay with none of them is not read), a two-pad cell
+  of a battery (`BT`: the nets between cells in series), and the
+  inductors, ferrites and fuses. A resistor of 0 Ω and a jumper of two
+  pads (`JP`, `SJ`) are passed: they count as a second series part on a
+  net, never as the first, and a net behind one from a net on a path is
+  on it (where it has no signal pin, or a series part of its own). A net that is no
   supply itself is on a power path where such parts join it to a supply, a
   ground or a net on a power path upstream and the current goes on from
   it: to another such net or a net with a connector's, a battery's, a
   motor's (`J`, `P`, `CN`, `CON`, `TB`, `BT`, `M`) or a power pin, the
   net itself having such a pin and no signal pin of an IC (input, output,
   bidirectional), or two series parts. A net at a sense resistor needs the
-  supply alone. So a FET's drain to a valve's connector, a half bridge's
-  phase, a driver's sense net and a load switch's output are power paths;
-  a level-setting resistor, a link of no ohms, a clamp to a rail or from
-  a ground and a lamp behind its resistor are not. Such a net's widths are steps
+  supply alone; a net at a relay's contact a connector's or power pin of
+  its own and no signal pin (dry contacts), or the supply. The supply
+  such a path starts from carries its current and is on a power path too
+  (`NetFacts::feeds`, `feeds a power path`: xESC2's `+VM` at the drains
+  of its bridge); a ground is not (the designers pour the grounds and
+  draw their tracks at the signal width: six of eight on the nine power
+  boards). So a FET's drain to a valve's connector, a half bridge's
+  phase and its supply, a driver's sense net, a load switch's output, a
+  relay's contacts at a terminal block and the nets between a pack's
+  cells are power paths; a level-setting resistor, a link of no ohms to
+  a strap, a clamp to a rail or from a ground, a lamp behind its
+  resistor and a transistor's gate are not. Such a net's widths are steps
   (`KiCadSupplyWidth::steps`): the narrower side of its median pad, then
   half of the step before while that stays a fifth over the least, then
   the least, which is the supply width above. A piece takes the first step
@@ -1541,7 +1558,29 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   copper, obstacles and the outline, with the rules beyond the classes)
   runs, a piece of a finding goes back to the class's width, and the
   check runs again until nothing new is found. The pieces of one segment
-  that end at one width are one segment again. Never tried: a piece that
+  that end at one width are one segment again.
+- **To one side** (`shifts`, nets on a power path only): the router lays
+  a track at its clearance from what it passes, a pad row or another
+  track, so a piece beside such copper fails every width although the
+  other side is free. After its least width such a piece is tried at
+  that width grown to one side alone, left, then right: moved sideways
+  by half of what it is wider (and the margin), so that its edge on the
+  other side stays the routed track's. It is tried only where the pads
+  at its ends, the corridors and the spokes admit a centred track that
+  reaches as far (twice the least width less the class's). Pieces that
+  grew to the same side are one segment; at each end a link at the
+  class's width, of the length it moved, joins it to the routed line.
+  The link lies within the copper of the piece and of its neighbour, and
+  the verdict does not count it as narrow track. Past both sides the
+  piece keeps the class's width on the routed line. On the expansion
+  tier the power paths' track under the least width went from 40 % to
+  31 % with 483 and 482 unconnected items, 1034 open terminals and 30
+  complete boards on both sides
+  ([experiments/power-paths.md](experiments/power-paths.md), "Thin
+  remainders"); a supply by its name or pins alone is widened as before,
+  so a board without a net on a power path is written byte for byte as
+  before.
+- **Never tried**: a piece that
   ends in a pad of the net narrower than the supply width, one at a
   corridor out of a pad its footprint's own copper walls in
   (`own_copper.rs`: cut for the class's track), one within the thermal
@@ -1571,14 +1610,24 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   one at the class's (`route_reuse.rs`).
 
 The verdict's `supply_widths` has per net the widths, its class's, the
-track length, how much of it stayed narrower than the least width and the
-longest run of connected track at the class's width or narrower; one
-`next:` line says how many nets, at which width and what share of their
-track took it. A net on a power path with such a run of 10 mm or more is
-named in a line of its own, ranked with the lines that decide the verdict
-(`class_view/wide_tracks.rs`, `power_widths_action`): the nets with the
-run's length and width and the `net_classes` entry that routes them at a
-width.
+track length, how much of it stayed narrower than the least width
+(`necked_mm`; a track within a wider one of the net, the links above, is
+not counted), the longest run of connected track at the class's width or
+narrower and where it is (`narrow_run_at`: the layer, the middle of its
+longest track, the net's nearest pad); one `next:` line says how many
+nets, at which width and what share of their track took it. The nets on
+a power path with 1 mm or more under their least width are named in a
+line of their own, ranked with the lines that decide the verdict
+(`class_view/wide_tracks.rs`, `power_widths_action`): the four with the
+most, each with that length of its track's, the narrowest width and the
+place of its longest run, the others counted, and the `net_classes` entry
+that routes them at a width. Until 2026-12-10 the line asked for a
+connected run of 10 mm: xESC2's phases, 5 to 22 mm each at 0.127 mm in
+runs of 2 to 6 mm, were released without a word. It is no gate: the
+verdict stays `complete`. `fab-kicad-board` computes the same line from
+the board it releases (the project's rules and the board's parts give
+the nets, `board_power_widths_action`) and shows it as its first next
+action (`fab-manifest.json`'s `thin_power_paths`).
 
 ## The router inside a layout
 
@@ -1784,3 +1833,12 @@ code is in git history.
 - The coarse global route's soft overflow as the race's pre-ranker (the
   congestion score `global`): the dense boards 1096 to 1140 KiCad
   unconnected against RUDY; removed 2026-11-11.
+- Shorter pieces for the supply widening (0.25 mm for 1 mm, 2026-12-10):
+  the power paths' track under the least width on the expansion tier 40 %
+  to 36 % for twice the widening's time; with the one-sided step at
+  0.5 mm 33 % to 31 % and one board with a connection more open (another
+  attempt won). The one-sided step alone is kept
+  ([experiments/power-paths.md](experiments/power-paths.md), "Thin
+  remainders"). A local re-route of a thin section at the width was not
+  built: 5 % of the paths' track is thin and farther than 3 mm from a
+  pad of its net.
