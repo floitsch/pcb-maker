@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Toit contributors.
-"""The memory ledger's headroom samples and the floor they give
-(harness_common.measured_floor_mb; docs/benchmarks.md, "Memory ledger",
-the floor from measured headroom).
+"""The memory ledger's headroom samples (a record of the machine beside
+the ledger; no start reads them since 2026-12-10) and run.py's floor
+(harness_common.start_floor_mb; docs/benchmarks.md, "Memory ledger").
 
-    # what the floor is now, per kind of run (estimates.json's overshoot):
+    # the samples' summary and the floor per kind of run (estimates.json's
+    # overshoot):
     python3 benchmarks/ledger_headroom.py
     # sample every 10 s (for an hour; default: until stopped), as run.py's
     # MemoryGate does while it runs; light (one read of /proc per sample):
@@ -50,9 +51,9 @@ def main():
         overshoot = json.loads(arguments.estimates.read_text()).get("overshoot") or {}
     except (OSError, ValueError):
         overshoot = {}
-    floors = {kind: harness_common.measured_floor_mb(summary, entry.get("p95_mb", 0.0))
+    floors = {kind: harness_common.start_floor_mb(entry.get("p95_mb", 0.0))
               for kind, entry in sorted(overshoot.items())}
-    floors["(no overshoot)"] = harness_common.measured_floor_mb(summary, 0.0)
+    floors["(no overshoot)"] = harness_common.start_floor_mb(0.0)
     if arguments.json:
         print(json.dumps({"path": str(path), "summary": summary,
                           "floors_mb": {kind: floor for kind, (floor, _) in floors.items()}}, indent=2))

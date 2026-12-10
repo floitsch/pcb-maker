@@ -1724,13 +1724,14 @@ class MemoryGate:
     ledger drain for them at once. A board's reservation carries its
     expected end (the tier's seconds), which the drain reads.
 
-    The floor (since 2026-10-27): `minimum_gb` (--min-free-gb) when given;
-    None, measured per board (harness_common.measured_floor_mb: 2 GB to
-    keep, the outside memory's growth from the ledger's headroom samples,
-    the overshoot of the board's kind from `sidecar`, estimates.json; 10
-    GB without samples), read again on every poll of a wait. `sample`: the
-    gate samples the machine beside the ledger every 10 s while the run
-    goes (harness_common.HeadroomSampler).
+    The floor (fixed since 2026-12-10): `minimum_gb` (--min-free-gb) when
+    given; None, per board (harness_common.start_floor_mb: 2 GB to keep and
+    the overshoot of the board's kind from `sidecar`, estimates.json). From
+    2026-10-27 until then it also held the outside memory's growth from the
+    ledger's headroom samples, 16-17 GB on this machine, and boards of
+    1.2 GB waited up to an hour with 26 GB available. `sample`: the gate
+    samples the machine beside the ledger every 10 s while the run goes
+    (harness_common.HeadroomSampler; a record, no start reads it).
 
     Every binary of a board runs inside the board's reservation (since
     2026-10-27): the board's own binary takes it over (`started`), the
@@ -1738,12 +1739,20 @@ class MemoryGate:
     check of its result, strip-kicad-tracks) get PCB_MAKER_LEDGER_INSIDE
     naming it (`inside_environment`, through harness_common.run_group on
     the board's thread), so that they reserve only what they need beyond
-    it. Once the board's binary has ended, the binaries after it run
-    inside a reservation of one short request (AFTER_RUN_MB: a binary's
-    own 2 GB beside one KiCad check) that the gate admits for them, short,
-    at the first one. Until then they ran outside the board's reservation:
-    the nightly's binaries 1.3-2.1 GB outside any holder in the headroom
-    samples of 2026-10-26/27."""
+    it. Once the board's binary has ended, each binary after it runs
+    inside a reservation of one short request, the board's expected peak
+    again (at most AFTER_RUN_MB: a binary's own 2 GB beside one KiCad
+    check), that the gate admits for it, short, when it starts and
+    releases when it ends (`child_done`). The expected peak is measured
+    over the board's whole run, these binaries included; one that needs
+    more reserves the rest itself. Until 2026-12-10 one reservation of
+    AFTER_RUN_MB was held from the first of those binaries to the board's
+    end: 4.2 GB that an expansion board's check (81-174 MB for the whole
+    process tree) did not use, that every other start counted whole, and
+    that needed 6.2 GB free where the board itself had needed 3. Before
+    2026-10-27 they
+    ran outside any reservation: the nightly's binaries 1.3-2.1 GB outside
+    any holder in the headroom samples of 2026-10-26/27."""
 
     # What the binaries after a board's run take at most (a strict
     # baseline's or the route's check: harness_common.SHORT_OWN_MB of the
@@ -1756,7 +1765,6 @@ class MemoryGate:
         self.sidecar = sidecar
         self.ledger = ledger if ledger is not None else harness_common.Ledger.from_env()
         self.sampler = harness_common.HeadroomSampler(self.ledger).start() if sample else None
-        self.headroom = (None, -float("inf"))  # (summary, when read)
         self.poll_seconds = poll_seconds
         self.drain_after = harness_common.DEFAULT_DRAIN_AFTER_SECONDS if drain_after is None else drain_after
         self.drain_max = harness_common.DEFAULT_DRAIN_MAX_SECONDS if drain_max is None else drain_max
@@ -1768,6 +1776,11 @@ class MemoryGate:
         # board's name
         self.moved = {}
         self.names = {}
+        # the tokens whose board's binary has ended: their key is one
+        # binary's reservation after the run (inside_environment)
+        self.after = set()
+        # token -> what the board was admitted with (MB)
+        self.sizes = {}
         self.next_token = 0
 
     def floor_mb(self, kind=None):
@@ -1775,13 +1788,8 @@ class MemoryGate:
         overshoot): (megabytes, what it is made of)."""
         if self.minimum_gb is not None:
             return self.minimum_gb * 1024, "--min-free-gb"
-        summary, read = self.headroom
-        if time.monotonic() - read > 30:
-            path = harness_common.headroom_path(self.ledger.path)
-            summary = (harness_common.read_headroom(path) or {}).get("summary")
-            self.headroom = (summary, time.monotonic())
         overshoot = 0 if kind is None else tier_estimates.overshoot_mb(self.sidecar, kind)
-        return harness_common.measured_floor_mb(summary, overshoot)
+        return harness_common.start_floor_mb(overshoot)
 
     def admit(self, what, expected_mb, expected_seconds=None, kind=None):
         key = harness_common.admit(self.ledger, expected_mb, f"run.py: {what} (expected peak)",
@@ -1794,9 +1802,10 @@ class MemoryGate:
             self.next_token += 1
             self.keys[token] = key
             self.names[token] = what
+            self.sizes[token] = expected_mb
         # The binaries this thread starts for the board run inside its
         # reservation (harness_common.run_group).
-        harness_common.set_board_ledger(lambda: self.inside_environment(token))
+        harness_common.set_board_ledger(lambda: self.inside_environment(token), lambda: self.child_done(token))
         return token
 
     def started(self, token, pid):
@@ -1813,25 +1822,44 @@ class MemoryGate:
         """PCB_MAKER_LEDGER_INSIDE for a binary of the board `token` (a dict;
         {} when the gate holds nothing for it): its reservation while this
         process holds it; once the board's binary that took it over has
-        ended, a reservation of AFTER_RUN_MB for the binaries after it,
-        admitted (short, with FLOOR_KEEP_MB to keep) at the first of them."""
+        ended, a reservation of AFTER_RUN_MB for this binary, admitted
+        (short, with FLOOR_KEEP_MB to keep) now and released when the
+        binary ends (child_done)."""
         with self.lock:
             key = self.keys.get(token)
             moved = self.moved.get(token)
             what = self.names.get(token, "?")
-        if moved is None:
-            return {} if key is None else {"PCB_MAKER_LEDGER_INSIDE": harness_common.inside_value(key)}
-        if harness_common.reservation_alive({"pid": moved}):
-            # (Its binary runs: nothing else of the board runs beside it.)
-            return {}
-        after = harness_common.admit(self.ledger, self.AFTER_RUN_MB, f"run.py: {what} (after the run)",
-                                     harness_common.FLOOR_KEEP_MB, poll_seconds=self.poll_seconds,
-                                     log=lambda text: print(text, file=sys.stderr, flush=True),
-                                     priority=self.priority, short=True)
+            after = token in self.after
+            size = min(self.AFTER_RUN_MB, self.sizes.get(token) or self.AFTER_RUN_MB)
+        if not after:
+            if moved is None:
+                return {} if key is None else {"PCB_MAKER_LEDGER_INSIDE": harness_common.inside_value(key)}
+            if harness_common.reservation_alive({"pid": moved}):
+                # (Its binary runs: nothing else of the board runs beside it.)
+                return {}
+            # The board's binary has ended and its reservation with it.
+            key = None
+            with self.lock:
+                self.keys[token] = None
+                self.moved.pop(token, None)
+                self.after.add(token)
+        if key is None:
+            key = harness_common.admit(self.ledger, size, f"run.py: {what} (after the run)",
+                                       harness_common.FLOOR_KEEP_MB, poll_seconds=self.poll_seconds,
+                                       log=lambda text: print(text, file=sys.stderr, flush=True),
+                                       priority=self.priority, short=True)
+            with self.lock:
+                self.keys[token] = key
+        return {} if key is None else {"PCB_MAKER_LEDGER_INSIDE": harness_common.inside_value(key)}
+
+    def child_done(self, token):
+        """A binary started with inside_environment has ended: after the
+        board's run its reservation was that binary's alone and goes."""
         with self.lock:
-            self.keys[token] = after
-            self.moved.pop(token, None)
-        return {} if after is None else {"PCB_MAKER_LEDGER_INSIDE": harness_common.inside_value(after)}
+            key = self.keys.get(token) if token in self.after else None
+            if key is not None:
+                self.keys[token] = None
+        self.ledger.release(key)
 
     def done(self, token):
         if token is not None:
@@ -1839,6 +1867,8 @@ class MemoryGate:
                 key = self.keys.pop(token, None)
                 self.moved.pop(token, None)
                 self.names.pop(token, None)
+                self.sizes.pop(token, None)
+                self.after.discard(token)
             self.ledger.release(key)
         harness_common.set_board_ledger(None)
 
@@ -3015,7 +3045,10 @@ def endgame_admitted(task, arguments, token):
     command = [str(arguments.binary), "repair-kicad-opens", str(work / "route"), board_id, "--local", str(local)]
     started = time.monotonic()
     env = dict(env, **harness_common.board_ledger_environment())
-    code, output, local_peak, _, local_cpu = run_measured(command, ENDGAME_LOCAL_TIMEOUT, env)
+    try:
+        code, output, local_peak, _, local_cpu = run_measured(command, ENDGAME_LOCAL_TIMEOUT, env)
+    finally:
+        harness_common.board_ledger_done()
     (work / "local.log").write_text(output)
     local_seconds = round(time.monotonic() - started, 1)
     stage = {"exit": code, "seconds": local_seconds, "cpu_seconds": local_cpu}
@@ -3265,9 +3298,13 @@ def route_task_admitted(task, arguments, token):
     routed_board = work / "route" / f"{board_id}.kicad_pcb"
     if routed_board.exists() and not (work / "route/drc.json").exists():
         drc_started = time.monotonic()
-        drc_code, drc_output, drc_peak, _, drc_cpu = run_measured(
-            [str(arguments.binary), "drc-kicad-board", str(work / "route"), board_id, str(work / "route/drc.json")],
-            FIXED_TIMEOUT_SECONDS, dict(os.environ, **harness_common.board_ledger_environment()))
+        try:
+            drc_code, drc_output, drc_peak, _, drc_cpu = run_measured(
+                [str(arguments.binary), "drc-kicad-board", str(work / "route"), board_id,
+                 str(work / "route/drc.json")],
+                FIXED_TIMEOUT_SECONDS, dict(os.environ, **harness_common.board_ledger_environment()))
+        finally:
+            harness_common.board_ledger_done()
         (work / "drc.log").write_text(drc_output)
         row.update(drc_seconds=round(time.monotonic() - drc_started, 1), peak_rss_mb=max(peak_mb, drc_peak),
                    cpu_seconds=round(cpu_seconds + drc_cpu, 1))
@@ -3420,10 +3457,10 @@ def main():
                              "at most 4; with one job: all)")
     parser.add_argument("--min-free-gb", type=float, default=None,
                         help="a floor beside the memory ledger: start a board only when this much memory "
-                             "stays available after its expected peak and what the runs in the ledger are "
-                             "still expected to grow by (0: the ledger alone; default: measured, 2 GB plus "
-                             "the memory outside the ledger's growth plus the board's tier's overshoot, "
-                             "10 GB without samples: python3 benchmarks/ledger_headroom.py)")
+                             "stays available after its expected peak and what the runs in the ledger have "
+                             "reserved and not yet used (0: the ledger alone; default: 2 GB plus the "
+                             "board's tier's overshoot; a run left alone for hours beside other large "
+                             "jobs may ask for more: scripts/nightly.sh)")
     parser.add_argument("--ledger-drain-after", type=float, default=harness_common.DEFAULT_DRAIN_AFTER_SECONDS,
                         help="seconds a board waits for memory before the ledger drains for it: newer requests "
                              "then go only if they leave it its room or end before every running board "

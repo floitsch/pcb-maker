@@ -182,11 +182,13 @@ import threading as _threading
 _BOARD = _threading.local()
 
 
-def set_board_ledger(provider):
+def set_board_ledger(provider, done=None):
     """Sets this thread's provider of the environment that puts the binaries
     it starts inside a reservation (a function returning a dict, or None:
-    none)."""
+    none), and what to call when such a binary has ended (`done`; None:
+    nothing)."""
     _BOARD.provider = provider
+    _BOARD.done = done
 
 
 def board_ledger_environment():
@@ -194,6 +196,15 @@ def board_ledger_environment():
     without one."""
     provider = getattr(_BOARD, "provider", None)
     return (provider() or {}) if provider else {}
+
+
+def board_ledger_done():
+    """Says that a binary this thread started with board_ledger_environment
+    has ended (set_board_ledger's `done`): a reservation held for that
+    binary alone is released (run.py's MemoryGate.child_done)."""
+    done = getattr(_BOARD, "done", None)
+    if done:
+        done()
 
 
 def inside_value(key):
@@ -216,20 +227,23 @@ def run_group(command, timeout=None, **options):
     if options.pop("capture_output", False):
         options["stdout"] = subprocess.PIPE
         options["stderr"] = subprocess.PIPE
-    process = subprocess.Popen(command, start_new_session=True, **options)
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        kill_group(process.pid)
-        process.communicate()
+        process = subprocess.Popen(command, start_new_session=True, **options)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_group(process.pid)
+            process.communicate()
+            end_group(process.pid)
+            raise
+        except BaseException:
+            kill_group(process.pid)
+            process.wait()
+            end_group(process.pid)
+            raise
         end_group(process.pid)
-        raise
-    except BaseException:
-        kill_group(process.pid)
-        process.wait()
-        end_group(process.pid)
-        raise
-    end_group(process.pid)
+    finally:
+        board_ledger_done()
     completed = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
     if check:
         completed.check_returncode()
@@ -316,38 +330,23 @@ def memory_total_mb():
     return None
 
 
-# The capacity from the machine (since 2026-10-27; ledger.rs,
-# `machine_capacity_mb`: the same rule): MemTotal less the memory outside the
-# ledger, the median of the headroom samples (`outside_mb`) when they are
-# fresh, else DEFAULT_OUTSIDE_SHARE of MemTotal; at most MemTotal less the
-# margin. Until then it was MemTotal less the margin alone, 56.7 GB here,
-# 11-21 GB more than the machine could give beside the 16.7-27.5 GB outside.
-DEFAULT_OUTSIDE_SHARE = 0.25
+# The capacity (ledger.rs, `machine_capacity_mb`: the same rule): MemTotal
+# less the margin. It bounds the sum of the declared peaks; what is free now
+# is the other half of a start (memory_room). From 2026-10-27 to 2026-12-10
+# it was MemTotal less the median memory outside the ledger over the last
+# hours' headroom samples, which on a machine with other large jobs took
+# 28 GB of 62.7 from the ledger whether those jobs ran or not.
+def machine_capacity_mb(total_mb, margin_mb):
+    """What the reservations may take together on a machine of `total_mb`:
+    (megabytes, what it is made of)."""
+    capacity = max(0.0, total_mb - margin_mb)
+    return capacity, f"MemTotal {total_mb / 1024:.1f} GB less the margin of {margin_mb / 1024:.1f} GB"
 
 
-def machine_capacity_mb(total_mb, margin_mb, summary, now=None):
-    """What the reservations may take together on a machine of `total_mb`
-    beside the samples' `summary` (headroom_summary; None: none): (megabytes,
-    what it is made of)."""
-    now = time.time() if now is None else now
-    bound = max(0.0, total_mb - margin_mb)
-    summary = summary or {}
-    outside = summary.get("outside_mb")
-    if headroom_fresh(summary, now) and outside is not None:
-        outside, how = max(0.0, float(outside)), f"the median of {summary['samples']} headroom samples"
-    else:
-        outside, how = total_mb * DEFAULT_OUTSIDE_SHARE, \
-            f"{DEFAULT_OUTSIDE_SHARE * 100:.0f} % of MemTotal without fresh headroom samples"
-    capacity = min(bound, max(0.0, total_mb - outside))
-    return capacity, (f"MemTotal {total_mb / 1024:.1f} GB less {outside / 1024:.1f} GB outside the ledger ({how}); "
-                      f"at most {bound / 1024:.1f} GB, MemTotal less the margin")
-
-
-def ledger_capacity_described(environ=None, summary=None):
+def ledger_capacity_described(environ=None):
     """What the reservations may take together and what it is made of:
-    PCB_MAKER_LEDGER_TOTAL_MB, else machine_capacity_mb of MemTotal, the
-    margin (PCB_MAKER_LEDGER_MARGIN_MB, default 6144) and the headroom
-    samples beside the ledger (`summary` given: those). None when unknown
+    PCB_MAKER_LEDGER_TOTAL_MB, else machine_capacity_mb of MemTotal and the
+    margin (PCB_MAKER_LEDGER_MARGIN_MB, default 6144). None when unknown
     (no waiting on the ledger then)."""
     environ = os.environ if environ is None else environ
     total = _positive_mb(environ, "PCB_MAKER_LEDGER_TOTAL_MB")
@@ -357,18 +356,14 @@ def ledger_capacity_described(environ=None, summary=None):
     machine = memory_total_mb()
     if machine is None:
         return None
-    if summary is None:
-        summary = (read_headroom(headroom_path(ledger_path(environ))) or {}).get("summary")
-    return machine_capacity_mb(machine, LEDGER_MARGIN_MB if margin is None else margin, summary)
+    return machine_capacity_mb(machine, LEDGER_MARGIN_MB if margin is None else margin)
 
 
 def ledger_capacity_mb(environ=None, ledger=None):
-    """What the reservations may take together (ledger_capacity_described;
-    `ledger`, a Ledger: with the samples beside it), None when unknown."""
-    summary = None
-    if ledger is not None:
-        summary = (read_headroom(headroom_path(ledger.path)) or {}).get("summary") or {}
-    described = ledger_capacity_described(environ, summary)
+    """What the reservations may take together (ledger_capacity_described),
+    None when unknown. (`ledger`: unused since 2026-12-10, when the capacity
+    stopped reading the samples beside it.)"""
+    described = ledger_capacity_described(environ)
     return None if described is None else described[0]
 
 
@@ -502,26 +497,58 @@ class Ledger:
             slice(None), [r for r in reservations if (r["pid"], r["started"], r["label"]) != key]))
 
 
+def children_resident_mb(pid, resident=resident_mb):
+    """The resident size of process `pid`'s children together, in MB (from
+    /proc/<pid>/task/*/children; 0 when it is gone or the kernel does not
+    list children)."""
+    total = 0.0
+    try:
+        tasks = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        return total
+    for task in tasks:
+        try:
+            with open(f"/proc/{pid}/task/{task}/children") as children:
+                total += sum(resident(int(child)) for child in children.read().split())
+        except (OSError, ValueError):
+            pass
+    return total
+
+
+def used_mb(reservation, resident=resident_mb, children=children_resident_mb):
+    """What a reservation's process uses now (ledger.rs, `used_mb`): its
+    resident size and, while a KiCad check of its runs (`checking`, which
+    only a binary's entry carries), its children's: kicad-cli's memory is
+    what the reservation's `check_mb` is for, and until 2026-12-10 it
+    counted twice, as used in MemAvailable and as still to grow. A harness's
+    entry counts its own process alone (its children are all its boards')."""
+    pid = reservation["pid"]
+    return resident(pid) + (children(pid, resident) if reservation.get("checking") else 0.0)
+
+
 def growth_mb(reservations, resident=resident_mb, own_pid=None):
-    """What the reservations are still expected to grow by: each one's
-    megabytes less its process's resident size (at least 0; one of this
-    process counts whole)."""
+    """What the reservations have reserved and not yet used: each one's
+    megabytes less what its process uses (used_mb; at least 0; one of this
+    process counts whole). A reservation so counts by its unused part alone,
+    which shrinks as the run grows into it: what it uses is gone from
+    MemAvailable already."""
     own_pid = own_pid or os.getpid()
-    return sum(max(0.0, r.get("megabytes", 0.0) - (0.0 if r.get("pid") == own_pid else resident(r["pid"])))
+    return sum(max(0.0, r.get("megabytes", 0.0) - (0.0 if r.get("pid") == own_pid else used_mb(r, resident)))
                for r in reservations if r.get("megabytes", 0.0) > 0)
 
 
 def memory_room(reservations, megabytes, min_free_mb=0.0, capacity_mb=None, available_mb=None,
                 resident=resident_mb, own_pid=None, alone=True):
-    """The one admission rule of the harnesses: whether `megabytes` more
-    fit, and the numbers for the log. Both must hold, unless nothing is
-    reserved (then anything goes alone):
+    """The one admission rule of the harnesses (and, since 2026-12-10, of
+    the binaries: ledger.rs, `start_allows`): whether `megabytes` more fit,
+    and the numbers for the log. Both must hold, unless nothing is reserved
+    (then anything goes alone):
     - the ledger: the live reservations and `megabytes` within the
-      capacity (ledger_capacity_mb);
-    - the floor: MemAvailable, less what the reserving processes are still
-      expected to grow by (their reservation less their resident size; a
-      reservation of this harness itself counts whole), leaves
-      `min_free_mb` after `megabytes`.
+      capacity (ledger_capacity_mb), MemTotal less the margin;
+    - what is free: MemAvailable, less what the admitted runs have reserved
+      and not yet used (growth_mb; a reservation of this harness itself
+      counts whole), leaves `min_free_mb` after `megabytes` (start_floor_mb:
+      a fixed 2 GB and the tier's overshoot).
     `capacity_mb` and `available_mb` None: unknown, that rule holds.
     `alone` False: the floor holds also when nothing is reserved (triage
     fails closed)."""
@@ -538,7 +565,7 @@ def memory_room(reservations, megabytes, min_free_mb=0.0, capacity_mb=None, avai
             + ("" if capacity_mb is None else f" of {capacity_mb / 1024:.1f} GB")
             + ("" if not waiting else f", {waiting} waiting")
             + ("" if available_mb is None else
-               f", {available_mb / 1024:.1f} GB available ({growth / 1024:.1f} GB still to grow)")
+               f", {available_mb / 1024:.1f} GB available ({growth / 1024:.1f} GB reserved and not yet used)")
             + f", {megabytes / 1024:.1f} GB expected, {min_free_mb / 1024:.1f} GB to keep")
     return fits, text
 
@@ -883,6 +910,11 @@ def withdraw(ledger, label, since):
         slice(None), [r for r in reservations if not _is_waiting_entry(r, pid, label, since)]))
 
 
+# How often a waiting board says that it still waits (admit; since
+# 2026-12-10: until then once, and an hour's wait looked like a hang).
+WAIT_REPORT_SECONDS = 300.0
+
+
 class TooLarge(RuntimeError):
     """A request larger than the ledger's capacity that the ledger did not
     empty for within its bound (admit, too_large_ends)."""
@@ -922,6 +954,7 @@ def admit(ledger, megabytes, label, min_free_mb=0.0, poll_seconds=15.0, log=None
     started = time.monotonic()
     since = time.time()
     said = None
+    said_at = 0.0
     key = None
     try:
         while True:
@@ -934,8 +967,10 @@ def admit(ledger, megabytes, label, min_free_mb=0.0, poll_seconds=15.0, log=None
                 if said is not None and log:
                     log(f"{label}: started after waiting {waited:.0f} s ({text})")
                 return key
-            if said is None and log:
-                log(f"{label}: waiting for memory ({text})")
+            if log and (said is None or waited - said_at >= WAIT_REPORT_SECONDS):
+                log(f"{label}: waiting for memory ({text})" if said is None else
+                    f"{label}: still waiting for memory after {waited:.0f} s ({text})")
+                said_at = waited
             said = text
             if stop and stop():
                 return None
@@ -951,29 +986,28 @@ def admit(ledger, megabytes, label, min_free_mb=0.0, poll_seconds=15.0, log=None
             withdraw(ledger, label, since)
 
 
-# The floor from measured headroom (since 2026-10-27;
-# crates/pcb-kicad-check/src/ledger.rs, `measured_floor_mb`: the same rule). A harness's floor
-# (run.py's --min-free-gb) keeps MemAvailable, less what the reservations
-# still grow by, above it after a board's expected peak: it is the room
-# for what the ledger does not count, the memory outside the ledger (the
-# desktop, the browser, the agents themselves, builds) growing and runs
-# growing past what was declared for them. Until then it was 10 GB by
-# opinion; on the evening of 2026-10-26 it held a 3 GB board for 4371 s
-# with 9.4 GB beside the growth. Now it is
+# The floor of a start (fixed since 2026-12-10; ledger.rs, `START_MARGIN_MB`).
+# A harness's floor (run.py's --min-free-gb overrides it) keeps MemAvailable,
+# less what the admitted runs have reserved and not yet used, above it after
+# a board's expected peak:
 #
-#   FLOOR_KEEP_MB (2 GB: MemAvailable never to go below)
-#   + the outside memory's growth: the HEADROOM_QUANTILE (0.95) of how far
-#     the memory outside the ledger rose within HEADROOM_WINDOW_SECONDS
-#     (600) of a sample, over the samples of the last HEADROOM_KEEP_SECONDS
+#   FLOOR_KEEP_MB (2 GB: below it the kernel reclaims and swaps hard)
 #   + the overshoot of the board's tier: the 0.95 quantile of measured peak
 #     less what the estimates declared (estimates.json, `overshoot`, per
 #     kind; tier_estimates.py --refresh)
 #
-# from the samples in `<ledger>.headroom.json` (record_headroom: every
-# harness's MemoryGate samples every SAMPLE_EVERY_SECONDS while it runs,
-# benchmarks/ledger_headroom.py --sample for the rest). With fewer than
-# HEADROOM_MIN_SAMPLES samples, or none newer than HEADROOM_MAX_AGE_SECONDS,
-# it is DEFAULT_FLOOR_MB. --min-free-gb given overrides it.
+# Until 2026-10-27 it was 10 GB by opinion. From then to 2026-12-10 it added
+# the "outside growth": the 0.95 quantile of how far the memory outside the
+# ledger rose within HEADROOM_WINDOW_SECONDS, over the last hours' samples
+# in `<ledger>.headroom.json`. On a machine whose owner runs other large
+# jobs that was 16-17 GB, in every start, whether such a job was growing or
+# not: a board of 1.2 GB waited up to an hour with 26 GB available. What
+# other processes have taken is in MemAvailable; what they may yet take is
+# not this harness's to reserve (the nightly, which runs unattended for
+# hours, passes --min-free-gb for that: scripts/nightly.sh). The samples
+# are still recorded (record_headroom: every harness's MemoryGate samples
+# every SAMPLE_EVERY_SECONDS while it runs, benchmarks/ledger_headroom.py
+# --sample for the rest) as a record of the machine; no start reads them.
 FLOOR_KEEP_MB = 2048.0
 HEADROOM_WINDOW_SECONDS = 600.0
 HEADROOM_QUANTILE = 0.95
@@ -1030,29 +1064,20 @@ def headroom_summary(samples, now=None):
             "available_min_mb": min(s[1] for s in samples)}
 
 
-def measured_floor_mb(summary, overshoot_mb=0.0, now=None):
+def start_floor_mb(overshoot_mb=0.0):
     """The floor for a board whose tier overshoots by `overshoot_mb` (the
-    0.95 quantile of peak less expected, at least 0), from the samples'
-    `summary` (headroom_summary; None: none): (megabytes, what it is made
-    of). FLOOR_KEEP_MB + the outside memory's growth + the overshoot, or
-    DEFAULT_FLOOR_MB without HEADROOM_MIN_SAMPLES samples newer than
-    HEADROOM_MAX_AGE_SECONDS. ledger.rs, `measured_floor_mb`: the same."""
-    now = time.time() if now is None else now
-    summary = summary or {}
-    count = summary.get("samples") or 0
-    growth = summary.get("outside_growth_mb")
-    if not headroom_fresh(summary, now) or growth is None:
-        return DEFAULT_FLOOR_MB, f"the default {DEFAULT_FLOOR_MB / 1024:.0f} GB ({count} samples)"
+    0.95 quantile of peak less expected, at least 0): (megabytes, what it
+    is made of). FLOOR_KEEP_MB + the overshoot; fixed, not measured from
+    the machine's history (since 2026-12-10)."""
     overshoot = max(0.0, float(overshoot_mb or 0.0))
-    floor = FLOOR_KEEP_MB + max(0.0, growth) + overshoot
-    return floor, (f"measured: {FLOOR_KEEP_MB / 1024:.1f} GB to keep + {max(0.0, growth) / 1024:.1f} GB outside "
-                   f"growth + {overshoot / 1024:.1f} GB overshoot ({count} samples)")
+    return FLOOR_KEEP_MB + overshoot, (f"{FLOOR_KEEP_MB / 1024:.1f} GB to keep + {overshoot / 1024:.1f} GB "
+                                       "overshoot of the tier")
 
 
 def headroom_fresh(summary, now=None):
     """Whether the samples' `summary` is fresh: at least HEADROOM_MIN_SAMPLES
-    samples whose newest is at most HEADROOM_MAX_AGE_SECONDS old (the floor
-    and the capacity read only such). ledger.rs, `headroom_fresh`."""
+    samples whose newest is at most HEADROOM_MAX_AGE_SECONDS old (for the
+    record's readers; no start reads it since 2026-12-10)."""
     now = time.time() if now is None else now
     summary = summary or {}
     return (summary.get("samples") or 0) >= HEADROOM_MIN_SAMPLES and \

@@ -25,9 +25,13 @@
 #      of those. When the newest nightly measured the same commit with
 #      every stage planned tonight, it stops there (--force runs anyway).
 #   2. Runs, one after the other, each through the memory ledger (no
-#      lock) with run.py's measured floor of available memory (10 GB
-#      without headroom samples) and --ledger-priority nightly, from the
-#      nightly checkout. The priority puts the nightly's boards first
+#      lock) with a floor of 8 GB of available memory (--min-free-gb 8)
+#      and --ledger-priority nightly, from the nightly checkout. The floor
+#      is the nightly's own: run.py's default is 2 GB and the tier's
+#      overshoot since 2026-12-10 (until then it measured the growth of
+#      the memory outside the ledger, 16-17 GB here), which suits a run
+#      someone watches; the night runs 8-10 boards for hours unattended
+#      beside the owner's other large jobs, and one night died of memory. The priority puts the nightly's boards first
 #      among the ledger's waiters and has the ledger drain for them at
 #      once: a newer request (another agent's route, a sweep's board) goes
 #      only while it leaves the waiting board its room, so the night ends
@@ -346,7 +350,8 @@ done
 
 run_py="${PCB_NIGHTLY_RUN_PY:-$source_dir/benchmarks/agent-tasks/run.py}"
 tasks="$source_dir/benchmarks/agent-tasks/tasks/v7/tasks.json"
-common=(--binary "$snapshot" --ledger-priority nightly)
+# (--min-free-gb 8: the nightly's own floor, step 2 above.)
+common=(--binary "$snapshot" --ledger-priority nightly --min-free-gb 8)
 # The nightly's own estimates (refreshed at the end of each night, below),
 # else run.py's default, the committed sidecar.
 estimates="$nights/estimates.json"
