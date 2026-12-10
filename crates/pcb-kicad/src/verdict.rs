@@ -371,7 +371,7 @@ pub fn route_candidate_ranker(
     reference: Option<&Path>,
 ) -> crate::board_router::KiCadNativeCandidateRanker {
     use std::sync::{Arc, OnceLock};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let board = format!("{board_id}.kicad_pcb");
     let source = source.join(&board);
@@ -386,9 +386,19 @@ pub fn route_candidate_ranker(
         let mut checks = 0;
         let reference = baseline.get_or_init(|| {
             let board = reference.as_ref()?;
-            let cap = Instant::now() + pcb_router::router::safety_cap(Duration::from_secs(20));
-            let deadline = deadline.map_or(cap, |deadline| deadline.min(cap));
-            if Instant::now() >= deadline {
+            // A safety stop for a check that hangs (none with the wall
+            // guard off). When it or the run's deadline passes, the
+            // candidates are ranked without the reference: a noted cut,
+            // since the ranking then follows the machine's load.
+            let limit = pcb_router::router::safety_limit(Duration::from_secs(20), deadline);
+            let passed = || {
+                pcb_router::router::wall_passed(
+                    limit,
+                    "kicad",
+                    "the candidate ranking's check of the reference board",
+                )
+            };
+            if passed() {
                 return None;
             }
             let stage = pcb_kicad_file::fs_util::temporary_next_to(&result.join("rank-reference"));
@@ -408,7 +418,7 @@ pub fn route_candidate_ranker(
                     &stage.join("drc.json"),
                     false,
                     true,
-                    || Instant::now() >= deadline,
+                    passed,
                 )
                 .ok()?;
                 crate::native_report::count_scoped_drc_errors(&report)?;
