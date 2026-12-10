@@ -201,6 +201,12 @@ pub struct KiCadFabRelease {
     /// preview. Empty before the placement file is written.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub polarised_parts: Vec<String>,
+    /// The nets on a power path whose track is thinner than their least
+    /// supply width, as a layout's verdict names them
+    /// (`class_view::power_widths_action`): the line the release shows.
+    /// Absent where the board has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thin_power_paths: Option<String>,
 }
 
 /// A board's layer stack (`KiCadFabRelease::stackup`).
@@ -900,6 +906,11 @@ fn starting_manifest(
             crate::class_view::controlled_impedance(&report, &nets)
         }),
         polarised_parts: Vec::new(),
+        thin_power_paths: crate::class_view::board_power_widths_action(
+            &directory.join(format!("{board_id}.kicad_pro")),
+            board,
+            pcb,
+        ),
     }
 }
 
@@ -1392,6 +1403,9 @@ pub fn fab_verdict_lines(
             ));
             actions.extend(manifest.findings.iter().cloned());
         }
+        // Not a finding and no gate: a power path left thin is the
+        // reader's to judge before the board is made, so it comes first.
+        actions.extend(manifest.thin_power_paths.iter().cloned());
         actions.extend(lcsc_action(manifest));
         actions.extend(manifest.controlled_impedance.as_ref().map(|impedance| {
             if manifest.profile == KiCadFabProfile::Jlcpcb {
@@ -1701,6 +1715,7 @@ mod tests {
             stackup: None,
             controlled_impedance: None,
             polarised_parts: Vec::new(),
+            thin_power_paths: None,
         };
         let refused = fab_verdict_lines(&manifest, Vec::new(), 0, false);
         assert_eq!(
@@ -1875,6 +1890,7 @@ mod tests {
             stackup: Some(stackup),
             controlled_impedance: crate::class_view::controlled_impedance(&report, &nets),
             polarised_parts: parts,
+            thin_power_paths: None,
         };
         let lines = fab_verdict_lines(&manifest, Vec::new(), 0, false);
         assert!(
@@ -1926,6 +1942,7 @@ mod tests {
             stackup: None,
             controlled_impedance: None,
             polarised_parts: Vec::new(),
+            thin_power_paths: None,
         };
         let action = lcsc_action(&manifest).expect("parts without a number");
         assert!(
