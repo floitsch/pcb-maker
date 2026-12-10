@@ -44,16 +44,14 @@ fn generated(name: &str) -> bool {
         })
 }
 
+/// A board's nets with their pads, each pad as (reference, pad number).
+type NetPads = BTreeMap<String, BTreeSet<(String, String)>>;
+
 /// The pads of each net on `board`, as (reference, pad number), and the
 /// references more than one footprint carries (their pads cannot be told
 /// apart by KiCad's description of them).
-fn board_nets(
-    board: &crate::Expr,
-) -> (
-    BTreeMap<String, BTreeSet<(String, String)>>,
-    BTreeSet<String>,
-) {
-    let mut nets: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+fn board_nets(board: &crate::Expr) -> (NetPads, BTreeSet<String>) {
+    let mut nets = NetPads::new();
     let mut seen = BTreeSet::new();
     let mut repeated = BTreeSet::new();
     for footprint in board
