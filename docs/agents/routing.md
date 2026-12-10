@@ -244,25 +244,42 @@ Entry point and cookbook: [../agents.md](../agents.md).
     ferrite or a fuse of two pads on it (references `L`, `FB`, `F`: a
     converter's switch node, a motor driver's filtered output, the input
     before its fuse), from two pads on; or a net that a sense resistor
-    (1 Ω or less by its value), a diode or a transistor's drain and
-    source join to a supply, where the current goes on to a connector,
-    a power pin or the next such part (a FET's drain to a load's
-    connector, a half bridge's phase, a driver's sense net, a load
-    switch's output). It takes the narrower side of
+    (1 Ω or less by its value; of four terminals, between its two
+    largest pads), a diode, a transistor's drain and source, a relay's
+    contacts or a battery's cell join to a supply, where the current
+    goes on to a connector, a power pin or the next such part (a FET's
+    drain to a load's connector, a half bridge's phase, a driver's sense
+    net, a load switch's output, a relay's contacts at a terminal block,
+    the nets between a pack's cells; a resistor of 0 Ω and a jumper in
+    such a path are passed); or the supply such a path starts from (a
+    motor bridge's supply at its FETs' drains). Grounds stay at twice
+    the class's width (they are poured), and a transistor's gate drive
+    is not marked. It takes the narrower side of
     its median pad where it has the room, else half of that, and so on
     down to twice the class's width; over another net's pour that
     connects pads only where the pour can still pass beside the wider
-    track. It costs no connection: the nets route at the class's
+    track. Where other copper leaves no room on one side of a stretch,
+    it takes twice the class's width on the other side alone (the track
+    there lies beside the routed line, joined to it at both ends). It
+    costs no connection: the nets route at the class's
     width and the copper is widened afterwards. `verdict.json`'s
     `supply_widths` has per net the widths, how much of its track took
-    them and its longest run at the class's width or narrower
-    (`narrow_run_mm`), and one `next:` line sums it up. A net on a power
-    path that keeps a signal's width over 10 mm of connected track is
-    named in a line of its own (`2 nets on a power path keep a signal's
-    width over a long run: /Motor X/A1 26 mm at 0.25 mm (its pads take
-    1 mm), ...`) with the `net_classes` entry that routes it at a width:
-    the widening only uses room that is left, a class makes the room,
-    and the tool does not know the current. To give a rail a width of your
+    them (`necked_mm`: what stayed under twice the class's width) and
+    its longest run at the class's width or narrower (`narrow_run_mm`,
+    with `narrow_run_at`: the layer, the place and the net's nearest
+    pad), and one `next:` line sums it up. The nets on a power path
+    with 1 mm or more of track under twice their class's width are
+    named in a line of their own, the four with the most and a count of
+    the rest (`8 nets on a power path have track thinner than their
+    least supply width: +VM 27.8 of 165.1 mm under 0.25 mm (narrowest
+    0.127 mm, the longest run 7.4 mm on B.Cu at (138.7, 89.4) near
+    C16:1); ...`), with the `net_classes` entry that routes them at a
+    width: the widening only uses room that is left, a class makes the
+    room, and the tool does not know the current. The line does not
+    change the verdict (a thin power track is no open connection), and
+    `fab-kicad-board` shows it again before it releases
+    ([check-and-fab.md](check-and-fab.md)): read it before a board that
+    switches a motor, a heater or a relay's load is made. To give a rail a width of your
     own (for its current), name it in `net_classes` with a
     `track_width_mm`: the router then routes it at that width, which can
     cost connections on a dense board.
