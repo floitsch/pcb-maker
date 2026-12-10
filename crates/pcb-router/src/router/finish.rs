@@ -145,7 +145,7 @@ impl Router {
         // and video's layout lost its gain (185 to 199) without it there.
         if !self.hopeless && self.config.trouble_repair && !self.in_trial {
             let before = self.open_flags();
-            self.repair_trouble(order, super::trouble::TroubleSettings::from_env());
+            self.repair_trouble(order, super::trouble::TroubleSettings::standard());
             self.note_lost(&before, "trouble_repair", false);
         }
         self.phase_charge(1, mark);

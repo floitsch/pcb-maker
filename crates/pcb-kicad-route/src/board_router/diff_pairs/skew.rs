@@ -6,12 +6,6 @@ use super::check::refused_groups_with_rules;
 use super::*;
 use pcb_router as core;
 
-/// Whether the pairs' lengths are matched (`match_skew`):
-/// `PCB_ROUTER_DIFF_PAIRS_SKEW=0` turns it off (an experiment's switch).
-pub(super) fn skew_matching() -> bool {
-    std::env::var("PCB_ROUTER_DIFF_PAIRS_SKEW").map_or(true, |value| value != "0")
-}
-
 /// Matches a pair's lengths (KiCad's `skew` and `length`): the two nets'
 /// lengths from their copper (the routes and the kept links', vias at the
 /// stackup's `heights`); where they are further apart than the target (the

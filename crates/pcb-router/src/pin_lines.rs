@@ -446,16 +446,6 @@ pub fn lattice(board: &Board, pitches: &[f64], which: Lines) -> crate::grid::Gri
     grid
 }
 
-/// `PCB_ROUTER_PIN_LINES`: `0` (off) or `1` (the exits' lines) in place
-/// of the setting.
-pub fn lines_override() -> Option<Lines> {
-    match std::env::var("PCB_ROUTER_PIN_LINES").ok()?.as_str() {
-        "0" | "off" => Some(Lines::Off),
-        "1" | "exits" => Some(Lines::Exits),
-        _ => None,
-    }
-}
-
 /// A line is not added closer than this many pitches to another; a
 /// regular line that near a needed position moves onto it instead.
 pub const MIN_GAP: f64 = 0.25;

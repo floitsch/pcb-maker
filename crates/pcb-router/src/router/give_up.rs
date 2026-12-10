@@ -55,29 +55,6 @@ impl Default for GiveUpRule {
     }
 }
 
-/// `PCB_ROUTER_GIVE_UP` (`min,stall,pathless,max[,present]`): the rule's
-/// rounds and the price they count from, an experiment's override.
-pub(super) fn rule_override() -> Option<GiveUpRule> {
-    let value = std::env::var("PCB_ROUTER_GIVE_UP").ok()?;
-    let items: Vec<f64> = value
-        .split(',')
-        .map(|item| item.trim().parse().ok())
-        .collect::<Option<Vec<f64>>>()?;
-    let rounds = |index: usize| items[index].max(0.0) as usize;
-    match items.len() {
-        4 | 5 => Some(GiveUpRule {
-            min_rounds: rounds(0),
-            stall_rounds: rounds(1),
-            pathless_rounds: rounds(2),
-            max_rounds: rounds(3),
-            min_present: items
-                .get(4)
-                .map_or(GiveUpRule::default().min_present, |value| *value as f32),
-        }),
-        _ => None,
-    }
-}
-
 /// How a round ended for an optional net (`GiveUpRecord::round`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Standing {

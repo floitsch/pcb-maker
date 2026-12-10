@@ -363,7 +363,7 @@ pub struct KiCadBoardRouterConfig {
     /// the first route starts over with the lines and every route after it
     /// has them; else its final ladder decides at its probes ("A layout's
     /// rows decided by its probe's open pads"). True puts them on every
-    /// attempt, false never. `PCB_ROUTER_PIN_LINES` (0 or 1) overrides this.
+    /// attempt, false never.
     #[serde(default)]
     pub pin_lines: Option<bool>,
     /// Prepared fan-outs for BGAs (board_router/bga_fanout.rs; docs/router.md,

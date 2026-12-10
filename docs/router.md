@@ -270,8 +270,7 @@ lines because a single line makes the whole column irregular (RP2040_base:
 21 open with single lines, 5 with bands).
 
 The router's `pin_lines` is off by default; the KiCad key `pin_lines`
-(true: every attempt, false: never, unset: the ladder decides) and
-`PCB_ROUTER_PIN_LINES` set it. Lines for every attempt are not the default
+(true: every attempt, false: never, unset: the ladder decides) sets it. Lines for every attempt are not the default
 because any lattice change moves routes by chance on boards near their
 limit (+3 −2 strict on the designer tier); the ladder takes them where open
 pads sit at missed rows ("The rows decided at the probes").
@@ -514,7 +513,7 @@ exchange is kept when the open terminals of all of them drop, or tie with
 fewer nets open; refused when it displaces more than max(12, 2 × open
 terminals) nets or meets a pour net or fixed copper; undone as soon as it
 can no longer pass. Up to three rounds within max(half the negotiation's
-work, 30 s). `PCB_ROUTER_TROUBLE_*` tunes it. It is skipped in move trials
+work, 30 s). It is skipped in move trials
 because OpenFC then fit 5 trials instead of 11 and ended at 12 unconnected
 instead of 2.
 
@@ -861,7 +860,7 @@ misses, `Ladder::lines_probe` probes its rung again with pin lines (at most
 a third of what is left). The lines lead with at least 10 % fewer
 unfinished nets (`LINES_PROBE_MARGIN`) and the rest of the ladder takes
 them. Without the margin jetson took lines at 241 against 240 and ended at
-60 open instead of 27. `PCB_LADDER_LINES_PROBE=0` turns it off.
+60 open instead of 27.
 
 **Lattice lines where the rows are open.** Without probes (two layers or
 under 120 connections), `Ladder::pin_lines_from_here` decides after the
@@ -875,8 +874,7 @@ A layout decides at the race's kept placement (`race_lines_probe`,
 with lines and every later route takes them. It decides by the pads, not
 the count (RP2040_base counted 82 with lines against 75, yet its first
 route ended at 11 against 38). On the 28 sweep boards the race can change:
-13 to 14 strict, none lost. `PCB_LAYOUT_LINES_PROBE` selects the triggers;
-the verdict's `pin_lines` says why.
+13 to 14 strict, none lost. The verdict's `pin_lines` says why.
 
 ### The narrow-signal and minimum-clearance steps
 
@@ -1227,7 +1225,7 @@ leaves apart is partial, its terminals open by `copper_check`.
 net of each kept pair, measured with vias at stackup height
 (`copper_heights`), to the rule's `skew` (else the pair's gap), or both
 nets to a `length` minimum, written as a KiCad tuning pattern, which
-KiCad's gap check skips (`PCB_ROUTER_DIFF_PAIRS_SKEW=0` turns it off).
+KiCad's gap check skips.
 The ordinary and paired length tuners check each generated pattern
 against the project's resolved layer, item and pad clearance rules. On the fresh
 RetroCastX comparison this removed nine KiCad clearance findings between
@@ -1243,9 +1241,8 @@ room costs the links room.
 
 With `diff_pair_give_up` (off; `PCB_ROUTER_DIFF_PAIRS_GIVE_UP`), a link in
 conflict at a high price whose conflicts stop falling, or with no path, is
-given up during the negotiation (`router/give_up.rs`;
-`PCB_ROUTER_GIVE_UP=min,stall,pathless,max[,present]`, default
-8,4,1,16,100), and its pair routes uncoupled in the same attempt. Off
+given up during the negotiation (`router/give_up.rs`; the rule's rounds
+`min,stall,pathless,max,present` are 8,4,1,16,100), and its pair routes uncoupled in the same attempt. Off
 because ducktop2's left_io lost 3 of 6 coupled pairs while jetson stayed
 above its unplanned count. The hook is `Attachment::give_up` (`board.rs`).
 
