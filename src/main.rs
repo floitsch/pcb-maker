@@ -407,6 +407,13 @@ const COMMANDS: &[Command] = &[
         run: lab_commands::cmd_front_kicad_footprints,
     },
     Command {
+        name: "area-kicad-board",
+        usage: Some(
+            "area-kicad-board <project-dir> <board-id> <report.json> [--placer <placer.json>]",
+        ),
+        run: lab_commands::cmd_area_kicad_board,
+    },
+    Command {
         name: "legality-kicad-board",
         usage: Some(
             "legality-kicad-board <project-dir> <board-id> <report.json> [--poses <board.kicad_pcb>] [--drc <drc.json>] [--placer <placer.json>]",

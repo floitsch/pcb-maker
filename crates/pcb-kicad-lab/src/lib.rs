@@ -14,6 +14,8 @@
 //! - `legality`: `legality-kicad-board`, a placement judged by the
 //!   placer's legality model at every relaxation level beside KiCad's DRC
 //!   (benchmarks/agent-tasks/legality_census.py).
+//! - `area`: `area-kicad-board`, where a board's area goes by the placer's
+//!   model at the board's own placement (docs/experiments/designer-area.md).
 //! - `lowering`: the placed board lowered as the layout routes it, which
 //!   the ablation and the probes share.
 //! - `shrink`: `shrink-kicad-board`, boards shrunk for the corpus's
@@ -58,6 +60,7 @@ use pcb_kicad_file::{canonical_order, flip, fs_util, kicad_nets, outline};
 use pcb_kicad_place::*;
 use pcb_kicad_route::*;
 
+mod area;
 mod coarse_probe;
 mod footprint_links;
 mod legality;
@@ -67,6 +70,7 @@ mod shrink;
 mod trouble_probe;
 mod window_census;
 
+pub use area::{KiCadAreaReport, area_kicad_board};
 pub use coarse_probe::{KiCadCoarseProbeConfig, KiCadCoarseProbeReport, probe_coarse_placement};
 pub use footprint_links::{
     KiCadFootprintLinkNormalizationReport, KiCadFootprintLinkUpdate,
