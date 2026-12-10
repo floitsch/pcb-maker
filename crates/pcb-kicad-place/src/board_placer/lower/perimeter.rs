@@ -1,8 +1,81 @@
 // Copyright (C) 2026 Florian Loitsch.
 
-//! A board outline carried by a footprint.
+//! A board outline carried by a footprint, and a footprint that frames
+//! the board's other parts.
 
 use super::*;
+
+/// Whether the body that pin rows would mean for a footprint without a
+/// courtyard (`solid_pin_rows`) cannot be there: its pads are all
+/// drilled, their box covers at least half of the outline's, and the
+/// bodies of the other footprints on its side do not fit in the area the
+/// outline has beside it. Such a footprint is the board's own pin rows or the carrier the
+/// board's parts stand in (nrfmicro's `pro_micro`: two rows of twelve
+/// holes 15.24 mm apart on a board of 18.1 x 33.3 mm, a fabrication
+/// rectangle around them, every other part between the rows), so it
+/// blocks with its pads and holes. A body that is real leaves the other
+/// parts room: a socket on a board that has it does not change (none of
+/// the benchmark's 109 designer boards does, docs/experiments/designer-area.md).
+pub(super) fn frames_parts(
+    pcb: &Expr,
+    outline: &[[f64; 2]],
+    footprint: &Expr,
+    pads: [f64; 4],
+) -> bool {
+    if outline.len() < 3 {
+        return false;
+    }
+    // Rows of holes only: what stands on pins stands above the board, or
+    // is the board. A module soldered flat on its pads (castellations)
+    // covers what lies between them, however little room it leaves: the
+    // other parts then belong on the other side.
+    let drilled = footprint
+        .children()
+        .iter()
+        .filter(|child| child.head() == Some("pad"))
+        .all(|pad| {
+            matches!(
+                pad.children().get(2).and_then(Expr::atom),
+                Some("thru_hole" | "np_thru_hole")
+            )
+        });
+    if !drilled {
+        return false;
+    }
+    let extent = |axis: usize| {
+        let values = outline.iter().map(|point| point[axis]);
+        values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
+    };
+    let body = (pads[2] - pads[0]) * (pads[3] - pads[1]);
+    if body < 0.5 * extent(0) * extent(1) {
+        return false;
+    }
+    let area = (0..outline.len())
+        .map(|index| {
+            let (a, b) = (outline[index], outline[(index + 1) % outline.len()]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    let back = on_back(footprint);
+    let others: f64 = pcb
+        .children()
+        .iter()
+        .filter(|item| {
+            item.head() == Some("footprint")
+                && !std::ptr::eq(*item, footprint)
+                && on_back(item) == back
+                && item
+                    .children()
+                    .iter()
+                    .any(|child| child.head() == Some("pad"))
+        })
+        .filter_map(|item| local_body(item).ok())
+        .map(|(_, size, _)| size[0] * size[1])
+        .sum();
+    area - body < others
+}
 
 /// Whether the footprint is the board: its Edge.Cuts graphics are part of
 /// the board's outer contour and the box of its pads covers at least half

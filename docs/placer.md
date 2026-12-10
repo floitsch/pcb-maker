@@ -168,7 +168,18 @@ change the board before it is lowered.
   over them (a connector's pegs). A footprint's own Edge.Cuts loops (a key
   switch's peg holes) move with it (`Component::slots`). Rule areas that
   forbid footprints are obstacles, those forbidding only pads keep copper
-  out. Board copper graphics are obstacles; a footprint's own copper and
+  out. A footprint's own rule area goes with it
+  (`obstacles.rs::add_footprint_rule_areas`): of a held footprint it is
+  an obstacle like the board's; of a movable one it blocks, on the
+  footprint's side, as its body does (the part blocks with its body's
+  box and the area's, `hollow`; one that forbids pads only keeps other
+  parts' pads out, `hole_rings`) and on the other side as its far side
+  (`far_side`, `far_copper`). RP2350 Duel's radio module has a body of
+  15.5 x 11.8 mm in a rule area of 36 x 21 mm that forbids footprints,
+  pads and tracks: with the body alone two capacitors lay in the area,
+  unreachable. The area of a part that reaches over an edge with it
+  (`overhang`) lies outside the board and is left out. Board copper
+  graphics are obstacles; a footprint's own copper and
   mask graphics are part of its body (`tuning.mask_openings`, on: an RF module's
   mask opening once took parts whose pads KiCad flagged as mask bridges).
 - **Mask openings of pads.** Two pads' openings must keep the mask's
@@ -208,8 +219,23 @@ change the board before it is lowered.
   part inside their pads' box on their side; 348 key switches hold one, and
   none of those has such a row. A fabrication or silkscreen outline is not used
   as the body: few courtless footprints draw one that goes around, and
-  a third of the key switches that do hold a part inside it. A footprint of pads only that frames other parts (a
-  carrier's outline) is declared with `hollow` in constraints.json.
+  a third of the key switches that do hold a part inside it. Rows of
+  drilled pads whose box covers at least half of the outline's box and
+  leaves less area beside it than the bodies of the other footprints on
+  their side take are no body either (`perimeter.rs::frames_parts`;
+  surface pads stay a body, a module soldered flat covers what lies
+  between its castellations): they are the
+  board's own rows or the carrier its parts stand in, and block with
+  their pads and holes, parts with holes between them too (nrfmicro's
+  `pro_micro`, two rows of twelve holes on a board of 18.1 x 33.3 mm
+  with every other part between them). A body that is real leaves the
+  other parts room, so a socket on a board that has it stays a body
+  (the rule changes no footprint of the benchmark's 109 designer
+  boards). On an outline the tool
+  sizes the rows are a body still: the size comes from the bodies. A
+  footprint of pads only that frames other parts on a board with room
+  beside it (a carrier's outline) is declared with `hollow` in
+  constraints.json.
   Two courtless parts keep the boxes of their pads and outlines apart
   (`Component::courtless`) unless one is at most a quarter of the other
   (a diode under its key switch). Without this, rows of courtless key
@@ -465,6 +491,21 @@ The relaxation levels, loosest comfort first (`relaxation_levels`):
 
 The level a placement ends at is reported, and every later move (the
 coupled loop's) keeps to its rules (`Relaxation::apply`).
+
+A level is skipped where no placement can seat every part at it: the
+bodies with its spacing need more area than a side has (`overfull`), or
+one part fits the outline's box at no angle it may take with the margin
+it keeps from the edge at that level (`misfit`: the edge margin, less
+its copper's inset from the level on that lets bodies near the edge,
+none at KiCad's legality). A header as long as the board (UPduino's two
+rows of 24 pins, 62.0 mm on 62.0 mm, their copper 0.9 mm inside the
+courtyard) fits from the inset level on; before, the levels ahead of it
+annealed and legalised in vain, and the placement kept was the fifth
+level's, two short of it. The test is of the outline's box, a necessary
+condition: on UPduino's outline with its rounded corners the headers
+still have no place
+([experiments/designer-area.md](experiments/designer-area.md)). The
+skeleton's first level is found the same way (`first_fitting_level`).
 
 **At each level**, a fresh anneal runs from the global placement's poses
 (`anneal::anneal`), pair rows turn to face their pairs
@@ -1376,6 +1417,18 @@ Race and measurement:
   difficulty is not local to a window.
 - A quarter budget as a cheap protocol stage (November): the placement
   itself changes and the rows do not rank the full ones.
+- A second start for the side choice, the largest parts first, kept
+  where it leaves fewer nets on both sides (December): on Bus Pirate 6
+  from its schematic the display and 42 parts go to the back for 206
+  (10 nets on both sides for 69), on laptop power the power stage goes
+  (26 nets for 30) and the layout that was complete at the first route
+  needs four ladder attempts
+  ([designer-area.md](experiments/designer-area.md)).
+- Another edge for a part on `"edge": "any"` that the placement leaves
+  without a place, tried before any larger outline (December): neither
+  nrfmicro nor UPduino found a place at any other edge, and the failing
+  place checks took three placements longer
+  ([designer-area.md](experiments/designer-area.md)).
 
 ## Known limits
 

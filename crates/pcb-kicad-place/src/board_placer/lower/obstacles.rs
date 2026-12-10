@@ -453,7 +453,8 @@ pub(super) fn add_cutouts(context: &LowerContext, builder: &mut ProblemBuilder) 
 }
 
 /// Adds a fixed footprint's own rule areas as obstacles, and a movable
-/// one's to its far side (bodies) or far copper (pads only) where they
+/// one's to its body where they keep its own side (`keep_on_own_side`)
+/// and to its far side (bodies) or far copper (pads only) where they
 /// keep the other side.
 pub(super) fn add_footprint_rule_areas(
     context: &LowerContext,
@@ -483,6 +484,7 @@ pub(super) fn add_footprint_rule_areas(
                 continue;
             }
             let problem = &mut builder.problem;
+            let local = local_box(&component, pose, builder.source_at[index]);
             if component
                 .side
                 .collides(match problem.components[index].side {
@@ -491,16 +493,128 @@ pub(super) fn add_footprint_rule_areas(
                     _ => core::Side::Neither,
                 })
             {
-                let local = local_box(&component, pose, builder.source_at[index]);
                 if bodies {
                     problem.components[index].far_side.push(local);
                 } else {
                     problem.components[index].far_copper.push(local);
                 }
             }
+            // On the part's own side the area is the part's: what the
+            // part denies to others there is its body and this (RP2350
+            // Duel's radio module, a body of 15.5 x 11.8 mm in a rule
+            // area of 36 x 21 mm that forbids footprints, pads and
+            // tracks: with the body alone two capacitors lay in the
+            // area, their pads unreachable and KiCad's items_not_allowed
+            // on each). One that forbids pads only keeps other parts'
+            // pads out, as a hole's ring does. Not of a part that reaches
+            // over an edge with it (`overhang`): that area lies outside
+            // the board, where no part goes.
+            if component.side.collides(problem.components[index].side)
+                && problem.constraints.overhang(index).is_none()
+            {
+                // The area's own points in the part's frame: the box of
+                // its box on the board would grow with the part's angle.
+                let local = zone_local_box(zone, builder.source_at[index]).unwrap_or(local);
+                if bodies {
+                    keep_on_own_side(&mut problem.components[index], local);
+                } else {
+                    problem.components[index].hole_rings.push(local);
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// The box of a footprint's zone in the footprint's own frame (a
+/// footprint's zones are stored in board coordinates).
+fn zone_local_box(zone: &Expr, at: [f64; 3]) -> Option<[f64; 4]> {
+    let points = zone.child("polygon")?.child("pts")?;
+    let mut bounds: Option<[f64; 4]> = None;
+    for point in points
+        .children()
+        .iter()
+        .filter(|child| child.head() == Some("xy"))
+    {
+        let coordinate = |index: usize| {
+            point
+                .children()
+                .get(index)
+                .and_then(Expr::atom)
+                .and_then(|value| value.parse::<f64>().ok())
+        };
+        let local = core::problem::rotate([coordinate(1)? - at[0], coordinate(2)? - at[1]], at[2]);
+        let entry = bounds.get_or_insert([local[0], local[1], local[0], local[1]]);
+        *entry = [
+            entry[0].min(local[0]),
+            entry[1].min(local[1]),
+            entry[2].max(local[0]),
+            entry[3].max(local[1]),
+        ];
+    }
+    bounds
+}
+
+/// Grows a movable part's body (and its tight body) to hold a rule area
+/// of its footprint on its own side (`area`, own frame): bodies and pads
+/// of other parts stay out of it wherever the part goes. The part blocks
+/// with its body's box and the area's (`hollow`), its body being the box
+/// around both.
+fn keep_on_own_side(component: &mut core::Component, area: [f64; 4]) {
+    let union = |a: [f64; 4], b: [f64; 4]| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    };
+    let body = [
+        component.body_center[0] - component.body_size[0] / 2.0,
+        component.body_center[1] - component.body_size[1] / 2.0,
+        component.body_center[0] + component.body_size[0] / 2.0,
+        component.body_center[1] + component.body_size[1] / 2.0,
+    ];
+    let grown = union(body, area);
+    if grown == body {
+        return;
+    }
+    // How far the copper stays inside the body, with the body as it grows.
+    let pads = component.pads.iter().copied().reduce(union);
+    component.body_center = [(grown[0] + grown[2]) / 2.0, (grown[1] + grown[3]) / 2.0];
+    component.body_size = [grown[2] - grown[0], grown[3] - grown[1]];
+    component.round = false;
+    if let Some(pads) = pads {
+        component.edge_inset = [
+            pads[0] - grown[0],
+            pads[1] - grown[1],
+            grown[2] - pads[2],
+            grown[3] - pads[3],
+        ]
+        .into_iter()
+        .fold(f64::INFINITY, f64::min)
+        .max(0.0)
+        .min(component.edge_inset.max(0.0));
+    }
+    // The body's box is now the box around both; the part blocks with
+    // the two (the corner an area beside the body leaves stays free). An
+    // area that holds the whole body is the body.
+    if component.hollow.is_empty() && grown != area {
+        component.hollow.push(body);
+    }
+    if !component.hollow.is_empty() {
+        component.hollow.push(area);
+    }
+    if let Some(tight) = component.tight {
+        let around = union(tight, area);
+        if component.tight_hollow.is_empty() && around != area {
+            component.tight_hollow.push(tight);
+        }
+        if !component.tight_hollow.is_empty() {
+            component.tight_hollow.push(area);
+        }
+        component.tight = Some(around);
+    }
 }
 
 /// Adds the copper a continuing layout keeps (`kept_copper`) as pad

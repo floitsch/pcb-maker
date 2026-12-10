@@ -129,6 +129,74 @@ fn a_footprint_that_draws_the_outline_blocks_with_its_pads_not_as_a_body() {
 }
 
 #[test]
+fn pin_rows_that_leave_the_other_parts_no_room_frame_them() {
+    // Two rows of twelve holes 15.24 mm apart with a fabrication rectangle
+    // around them (nrfmicro's `pro_micro`), and a module of 14 x 13 mm.
+    let pads = [-7.62, 7.62]
+        .into_iter()
+        .flat_map(|x| {
+            (0..12).map(move |row| {
+                let y = -13.97 + 2.54 * row as f64;
+                format!(r#"(pad "{x},{row}" thru_hole circle (at {x} {y}) (size 1.27 1.27) (drill 0.85) (layers "*.Cu" "*.Mask"))"#)
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let check_pads = |width: f64, height: f64, pads: &str| {
+        let pcb = parse(&format!(
+            r#"(kicad_pcb
+            (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+            (gr_rect (start 0 0) (end {width} {height}) (layer "Edge.Cuts"))
+            (footprint "pro_micro" (layer "F.Cu") (at 9 17)
+              (property "Reference" "U4")
+              (fp_rect (start -8.89 -15.24) (end 8.89 15.24) (layer "F.Fab"))
+              {pads})
+            (footprint "Module" (layer "F.Cu") (at 9 10)
+              (property "Reference" "U1")
+              (fp_rect (start -7 -6.5) (end 7 6.5) (layer "F.CrtYd"))
+              (pad "1" smd rect (at -6 0) (size 1 1) (layers "F.Cu"))
+              (pad "2" thru_hole circle (at 6 0) (size 1 1) (drill 0.6) (layers "*.Cu" "*.Mask"))))"#
+        ))
+        .unwrap();
+        lower_placement(&pcb, &KiCadBoardPlacerConfig::default())
+            .unwrap()
+            .problem
+    };
+    let check = |width: f64, height: f64| check_pads(width, height, &pads);
+    // On 18 x 34 mm (612 mm2) the rows' box of 16.5 x 29.2 mm leaves
+    // 130 mm2 for a module of 182: the rows are the board's own. They
+    // block with their pads, and a part with a hole may stand between
+    // them (no courtyard says otherwise).
+    let own = check(18.0, 34.0);
+    assert_eq!(own.components[0].hollow.len(), 24);
+    assert!(own.components[0].holes_inside);
+    assert!(own.components[0].courtless.is_empty());
+    assert!(core::legal::is_legal(
+        &own,
+        &own.poses,
+        1,
+        own.poses[1],
+        [0].into_iter(),
+    ));
+    // On 40 x 34 mm the module has room beside them: a part with pins in
+    // two rows, as before.
+    let beside = check(40.0, 34.0);
+    assert_eq!(beside.components[0].courtless.len(), 1);
+    assert!(beside.components[0].hollow.is_empty());
+    assert!(!beside.components[0].holes_inside);
+    // The same rows as surface pads (a module soldered flat on its
+    // castellations) cover what lies between them on the small board too.
+    let flat = pads.replace("thru_hole circle", "smd rect").replace(
+        r#"(drill 0.85) (layers "*.Cu" "*.Mask")"#,
+        r#"(layers "F.Cu")"#,
+    );
+    assert!(flat.contains("smd rect") && !flat.contains("drill"));
+    let soldered = check_pads(18.0, 34.0, &flat);
+    assert!(soldered.components[0].hollow.is_empty());
+    assert!(!soldered.components[0].holes_inside);
+}
+
+#[test]
 fn a_declared_hollow_pad_field_admits_through_hole_parts_between_its_pads() {
     let pads = [-5, 5]
         .into_iter()
@@ -641,6 +709,123 @@ fn a_movable_parts_keepout_turns_into_its_frame() {
     };
     let local = local_box(&keepout, pose, [10.0, 10.0, 90.0]);
     assert!(close(local, [-1.0, 1.0, 1.0, 5.0]), "{local:?}");
+}
+
+#[test]
+fn a_movable_footprints_rule_area_on_its_own_side_blocks_as_its_body_does() {
+    // A module of 6 x 4 mm with a rule area of 12 x 6 mm above it that
+    // forbids footprints (a radio module's antenna area), turned a
+    // quarter, and one that forbids pads only below it.
+    let pcb = parse(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 60) (layer "Edge.Cuts"))
+        (footprint "Radio" (layer "F.Cu") (at 30 30 90)
+          (property "Reference" "U3")
+          (fp_rect (start -3 -2) (end 3 2) (layer "F.CrtYd"))
+          (pad "1" smd rect (at -2.5 0 90) (size 0.6 0.6) (layers "F.Cu"))
+          (pad "2" smd rect (at 2.5 0 90) (size 0.6 0.6) (layers "F.Cu"))
+          (zone (net 0) (net_name "") (layers "F.Cu") (name "RF KEEPOUT")
+            (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))
+            (polygon (pts (xy 22 24) (xy 28 24) (xy 28 36) (xy 22 36))))
+          (zone (net 0) (net_name "") (layers "F.Cu") (name "no pads")
+            (keepout (tracks allowed) (vias allowed) (pads not_allowed) (copperpour allowed) (footprints allowed))
+            (polygon (pts (xy 32 29) (xy 34 29) (xy 34 31) (xy 32 31)))))
+        (footprint "C" (layer "F.Cu") (at 50 50)
+          (property "Reference" "C1")
+          (fp_rect (start -1 -0.5) (end 1 0.5) (layer "F.CrtYd"))
+          (pad "1" smd rect (at -0.5 0) (size 0.6 0.6) (layers "F.Cu"))
+          (pad "2" smd rect (at 0.5 0) (size 0.6 0.6) (layers "F.Cu"))))"#,
+    )
+    .unwrap();
+    let config = KiCadBoardPlacerConfig {
+        free: vec!["U3".into(), "C1".into()],
+        ..Default::default()
+    };
+    let problem = lower_placement(&pcb, &config).unwrap().problem;
+    let radio = &problem.components[0];
+    assert!(!radio.fixed);
+    // In its own frame (a quarter turn): the body's box and the area's.
+    assert_eq!(radio.hollow.len(), 2);
+    assert!(close(radio.hollow[0], [-3.0, -2.0, 3.0, 2.0]), "{radio:?}");
+    assert!(close(radio.hollow[1], [-6.0, -8.0, 6.0, -2.0]), "{radio:?}");
+    assert!(close(
+        [
+            radio.body_center[0] - radio.body_size[0] / 2.0,
+            radio.body_center[1] - radio.body_size[1] / 2.0,
+            radio.body_center[0] + radio.body_size[0] / 2.0,
+            radio.body_center[1] + radio.body_size[1] / 2.0,
+        ],
+        [-6.0, -8.0, 6.0, 2.0]
+    ));
+    assert_eq!(radio.hole_rings.len(), 1);
+    assert!(
+        close(radio.hole_rings[0], [-1.0, 2.0, 1.0, 4.0]),
+        "{radio:?}"
+    );
+    let fit = |position| {
+        core::legal::is_legal(
+            &problem,
+            &problem.poses,
+            1,
+            core::Pose {
+                position,
+                angle: 0.0,
+            },
+            [0].into_iter(),
+        )
+    };
+    // In the area: no. In the corner the area leaves beside the body, and
+    // clear of both: yes. With a pad in the pads' area: no.
+    assert!(!fit([25.0, 30.0]));
+    assert!(fit([30.0, 25.0]));
+    assert!(fit([40.0, 40.0]));
+    assert!(!fit([33.0, 30.0]));
+    // An area around the whole body is the body: one box.
+    let around = parse(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 60) (layer "Edge.Cuts"))
+        (footprint "Radio" (layer "F.Cu") (at 30 30)
+          (property "Reference" "U3")
+          (fp_rect (start -3 -2) (end 3 2) (layer "F.CrtYd"))
+          (pad "1" smd rect (at -2.5 0) (size 0.6 0.6) (layers "F.Cu"))
+          (pad "2" smd rect (at 2.5 0) (size 0.6 0.6) (layers "F.Cu"))
+          (zone (net 0) (net_name "") (layers "F.Cu") (name "RF KEEPOUT")
+            (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))
+            (polygon (pts (xy 24 24) (xy 36 24) (xy 36 33) (xy 24 33))))))"#,
+    )
+    .unwrap();
+    let around = &lower_placement(&around, &config)
+        .unwrap()
+        .problem
+        .components[0];
+    assert!(around.hollow.is_empty());
+    assert_eq!(around.body_size, [12.0, 9.0]);
+    assert_eq!(around.body_center, [0.0, -1.5]);
+    // The area goes where the part goes.
+    let mut moved = problem.clone();
+    moved.poses[0].position = [45.0, 30.0];
+    assert!(core::legal::is_legal(
+        &moved,
+        &moved.poses,
+        1,
+        core::Pose {
+            position: [25.0, 30.0],
+            angle: 0.0,
+        },
+        [0].into_iter(),
+    ));
+    assert!(!core::legal::is_legal(
+        &moved,
+        &moved.poses,
+        1,
+        core::Pose {
+            position: [40.0, 30.0],
+            angle: 0.0,
+        },
+        [0].into_iter(),
+    ));
 }
 
 const BOARD: &str = r#"(kicad_pcb

@@ -100,8 +100,9 @@ compiler holds it.
 - **pcb-kicad-lab** (`crates/pcb-kicad-lab/src/`), reached from research
   commands and not from the agent commands: `coarse_probe`,
   `trouble_probe`, `placement_ablation`, `shrink`, `footprint_links`,
-  `legality`, and `lowering` (the placed board as the layout routes it,
-  which they share).
+  `legality`, `area` (where a board's area goes by the placer's model),
+  and `lowering` (the placed board as the layout routes it, which they
+  share).
 
 ## `layout-kicad-board`
 

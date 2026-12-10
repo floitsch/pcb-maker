@@ -16,8 +16,8 @@
 use super::Placing;
 use crate::{
     Config, MANY_PINS, Pose, Problem, Relaxation, STOP, SparseLegalization, anneal, facing, legal,
-    mark, out_of_work, overfull, phase_line, side_overfull, skip_to_tight, strips_overfull, work,
-    work_per_second,
+    mark, misfit, out_of_work, overfull, phase_line, side_overfull, skip_to_tight, strips_overfull,
+    work, work_per_second,
 };
 
 /// The parts of `failed` held at an edge, still without room after the
@@ -511,11 +511,13 @@ impl Placing<'_> {
                 level_count - 1,
                 if tight { " (tight bodies)" } else { "" }
             ));
-            // Bodies that need more room than a side has cannot all be placed
-            // at this level: on to a looser one (OpenESC's boards, packed with
+            // Bodies that need more room than a side has, or one that is
+            // longer than the board with this level's edge margin
+            // (`misfit`), cannot all be placed at this level: on to a
+            // looser one (OpenESC's boards, packed with
             // overlapping courtyards, fit only with tight bodies; every level
             // before them annealed and legalized in vain, 1-4 minutes each).
-            if level + 1 < level_count && (hopeless || overfull(&relaxed)) {
+            if level + 1 < level_count && (hopeless || overfull(&relaxed) || misfit(&relaxed)) {
                 if debug {
                     eprintln!(
                         "placer: level halo {halo_scale} (small {small_factor}) spacing {spacing_scale} grid {grid} inset {inset} tight {tight}: bodies need more room than a side has"

@@ -1,6 +1,6 @@
 # Other commands
 
-Answers: what the remaining commands do: pin swapping without routing, stripping tracks or copper, and the diagnostics and research probes for placements (`ablate-kicad-placement`, `legality-kicad-board`, `probe-trouble-placement`, `probe-coarse-placement`).
+Answers: what the remaining commands do: pin swapping without routing, stripping tracks or copper, and the diagnostics and research probes for placements (`ablate-kicad-placement`, `legality-kicad-board`, `area-kicad-board`, `probe-trouble-placement`, `probe-coarse-placement`).
 
 Entry point and cookbook: [../agents.md](../agents.md).
 
@@ -76,6 +76,19 @@ Entry point and cookbook: [../agents.md](../agents.md).
   `benchmarks/agent-tasks/legality_census.py` runs it on
   every task's designer placement.
 
+- `pcb-maker area-kicad-board <project-dir> <board-id> <report.json> [--placer <placer.json>]`
+  (a diagnostic, [experiments/designer-area.md](../experiments/designer-area.md)):
+  where a board's area goes by the placer's model, at the board's own
+  placement and sides, without placing anything. One line per side on
+  stdout; the report has the room as the tool counts it (`room`), per
+  side what the edge band, the cutouts and the held parts take and the
+  movable parts' area by each notion of a body (pads, tight body, body,
+  with the copper clearance, with the spacing, on the grid, what they
+  cover and where two overlap), per footprint its body, tight body and
+  pads' box, its angle, the area it has beyond the outline's box and the
+  gap to the nearest other body on its side, and the gaps' quantiles by
+  the kinds of the two parts (`chip`: two pads and at most 12 mm2;
+  `ic`: eight pads and more; `other`).
 - `pcb-maker probe-trouble-placement <placed.kicad_pcb> [router-config.json|auto] (--trouble-from <run-dir|board-router.json|probe.json> | --trouble <names.txt> | --auto)... [--nets N] [--background none|stubs|global|full] [--share 0.05] [--total-seconds 1500] [--work-seconds S] [--stub-mm 1.0] [--global-weight 2.0] [--out report.json]`
   (a research measure, [placer.md](../placer.md)): judges a placed board (a layout's `placed/<board>.kicad_pcb`;
   tracks stripped, planned pours added, the project's rules) by routing

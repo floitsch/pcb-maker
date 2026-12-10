@@ -1316,6 +1316,49 @@ mod tests {
     }
 
     #[test]
+    fn a_part_as_long_as_the_board_is_placed_from_the_level_that_counts_its_copper() {
+        // A header as long as the board: 40.0 mm on 40 x 30 mm, its copper
+        // 0.9 mm inside its body at each end (UPduino's rows of 24 pins).
+        // With the edge margin of 0.5 mm it fits at no angle before the
+        // level that lets bodies as near the edge as their copper allows.
+        let (mut problem, _) = board();
+        let header = problem.components.len() - 1;
+        problem.components[header].fixed = false;
+        problem.components[header].body_size = [40.0, 2.5];
+        problem.components[header].edge_inset = 0.9;
+        problem.components[header].pads = vec![[-19.1, -0.35, 19.1, 0.35]];
+        let config = Config::new();
+        let shapes = crate::level_problems(&problem, &config);
+        let inset = shapes
+            .iter()
+            .position(|(shape, _)| shape.edge_inset)
+            .expect("an inset level");
+        assert!(inset > 0);
+        assert_eq!(crate::first_fitting_level(&problem, &config), inset);
+        let placement = crate::place(&problem, &config);
+        assert!(
+            placement.unplaced.is_empty() && placement.illegal.is_empty(),
+            "{:?} {:?}",
+            placement.unplaced,
+            placement.illegal
+        );
+        assert!(placement.level >= inset);
+        // From edge to edge (the board has relations, so the body stays
+        // on it: `legal::on_board`).
+        let pose = placement.poses[header];
+        let center = problem.components[header].center(pose);
+        let half = problem.components[header].half_extent(pose.angle);
+        assert!(center[0] - half[0] >= -1.0e-6 && center[0] + half[0] <= 40.0 + 1.0e-6);
+        // Two millimetres longer than its copper allows: no level holds
+        // it, and the last level is the answer as for an overfull board.
+        problem.components[header].body_size = [42.0, 2.5];
+        assert_eq!(
+            crate::first_fitting_level(&problem, &config),
+            shapes.len() - 1
+        );
+    }
+
+    #[test]
     fn passives_without_room_fall_back_to_the_whole_placement() {
         // Every passive's room taken away (room 0) on a board just large
         // enough: the skeleton spreads, the passives may find no place;

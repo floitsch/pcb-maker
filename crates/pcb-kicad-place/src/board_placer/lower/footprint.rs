@@ -885,6 +885,18 @@ fn body_shape(
         && !sides.other_courtyard
         && !parts.own_pads.is_empty()
         && !parts.artwork;
+    // One whose pads' box would leave the board's other parts no room
+    // frames them (`frames_parts`): no body by its rows, and none that a
+    // courtyard would give it either (the other courtless parts stand
+    // inside it: nrfmicro's radio module and its USB receptacle between
+    // the `pro_micro` rows).
+    let framing = courtless
+        && super::perimeter::frames_parts(
+            context.pcb,
+            &context.loops.outline,
+            footprint,
+            bounds_of(parts.own_pads),
+        );
     // Unless its pads stand in rows of pins, or a shell's legs stand
     // around its pins: then a body fills their box (`solid_pin_rows`),
     // and the part blocks with that box.
@@ -900,7 +912,8 @@ fn body_shape(
             &context.loops.outline,
             footprint,
             bounds_of(parts.own_pads),
-        );
+        )
+        && !framing;
     let hollow = hollow_shape(
         context,
         footprint,
@@ -910,7 +923,7 @@ fn body_shape(
         solid,
         &mut courtyard.0,
     )?;
-    let courtless_body = if courtless {
+    let courtless_body = if courtless && !framing {
         courtless_body(footprint, sides, &parts)?
     } else {
         None

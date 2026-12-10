@@ -294,6 +294,51 @@ pub(crate) fn cmd_pad_exits_kicad_board(mut arguments: Arguments) -> Result<(), 
     Ok(())
 }
 
+/// `area-kicad-board`: where a board's area goes by the placer's model.
+pub(crate) fn cmd_area_kicad_board(mut arguments: Arguments) -> Result<(), String> {
+    let usage = "usage: pcb-maker area-kicad-board <project-dir> <board-id> <report.json> [--placer <placer.json>]";
+    let directory = arguments.next().ok_or_else(|| usage.to_string())?;
+    let board_id = arguments.next().ok_or_else(|| usage.to_string())?;
+    pcb_kicad::check_board_id(&board_id)?;
+    let output = arguments.next().ok_or_else(|| usage.to_string())?;
+    let mut config = pcb_kicad::KiCadBoardPlacerConfig::default();
+    while let Some(flag) = arguments.next() {
+        let value = arguments.next().ok_or_else(|| usage.to_string())?;
+        match flag.as_str() {
+            "--placer" => {
+                config = serde_json::from_str(
+                    &std::fs::read_to_string(&value)
+                        .map_err(|error| format!("failed to read {value}: {error}"))?,
+                )
+                .map_err(|error| format!("{value}: {error}"))?
+            }
+            _ => return Err(usage.into()),
+        }
+    }
+    let report = pcb_kicad_lab::area_kicad_board(Path::new(&directory), &board_id, &config)?;
+    let text = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
+    std::fs::write(&output, format!("{text}\n"))
+        .map_err(|error| format!("failed to write {output}: {error}"))?;
+    for (name, side) in ["front", "back"].iter().zip(&report.sides) {
+        println!(
+            "{name}: usable {:.0} mm2 of {:.0}; {} movable: pads {:.0}, tight {:.0}, body {:.0}, +clearance {:.0}, +spacing {:.0}, on grid {:.0}; room counts {:.0} ({:.0} %)",
+            side.usable_mm2,
+            report.outline_mm2,
+            side.movable,
+            side.pads_mm2,
+            side.tight_mm2,
+            side.body_mm2,
+            side.body_clearance_mm2,
+            side.body_spacing_mm2,
+            side.body_grid_mm2,
+            side.room_parts_mm2,
+            100.0 * report.room.utilization[usize::from(*name == "back")],
+        );
+    }
+    println!("{output}");
+    Ok(())
+}
+
 /// `legality-kicad-board`: checks a placement's legality against a routing report.
 pub(crate) fn cmd_legality_kicad_board(mut arguments: Arguments) -> Result<(), String> {
     let usage = "usage: pcb-maker legality-kicad-board <project-dir> <board-id> <report.json> [--poses <board.kicad_pcb>] [--drc <drc.json>] [--placer <placer.json>]";
