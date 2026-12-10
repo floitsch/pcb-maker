@@ -3,6 +3,7 @@ name = "pcb-kicad-lab"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "Measurement tools for KiCad boards that the research and benchmark commands run; not on any agent command's path"
 publish = false
 

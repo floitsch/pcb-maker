@@ -3,6 +3,7 @@ name = "pcb-kicad-place"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "A KiCad board placed: the lowering to pcb-placer's problem, the place flow, placement constraints, panels, labels"
 publish = false
 

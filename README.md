@@ -5,7 +5,9 @@ agents: you give your agent the tool, the agent gives it a KiCad schematic
 (or a board with footprints and nets) and a `constraints.json` that says
 where things go, and gets back a KiCad 10 project that KiCad's own DRC has
 checked, one `verdict:` line with an exit code, and fab files that are
-released only when KiCad finds no copper error and nothing unconnected.
+released only when KiCad finds nothing unconnected and no error of the
+run's own (errors that lie within one footprint of the input are named
+and do not block: [docs/agents/check-and-fab.md](docs/agents/check-and-fab.md)).
 
 Written in Rust, MIT. It is a research project at its first release
 (0.1.0): [Limits](#limits) says which boards work today and which do not,

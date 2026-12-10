@@ -3,6 +3,7 @@ name = "pcb-kicad-file"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "KiCad's files as data: the S-expression tree, nets, pad and outline geometry, copper written back"
 publish = false
 

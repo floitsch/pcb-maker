@@ -3,6 +3,7 @@ name = "config-reference"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/floitsch/pcb-maker"
 description = "Generates docs/config-reference.md and the hand-over's environment index from the config structs and the code"
 publish = false
 
