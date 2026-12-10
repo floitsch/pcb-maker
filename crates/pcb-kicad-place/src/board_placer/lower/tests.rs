@@ -169,6 +169,7 @@ fn pin_rows_that_leave_the_other_parts_no_room_frame_them() {
     let own = check(18.0, 34.0);
     assert_eq!(own.components[0].hollow.len(), 24);
     assert!(own.components[0].holes_inside);
+    assert!(own.components[0].courtless.is_empty());
     assert!(core::legal::is_legal(
         &own,
         &own.poses,
@@ -179,6 +180,7 @@ fn pin_rows_that_leave_the_other_parts_no_room_frame_them() {
     // On 40 x 34 mm the module has room beside them: a part with pins in
     // two rows, as before.
     let beside = check(40.0, 34.0);
+    assert_eq!(beside.components[0].courtless.len(), 1);
     assert!(beside.components[0].hollow.is_empty());
     assert!(!beside.components[0].holes_inside);
 }
