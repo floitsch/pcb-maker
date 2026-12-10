@@ -1611,6 +1611,19 @@ fn charged_with(
     probes: bool,
     limits: MemoryLimits,
 ) -> (KiCadWorkCharges, f64, Vec<Routed>, (usize, String)) {
+    let probes = probes.then(|| vec![30, 10, 20, 40]);
+    charged_with_probes(config, name, layers, probes, limits)
+}
+
+/// `charged_with`, the rungs' probes leaving `probes` nets unfinished
+/// (None: a board without probes).
+fn charged_with_probes(
+    config: &KiCadBoardRouterConfig,
+    name: &str,
+    layers: usize,
+    probes: Option<Vec<usize>>,
+    limits: MemoryLimits,
+) -> (KiCadWorkCharges, f64, Vec<Routed>, (usize, String)) {
     // (A rung that ran in a wave and that the order then skipped is in
     // the routes but charged nothing.)
     let out = output(name);
@@ -1627,9 +1640,9 @@ fn charged_with(
         })
     });
     fake.layers = layers;
-    if probes {
+    if let Some(probes) = probes {
         fake.connections = 200;
-        fake.probes = vec![30, 10, 20, 40];
+        fake.probes = probes;
         fake.continued = Outcome { open: 3, work: 8.0 };
         fake.probe_pour = 0.5;
     }
@@ -1706,6 +1719,35 @@ fn route_mode_charges_the_same_one_at_a_time_and_side_by_side() {
             "{charged:?} {routes:?}"
         );
         assert!(work > 0.0);
+    }
+}
+
+/// Route mode: a rung whose probe completes ends the probing, and the
+/// probes that ran beside it in its wave count for nothing, as they
+/// would not have run one at a time. Until 2026-12-10 route mode charged
+/// the whole wave, so the work left for the rest of the ladder followed
+/// how many probes fitted side by side: the threads and the memory free.
+#[test]
+fn route_mode_a_complete_probe_ends_the_probing_whatever_ran_beside_it() {
+    for probes in [vec![30, 0, 20, 40], vec![30, 10, 0, 40]] {
+        let config = with_narrow_step(route_mode(100.0));
+        let name = format!("complete-probe-{}", probes[1]);
+        let run = |tag: &str, limits| {
+            charged_with_probes(
+                &config,
+                &format!("{name}-{tag}"),
+                4,
+                Some(probes.clone()),
+                limits,
+            )
+        };
+        let alone = run("1", one_at_a_time());
+        let wide = run("3", machine());
+        assert_eq!(
+            (alone.0, alone.1, &alone.3),
+            (wide.0, wide.1, &wide.3),
+            "{probes:?}"
+        );
     }
 }
 
