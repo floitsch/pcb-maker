@@ -465,7 +465,14 @@ rows need running again.
 
 Routes, layouts and KiCad's checks reserve their memory in the machine's
 ledger (`$XDG_RUNTIME_DIR/pcb-maker-ledger.json`; `pcb-maker ledger`
-lists it) before they allocate, and wait for room. run.py declares each
+lists it) before they allocate, and wait for room. Since 2026-12-10 a
+run starts when its expected peak and 2 GB are free (the memory available
+less what the admitted runs have reserved and not yet used; the capacity
+is MemTotal less 6 GB), not by the headroom samples' medians, which had
+boards of 1.2 GB wait an hour with 26 GB available; a binary's wait at
+its start is said at once and bounded, so `PCB_MAKER_LEDGER_SHORT=1` is
+no longer the way to get a direct run started
+([benchmarks.md](benchmarks.md#memory-ledger)). run.py declares each
 board's expected peak from `benchmarks/agent-tasks/estimates.json`
 (`--dry-run` prints each declaration and its source). An `--expected-gb`
 given by hand overrides every board's: give it only from a measured peak,
