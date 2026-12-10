@@ -6,7 +6,9 @@
 //! placed again on larger rectangles until one holds every part
 //! (`place_kicad_board_fitting`). The size reported is one a placement
 //! reached, with the entry that gives that very placement, so the agent
-//! does not walk there a step a round on the room's estimate.
+//! does not walk there a step a round on the room's estimate. Before
+//! that, a part on `"edge": "any"` without a place is tried at the other
+//! edges of the outline as it is (`other_edges`).
 //!
 //! The rectangles keep the outline's aspect, except where held parts lie
 //! at the two opposite edges of one dimension and not of the other: growing that
@@ -90,6 +92,18 @@ pub fn place_kicad_board_fitting(
     )?;
     if missed(&result) == 0 {
         return Ok(result);
+    }
+    // First with a part on `"edge": "any"` at another edge, on the
+    // outline as it is (`other_edges`).
+    if let Some(placed) = super::other_edges::place_on_other_edges(
+        source_directory,
+        board_id,
+        output_directory,
+        config,
+        layout_work_available,
+        &result,
+    ) {
+        return Ok(placed);
     }
     if let Some(fitted) = fit(
         source_directory,

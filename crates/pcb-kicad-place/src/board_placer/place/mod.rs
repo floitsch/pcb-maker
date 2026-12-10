@@ -23,6 +23,7 @@ mod demand;
 mod diagnostics;
 mod fit_outline;
 mod fixed_region_cover;
+mod other_edges;
 mod outline_anchors;
 mod output;
 mod pad_composition;
