@@ -373,7 +373,8 @@ pub(super) fn decide(
     }
     // Previous poses that miss a constraint of the request.
     for status in report::constraints_at(lowered, &poses, None) {
-        if status.requirement_satisfied() {
+        // (an advisory entry's miss does not cost a previous pose)
+        if !status.binding_miss() {
             continue;
         }
         let Some(index) = (0..count).find(|index| lowered.references[*index] == status.part) else {
@@ -884,7 +885,7 @@ pub(super) fn settle(
     // placer's to find.
     if !settled.is_empty() {
         for status in report::constraints_at(lowered, &poses, None) {
-            if status.requirement_satisfied() {
+            if !status.binding_miss() {
                 continue;
             }
             if let Some(index) = (0..count).find(|index| lowered.references[*index] == status.part)

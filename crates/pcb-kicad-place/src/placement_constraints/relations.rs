@@ -24,6 +24,15 @@ pub struct KiCadNearConstraint {
     /// Prefer a shorter pad-to-pad distance without an acceptance limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub minimize: bool,
+    /// The entry is a wish, not a requirement: it steers the placement
+    /// like any `near` and its row says whether it was kept, but a miss
+    /// does not make the result incomplete (`advisory_missed` in the
+    /// verdict, not `constraints_missed`). The starter template writes
+    /// its decoupling entries so: they are the tool's reading of the
+    /// board (the designer's distances, the nearest supply pin), not what
+    /// the user asked for. An entry without it is binding, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub advisory: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

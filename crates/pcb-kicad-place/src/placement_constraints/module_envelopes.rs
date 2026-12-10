@@ -181,6 +181,7 @@ pub(super) fn report_module_envelopes(
             ),
         };
         KiCadConstraintStatus {
+            advisory: false,
             kind: "module_nonoverlap".into(),
             part: references[first.part].clone(),
             other: Some(references[second.part].clone()),

@@ -130,9 +130,15 @@ starter for a schematic:
   still missed: on the board the limits were derived on (two BGA-64, 40
   entries) a place check kept 14 to 18 of 40 at three seeds, without the
   skeleton race 36 or 37
-  ([decoupling.md](../experiments/decoupling.md)). Write an entry for the
-  capacitor that must be at a given pin (the verdict's
-  `decoupling_at_pins` names the ICs left without one), not all of them. A
+  ([decoupling.md](../experiments/decoupling.md)). The template therefore
+  writes each of these entries with `"advisory": true`: the placer works
+  towards every one, the verdict lists the misses in `advisory_missed`
+  with the distance reached, and a miss does not make the result
+  incomplete ([constraints.md](../constraints.md#advisory-entries)). For
+  the capacitor that must be at a given pin (the verdict's
+  `decoupling_at_pins` names the ICs left without one), remove
+  `"advisory"` from its entry or write one without it: that entry is
+  binding, and a miss is in `constraints_missed`. A
   supply pin is told by the pin's function where the board names it
   (`VDD`, `VCC`, `AVDD`, `VIN`, `VM`, `3V3`, ...; never an enable or
   control input tied to the rail: `EN`, `SHDN`, `CE`, `SLEEP`, `CS`), else

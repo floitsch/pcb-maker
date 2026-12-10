@@ -1746,6 +1746,10 @@ pub struct KiCadRunFacts {
     pub open_pad_concentration: Option<crate::KiCadOpenPadConcentration>,
     pub hot_spots: usize,
     pub constraints_missed: Vec<String>,
+    /// The advisory `near` entries the placement missed (the starter
+    /// template's decoupling entries): reported, and no reason for
+    /// `incomplete`.
+    pub advisory_missed: Vec<String>,
     pub strict_pad_near_misses: usize,
     pub body_near_pin_misses: usize,
     pub geometry_near_misses: Vec<String>,
@@ -2957,6 +2961,7 @@ impl KiCadRunFacts {
             open_pad_concentration: None,
             hot_spots: 0,
             constraints_missed: Vec::new(),
+            advisory_missed: Vec::new(),
             strict_pad_near_misses: 0,
             body_near_pin_misses: 0,
             geometry_near_misses: Vec::new(),
@@ -3190,6 +3195,12 @@ pub struct KiCadVerdict {
     /// `new_findings` as `starved_thermal` too).
     pub starved_thermals: usize,
     pub constraints_missed: Vec<String>,
+    /// The `near` entries marked `"advisory": true` that the placement
+    /// missed, each with the distance reached and its limit. They steer
+    /// the placement and are reported here; they do not make the result
+    /// incomplete (`constraints_missed` holds the binding ones).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advisory_missed: Vec<String>,
     pub unplaced: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rear_placement_recovery: Option<crate::KiCadRearPlacementRecovery>,
@@ -3677,7 +3688,13 @@ fn decide_with_padstacks(
             _ => "",
         };
         let reason = if !facts.routes {
-            "complete: every part placed, every constraint kept".to_string()
+            match facts.advisory_missed.len() {
+                0 => "complete: every part placed, every constraint kept".to_string(),
+                missed => format!(
+                    "complete: every part placed, every binding constraint kept ({missed} advisory near {} missed: advisory_missed)",
+                    if missed == 1 { "entry" } else { "entries" }
+                ),
+            }
         } else if let Some(input) = facts
             .input_connectivity
             .as_ref()
@@ -4393,6 +4410,7 @@ fn next_actions(
         }
         actions.push(action);
     }
+    actions.extend(advisory_missed_note(&facts.advisory_missed));
     if facts.routes && status != KiCadRunStatus::Complete && !facts.unmodelled_rules.is_empty() {
         actions.push(unmodelled_rules_action(&facts.unmodelled_rules));
     }
@@ -7009,6 +7027,7 @@ pub(crate) fn judge_at(
         internal_violations: facts.internal_violations,
         starved_thermals: facts.starved_thermals,
         constraints_missed: facts.constraints_missed.clone(),
+        advisory_missed: facts.advisory_missed.clone(),
         unplaced: facts.unplaced.clone(),
         rear_placement_recovery: facts
             .rear_placement_recovery
@@ -7144,6 +7163,36 @@ pub fn error_verdict(
         vec!["an internal error: the output directory may hold partial results; report the error with the input".into()]
     };
     verdict
+}
+
+/// The note for the advisory `near` entries a placement missed
+/// (`advisory_missed`): which, by how much, and that they do not decide
+/// the verdict. `None` where none was missed.
+pub(crate) fn advisory_missed_note(missed: &[String]) -> Option<String> {
+    if missed.is_empty() {
+        return None;
+    }
+    let shown = missed
+        .iter()
+        .take(6)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = missed.len().saturating_sub(6);
+    Some(format!(
+        "nothing to do: {} advisory near {} missed ({shown}{}): entries marked \"advisory\": true in constraints.json (the starter template's decoupling entries) steer the placement and do not decide the verdict. To require one, remove \"advisory\" from its entry; to see how each IC's capacitors ended, read decoupling_at_pins and the constraints[] rows (advisory_missed lists every one)",
+        missed.len(),
+        if missed.len() == 1 {
+            "entry was"
+        } else {
+            "entries were"
+        },
+        if more > 0 {
+            format!(", and {more} more")
+        } else {
+            String::new()
+        },
+    ))
 }
 
 /// The router's facts for a route's verdict (`directory`: the routed
@@ -10404,6 +10453,36 @@ mod tests {
                 .next_actions
                 .iter()
                 .any(|action| action.starts_with("this run searched"))
+        );
+    }
+
+    /// The starter template's decoupling entries are advisory (trial of
+    /// 2026-12-10: irtoy, xESC and Bus Pirate 6 routed and clean, and
+    /// `incomplete` for one of them missed by 0.065 to 0.4 mm): a miss is
+    /// reported and the verdict stays what the board is.
+    #[test]
+    fn an_advisory_near_entry_missed_is_reported_and_does_not_decide() {
+        let mut facts = KiCadRunFacts::new("place-kicad-board");
+        facts.routes = false;
+        facts.advisory_missed = vec!["near C40 body to U4:48 (5.065 mm, limit 5 mm)".into()];
+        let verdict = judge(&facts);
+        assert_eq!(verdict.status, KiCadRunStatus::Complete);
+        assert_eq!(
+            verdict.reason,
+            "complete: every part placed, every binding constraint kept (1 advisory near entry missed: advisory_missed)"
+        );
+        assert!(verdict.constraints_missed.is_empty());
+        assert_eq!(verdict.advisory_missed, facts.advisory_missed);
+        assert!(verdict.next_actions.iter().any(|action| action.starts_with(
+            "nothing to do: 1 advisory near entry was missed (near C40 body to U4:48 (5.065 mm, limit 5 mm))"
+        )));
+        // A binding miss beside it decides as before.
+        facts.constraints_missed = vec!["near C1 U1 (1.00 mm)".into()];
+        let verdict = judge(&facts);
+        assert_eq!(verdict.status, KiCadRunStatus::Incomplete);
+        assert_eq!(
+            verdict.reason,
+            "incomplete: constraints missed: near C1 U1 (1.00 mm)"
         );
     }
 

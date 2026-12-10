@@ -1056,14 +1056,21 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
             }
             _ => default,
         };
+        // Advisory: these are the tool's reading of the board (which pin,
+        // the designer's distance), not a requirement of the user. They
+        // steer the placement and are reported; a miss does not make a
+        // routed, clean board incomplete (trial of 2026-12-10: irtoy for
+        // two rounds, xESC and Bus Pirate 6 for good, each relaxed limit
+        // moving the miss to another capacitor).
         near.push(serde_json::json!({
             "part": part.reference,
             "pin_of": pin,
             "max_mm": max_mm,
+            "advisory": true,
         }));
     }
     if !near.is_empty() {
-        comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, body to pin: 1.5 mm (3 mm for 4.7 uF and more), or what the footprints can keep where that is more (a ball inside a grid array, a second capacitor at one pin). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail, whichever IC suits (1 mm of the nearest supply pin with the placer's decoupling_near), softer; the verdict's decoupling_at_pins says per IC how far they ended and which IC got none; written down, place-kicad-board checks them and the verdict reports a miss. More capacitors than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
+        comment.push("near: each decoupling capacitor (two pins, a supply rail and ground, the rail on an IC's supply pin) at that pin, body to pin: 1.5 mm (3 mm for 4.7 uF and more), or what the footprints can keep where that is more (a ball inside a grid array, a second capacitor at one pin). Without these entries the placer pulls each to within 2.5 mm of its IC's first pin on the rail, whichever IC suits (1 mm of the nearest supply pin with the placer's decoupling_near), softer; the verdict's decoupling_at_pins says per IC how far they ended and which IC got none; written down, place-kicad-board checks them and the verdict reports a miss. They are written \"advisory\": true: the placer works towards each, the verdict lists the misses (advisory_missed) and stays complete with them. Remove \"advisory\" from the entry of a capacitor that must be at its pin: a miss of that entry then makes the result incomplete (constraints_missed). More capacitors than fit around a fine-pitch IC: give them other pins of the rail or loosen max_mm.".into());
     }
     if !near.is_empty() && !decoupling.skipped.is_empty() {
         comment.push(format!(
@@ -1690,8 +1697,8 @@ mod tests {
         assert_eq!(
             template["near"],
             serde_json::json!([
-                {"part": "C1", "pin_of": "U1:1", "max_mm": 4.0},
-                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0}
+                {"part": "C1", "pin_of": "U1:1", "max_mm": 4.0, "advisory": true},
+                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0, "advisory": true}
             ])
         );
         let comments = template["comment"].to_string();
@@ -1750,8 +1757,8 @@ mod tests {
         assert_eq!(
             template["near"],
             serde_json::json!([
-                {"part": "C1", "pin_of": "U1:1", "max_mm": 2.0},
-                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0}
+                {"part": "C1", "pin_of": "U1:1", "max_mm": 2.0, "advisory": true},
+                {"part": "C2", "pin_of": "U1:2", "max_mm": 3.0, "advisory": true}
             ])
         );
         let comments = template["comment"].to_string();

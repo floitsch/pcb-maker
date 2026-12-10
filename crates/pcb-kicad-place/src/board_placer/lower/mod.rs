@@ -71,6 +71,8 @@ pub struct LoweredPlacement {
     pub(crate) body_near_pin_of: BTreeMap<usize, String>,
     /// The relation indices compiled from the brief's explicit `near` list.
     pub(crate) authored_near: std::ops::Range<usize>,
+    /// Those of `authored_near` whose entry is marked advisory.
+    pub(crate) advisory_near: BTreeSet<usize>,
     pub(crate) confirmed_sub_boards: Option<crate::sub_boards::Confirmed>,
     pub(crate) placement_courtyard: Vec<crate::placement_constraints::KiCadPlacementCourtyard>,
     pub constraint_warnings: Vec<String>,
@@ -432,6 +434,13 @@ pub fn lower_placement(
         body_near_pin_of,
         authored_near: first_near
             ..first_near + context.user_constraints.map_or(0, |brief| brief.near.len()),
+        advisory_near: context
+            .user_constraints
+            .into_iter()
+            .flat_map(|brief| brief.near.iter().enumerate())
+            .filter(|(_, entry)| entry.advisory)
+            .map(|(index, _)| first_near + index)
+            .collect(),
         confirmed_sub_boards,
         placement_courtyard: context
             .user_constraints
