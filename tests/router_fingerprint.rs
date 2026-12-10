@@ -82,3 +82,72 @@ fn route_fingerprints_do_not_depend_on_the_thread_count() {
     let four = fingerprints(4);
     assert_eq!(one, four, "fingerprints at 1 and 4 threads differ");
 }
+
+/// One route of the fence board with KiCad's check and the repairs that
+/// read its report, at `threads` search threads and an empty DRC cache of
+/// its own (a shared cache would hand the second run the first's
+/// reports): the bytes of the routed board and the open repair's line.
+fn checked_route(label: &str, threads: usize) -> (Vec<u8>, String) {
+    let root = scratch(label);
+    let router = root.join("router.json");
+    fs::write(
+        &router,
+        r#"{"ladder_budget_seconds": 2, "maximum_iterations": 6}"#,
+    )
+    .unwrap();
+    let board = Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/fence/v4-2layer/fence");
+    let output = Command::new(env!("CARGO_BIN_EXE_pcb-maker"))
+        .env(
+            "PCB_MAKER_LEDGER",
+            std::env::temp_dir().join("pcb-maker-test-ledger.json"),
+        )
+        .arg("route-kicad-board")
+        .arg(&board)
+        .arg("fence")
+        .arg(root.join("out"))
+        .arg(&router)
+        .args(["--reference", "none"])
+        .env("PCB_MAKER_CACHE_DIR", root.join("cache"))
+        .env("PCB_ROUTER_NO_WALL_GUARD", "1")
+        .env("PCB_WORK_RATE", "3.15e6,150e6")
+        .env("RAYON_NUM_THREADS", threads.to_string())
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "route-kicad-board ({label}) exited with {:?}:\n{text}",
+        output.status.code()
+    );
+    let bytes = fs::read(root.join("out/fence.kicad_pcb")).unwrap();
+    let repair = text
+        .lines()
+        .find(|line| line.starts_with("open repair:"))
+        .unwrap_or_default()
+        .to_string();
+    let _ = fs::remove_dir_all(&root);
+    (bytes, repair)
+}
+
+/// The same binary on the same input writes the same board, KiCad's
+/// check and the repairs after it included: KiCad names a missing
+/// connection by other items from run to run (`open_witness`), and until
+/// 2026-12-10 a repair accepted or refused its copper by the names.
+#[test]
+fn a_checked_route_writes_the_same_board_again_at_four_threads() {
+    if Command::new("kicad-cli").arg("version").output().is_err() {
+        eprintln!("kicad-cli is not on the PATH: the checked route needs KiCad; skipped");
+        return;
+    }
+    let (first, repair) = checked_route("first", 1);
+    let (again, again_repair) = checked_route("again", 4);
+    eprintln!("{repair}");
+    assert!(
+        first == again,
+        "the routed board differs on the second run (4 threads): `{repair}` and `{again_repair}`"
+    );
+}
