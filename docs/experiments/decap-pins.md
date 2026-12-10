@@ -5,10 +5,10 @@ The trial of 2026-12-09 reported supply pins with a capacitor within 3 mm
 against 82 % on the designer's, 24 % against 59 % on smartknob. This
 package was to find why the tool's capacitors end farther from the pins
 and make the placer cure it. Outcome: the 27 against 82 was a measuring
-difference, the gap that is left is smaller and sits mostly in which IC a
-capacitor goes to, two placer changes were built and neither raised the
-measure, and nothing in the placer changed. `experiments/decoupling/pins.py`
-is the diagnosis script.
+difference, the gap that is left is smaller (22 % against 34 % of the
+supply pins over ten boards; its causes are counted below), two placer
+changes were built and neither raised the measure, and nothing in the
+placer changed. `experiments/decoupling/pins.py` is the diagnosis script.
 
 ## The measure
 
@@ -54,9 +54,9 @@ both sides:
 
 The other six boards have no capacitor the measure counts. Over the six
 trial boards and the first four of this table: 54 of 242 supply pins
-(22 %) on ours, 84 of 246 (34 %) on the designers'. The gap is on the boards whose designer put a capacitor
-at each pin of a fine-pitch IC (smartknob, MIDAS, OpenFC, WLED_Matrix);
-on the others there is none.
+(22 %) on ours, 84 of 246 (34 %) on the designers'. The gap is on the
+boards whose designer put a capacitor at each pin of a fine-pitch IC
+(smartknob, MIDAS, OpenFC, WLED_Matrix); on the others there is none.
 
 ## Where the pins without a capacitor are
 
