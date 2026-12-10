@@ -1038,7 +1038,15 @@ already), at most six placements. Each trial is the
 placement the entry `"outline": {"width", "height", "x", "y"}` gives, with
 the run's own settings and work, so the entry reported
 (`room.fitted_outline.entry`, its size in `room.suggested_outline_mm`)
-places every part when pasted. The rectangle keeps, per axis, the edge
+places every part when pasted. Where held parts lie at the two opposite
+edges of one dimension and not of the other (one within 1 mm of the left
+edge, another of the right one; a part that spans the board is at neither
+alone), that dimension is pinned and the other one alone grows, to the
+areas the aspect's sizes have (`grown_along`): at the outline's aspect one
+of the two edges would move away from its parts. The aspect is kept where
+nothing is held at opposite edges and where both dimensions are pinned
+so. Parts under an `edge` entry pin nothing: they
+are placed at the edge wherever it lies. The rectangle keeps, per axis, the edge
 that has held parts at it where the opposite edge has none, else the left
 and the top one; `x` and `y` are its corner, so held parts keep their
 places in it, and held parts at an edge that moves away are named
@@ -1052,7 +1060,18 @@ is the one on the outline given: the search changes the report alone. It
 costs a placement per size tried, on top of the failed one (one size on
 seven of the nine failing boards tried; kolibri three: 34 x 17 and 36 x
 18 without a place for all, 40 x 20 with, 79 s for the check before and
-188 s with two sizes, at 6 threads). The room's
+188 s with two sizes, at 6 threads). Growing the free dimension alone
+(2026-12-10): kolibri with its USB plug held at the left edge and its
+PMOD at the right one, 32 x 16 mm, got 40 x 20 at the aspect after three
+sizes, with the PMOD 8 mm inside the board; now 32 x 18.5 without a place
+for all and 32 x 20.5 with, both connectors at their edges. OpenFC on
+30.35 x 30.35 with a pad held at the left and one at the right edge:
+37 x 37 before, 30.35 x 45.5 now; 0xCB-1337 on 49.6 x 49.6 with a
+connector held at the top and one at the bottom edge: 56.5 x 56.5
+before, 64.5 x 49.6 now (20 s of placement work each). With nothing held
+at opposite edges the search is the one it was (OpenFC without the two
+entries: 37 x 37; the trial's kolibri project, whose plug alone spans
+the height: 43.5 x 22). The room's
 estimate alone, which the advice gave before 2026-12-09, holds the parts
 on most boards and is the first size tried; where it does not, following
 it crept: kolibri's 32 x 16 mm got 34 x 17, 35 x 17.5, 35.5 x 18 and
