@@ -275,4 +275,60 @@ EVIDENCE
 
 ## Not verified, and left
 
-LEFT
+- **UPduino on the designer's outline still has no place for its two
+  headers**, and the cause is now one test. The level skip brings the
+  placement to the level that counts the copper (it ended two levels
+  short before), and there it puts the headers where the designer has
+  them, along the two long edges (`runs/exp/upduino-right`). The
+  library's `PinHeader_1x24` has a courtyard of 61.97 x 3.54 mm; the
+  outline is 62.0 mm with corners rounded at 0.7 mm and mounting holes
+  3.9 mm from each long edge, so a courtyard that keeps the holes' 0.2
+  mm reaches into the corner arcs by 0.2 mm. KiCad checks copper against
+  the edge, not courtyards (the designer's own header courtyard, 62.0 mm
+  long, crosses the same arcs). The placer keeps a body no edge holds on
+  the board: `Component::edge_margin` goes negative where the copper
+  lies deeper in the body than the edge margin ("the body may then
+  overhang the edge"), but `legal::on_board` honours that only on a
+  board without any constraint or at an odd angle; with constraints the
+  margin is clamped to a touch (`side_margins(..).map(|margin| if margin
+  > 0.0 { margin } else { -1.0e-6 })`), and at KiCad's legality
+  `pads_keep_edge` asks the body inside the outline. Letting a body no
+  edge holds reach its copper's inset less the margin past the edge at
+  the inset level and after (0.42 mm for this header) would seat both
+  headers. Not done here: it changes the legal set of every board whose
+  placement reaches that level, 21 of the night's 109 (none of the short
+  tier), which a handful of runs cannot judge.
+- **The edge of `"edge": "any"`** is the one nearest to where the part
+  settles in a placement without the entry. On UPduino that is a long
+  edge, where the headers must lie, and the right edge the designer uses
+  has a 1 mm notch for the plug, so `flush` to the outline's box cannot
+  hold there (the pads come 0.3 mm from the notch). On nrfmicro it is a
+  long edge, which the board's own pin rows take.
+- **nrfmicro still has parts without a place** (TBDNRF): the frame is no
+  body now and the passives, the regulators and the radio module stand
+  between the rows, but the two-pin footprint in line with the rows
+  (J3), the 4-pin header on `any` (J4) and the module are left in each
+  other's way on a board whose movable bodies with spacing are 105 % of
+  what the room counts as usable.
+- **On an outline the tool sizes, a frame is a body still** (the size
+  comes from the bodies), so nrfmicro from its schematic alone stays on
+  55.5 x 37 mm.
+- **The room's count** ("the front side is N % full") is unchanged: the
+  bodies with 0.5 mm around them over the area less the edge band. A
+  designer's one-sided board reads 68 to 98 % by it (irtoy, Bus Pirate
+  6, UPduino, OtterPill as placed) and over 100 % as a schematic's
+  start for the reasons above; the 70 % at which the tool uses both
+  sides was measured on the benchmark (side-assign.md) and is not
+  re-judged here.
+- **The sides of a part that is most of the board** (Bus Pirate 6's
+  display): see "Tried and removed".
+- Not run: the schematic tier, the designer tier, the expansion tier
+  (route mode on fixed placements: none of the changes is in the
+  router), the held-out boards. The corpus checks say what the tiers
+  would see: over the benchmark's 109 tasks as the layout lowers them
+  (the night's prepared boards with their constraints), no footprint's
+  body, blocking boxes' flag or room changes (`corpus.py --sources`:
+  "0 of 109 boards differ"), and no movable part is longer than its
+  board with the edge margin, so no level is skipped that ran before.
+  A rule area that forbids pads only on its footprint's own side
+  (`hole_rings`) is not in that comparison.
