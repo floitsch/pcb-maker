@@ -5,6 +5,7 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/floitsch/pcb-maker"
 description = "A placer and router for KiCad boards, driven by agents"
+publish = false
 
 [workspace]
 members = [

@@ -17,10 +17,21 @@ name: release
 # It failed from 2026-10-21 on, when pcb-kicad's libc was Linux-only and
 # held every release; no Intel Mac build: GitHub's macos-13 runners are
 # gone and the job queued for hours (2026-10-07).
+#
+# A pushed tag v* makes a release of that name instead (docs/releasing.md):
+# the same three archives, VERSION and SHA256SUMS, the text taken from
+# docs/release-notes/<version>.md, not a pre-release. There every build
+# first checks that the tag is v<Cargo.toml's version> and that the notes
+# exist (scripts/release.sh preflight), all three platforms must build,
+# and the `release` job runs whatever became of the builds: it lists the
+# archives it got and fails, publishing nothing, when one is missing (a
+# build that failed, was cancelled or found no runner). The snapshot is
+# not touched by a tag. "Run workflow" on a tag does the same again.
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -32,9 +43,11 @@ env:
 jobs:
   build:
     name: build (${{ matrix.name }})
+    # A newer push to main cancels an older one's build; a tag's build is
+    # its own group and is never cancelled.
     concurrency:
-      group: release-build-${{ matrix.name }}
-      cancel-in-progress: true
+      group: release-build-${{ matrix.name }}-${{ github.ref }}
+      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,9 +63,13 @@ jobs:
             gate: false
             exe: .exe
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ !matrix.gate }}
+    continue-on-error: ${{ !matrix.gate && !startsWith(github.ref, 'refs/tags/') }}
     steps:
       - uses: actions/checkout@v4
+      - name: The tag is the version and has its notes
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: bash scripts/release.sh preflight "$GITHUB_REF_NAME"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -73,15 +90,22 @@ jobs:
       - name: Package
         shell: bash
         run: bash scripts/release.sh package ${{ matrix.name }} target/release/pcb-maker${{ matrix.exe }} dist
+      - name: The archive's files and links
+        if: matrix.gate
+        run: |
+          tar tzf dist/pcb-maker-${{ matrix.name }}.tar.gz
+          python -I scripts/release_docs.py check dist/pcb-maker-${{ matrix.name }}.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: pcb-maker-${{ matrix.name }}
           path: dist/
           if-no-files-found: error
+          overwrite: true
 
   publish:
     name: update the snapshot release
     needs: build
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     # Never cancelled half way (between the tag's move and the last asset); a newer
     # run's publish waits for it.
@@ -98,3 +122,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh publish dist
+
+  release:
+    name: publish the tagged release
+    needs: build
+    # always(): also when a build failed or was cancelled, so that the
+    # missing archives are named and the run fails instead of ending
+    # quietly with this job skipped.
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-tag-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version and has its notes
+        run: bash scripts/release.sh preflight "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        # With no artifact at all the next step says what is missing.
+        continue-on-error: true
+        with:
+          path: dist
+          merge-multiple: true
+      - name: All three archives were built
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          mkdir -p dist
+          echo "the build jobs: $BUILD_RESULT"
+          bash scripts/release.sh archives dist
+          if [ "$BUILD_RESULT" != success ]; then
+            echo "::error::not published: the build jobs ended as $BUILD_RESULT"
+            exit 1
+          fi
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release.sh publish-tag "$GITHUB_REF_NAME" dist
