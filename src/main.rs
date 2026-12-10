@@ -17,9 +17,19 @@ use std::{env, process::ExitCode};
 /// with the attempt's message).
 static PANIC: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
-/// The commit the binary was built from and the build date (UTC), from
-/// build.rs; "unknown" without git.
-const VERSION: &str = concat!(env!("BUILD_COMMIT"), " ", env!("BUILD_DATE"));
+/// The binary's version as `pcb-maker --version` prints it after the name
+/// and a verdict's `environment.pcb_maker_version` records it: the
+/// release's version (Cargo's), then in brackets the commit the binary was
+/// built from and the build date (UTC), from build.rs; "unknown" without
+/// git.
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("BUILD_COMMIT"),
+    " ",
+    env!("BUILD_DATE"),
+    ")"
+);
 
 /// The system allocator, counting the live heap under the memory profile
 /// (`PCB_ROUTER_MEM_PROFILE`; otherwise one relaxed load an allocation).
@@ -216,7 +226,9 @@ fn print_help() {
     println!(
         "pcb-maker: automatic placement and routing for KiCad boards, judged by KiCad's own ERC and DRC.\n"
     );
-    println!("Version {VERSION} (pcb-maker --version: the commit and the build date).\n");
+    println!(
+        "Version {VERSION} (pcb-maker --version: the version, the commit and the build date).\n"
+    );
     println!("Commands for agents (pcb-maker <command> --help for its arguments and defaults):");
     for (name, line, _) in agent_cli::AGENT_COMMANDS {
         println!("  {name:<24} {line}");

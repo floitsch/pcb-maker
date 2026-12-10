@@ -488,16 +488,20 @@ fn a_change_request_says_what_it_keeps_and_what_it_places_anew() {
 }
 
 #[test]
-fn version_prints_the_commit_and_the_build_date() {
+fn version_prints_the_version_the_commit_and_the_build_date() {
     let output = binary().arg("--version").output().unwrap();
     assert_eq!(code(&output), 0);
     let text = String::from_utf8(output.stdout).unwrap();
+    // `pcb-maker 0.1.0 (<commit> <date>)`.
     let words: Vec<&str> = text.split_whitespace().collect();
-    assert_eq!(words.len(), 3, "{text:?}");
+    assert_eq!(words.len(), 4, "{text:?}");
     assert_eq!(words[0], "pcb-maker");
+    assert_eq!(words[1], env!("CARGO_PKG_VERSION"));
+    let commit = words[2].strip_prefix('(').expect("the commit in brackets");
+    let date = words[3].strip_suffix(')').expect("the date in brackets");
     // The date is YYYY-MM-DD, the commit HEAD's (or "unknown" without git).
     assert!(
-        words[2].len() == 10 && words[2].chars().filter(|c| *c == '-').count() == 2,
+        date.len() == 10 && date.chars().filter(|c| *c == '-').count() == 2,
         "{text:?}"
     );
     let head = Command::new("git")
@@ -508,8 +512,8 @@ fn version_prints_the_commit_and_the_build_date() {
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
     match head {
-        Some(head) => assert_eq!(words[1], head),
-        None => assert_eq!(words[1], "unknown"),
+        Some(head) => assert_eq!(commit, head),
+        None => assert_eq!(commit, "unknown"),
     }
     assert_eq!(code(&binary().arg("-V").output().unwrap()), 0);
 }

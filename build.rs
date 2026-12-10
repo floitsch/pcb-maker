@@ -2,7 +2,7 @@
 
 //! Embeds the commit and the build date for `pcb-maker --version` and the
 //! verdict's `environment` (compile-time variables `BUILD_COMMIT`,
-//! `BUILD_DATE`).
+//! `BUILD_DATE`; the version beside them is Cargo's).
 //! Without git (a source archive) the commit is "unknown". The build is
 //! redone when HEAD moves (a commit, a checkout), not on every edit, so a
 //! binary built from a dirty tree names the commit it started from; the
