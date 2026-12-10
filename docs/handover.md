@@ -559,7 +559,10 @@ CPU pairs reserve for both sides at once and start both inside it
   6 with an empty DRC cache; a shared DRC cache hides it, since the
   second run reads the first's report. `open_witness.rs` now rewrites
   every fresh and cached report to one name per point (pad, then via,
-  then the track of the smallest UUID, written as KiCad writes it).
+  then the track of the smallest UUID, written as KiCad writes it), the
+  points being the closest pair between the two pieces of copper: where
+  two pairs are equally far (two parallel stubs) KiCad takes either
+  (Wonkle, one of its 364 opens).
   Not covered: a zone on a side (KiCad moves the edge's end onto the
   zone when the item it picked touches the fill, so the same open reads
   `Zone` or `Via`/`Track`; MSign's routed board, 7 of 14 checks each
