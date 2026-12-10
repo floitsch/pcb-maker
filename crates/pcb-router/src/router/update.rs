@@ -107,7 +107,7 @@ impl Router {
         // step, removed on 2026-11-04; the gaps stayed where a moved part
         // had been). Its work on the work clock: eight nodes a search
         // expansion.
-        let work = self.mark_pin_rows() + self.mark_pin_field();
+        let work = self.mark_pin_rows();
         self.scratch.expansions += work.div_ceil(8);
         super::note_live_expansions(work.div_ceil(8));
         self.build_hot();

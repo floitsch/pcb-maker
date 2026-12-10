@@ -421,6 +421,9 @@ impl Router {
     ) -> (Vec<NetId>, usize) {
         let conflicts_started = std::time::Instant::now();
         let mut conflicted = Vec::new();
+        // The nets left in conflict or incomplete, with their conflicts'
+        // nodes: whose pads are contested (`mark_pin_field`).
+        let mut contested: Vec<(NetId, Vec<u32>)> = Vec::new();
         for net in order {
             let conflicts = self.conflicts(*net);
             if std::env::var_os("PCB_ROUTER_DEBUG").is_some()
@@ -467,6 +470,7 @@ impl Router {
             }
             let mut tiles_hit: HashSet<(usize, usize)> = HashSet::new();
             let layers = self.board.layer_count;
+            contested.push((*net, conflicts.iter().map(|(_, cell)| *cell).collect()));
             for (layer, cell) in conflicts {
                 self.history[layer][cell as usize] += self.config.history_increment as f32;
                 if layer < layers {
@@ -487,6 +491,11 @@ impl Router {
             }
             conflicted.push(*net);
         }
+        // On the work clock as the pin rows' marks: eight nodes a search
+        // expansion.
+        let work = self.mark_pin_field(&contested).div_ceil(8);
+        self.scratch.expansions += work;
+        super::note_live_expansions(work);
         self.profile.conflicts += conflicts_started.elapsed().as_secs_f64();
         if link_trace() {
             self.trace_links(order, "iteration");

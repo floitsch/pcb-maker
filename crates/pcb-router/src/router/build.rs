@@ -379,14 +379,11 @@ impl Router {
             via_marks: Vec::new(),
             via_cover: Vec::new(),
             pin_field: Vec::new(),
+            pin_field_cells: Vec::new(),
             pin_field_cost: std::env::var("PCB_ROUTER_PIN_FIELD")
                 .ok()
                 .and_then(|value| value.parse().ok())
-                .unwrap_or(config.thermal_guard_cost as f32),
-            pin_field_reach: std::env::var("PCB_ROUTER_PIN_REACH")
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(pin_field::SHORT_LINK * config.via_cost),
+                .unwrap_or(pin_field::PIN_FIELD_COST),
             covered: vec![Vec::new(); layers],
             hot: Vec::new(),
             hot_of: Vec::new(),
@@ -471,7 +468,6 @@ impl Router {
         router.guard = router.thermal_guards();
         router.mark_covered();
         router.mark_via_cells();
-        router.mark_pin_field();
         // The marking's work is in the build's (as before the moves
         // rebuilt it: route mode's work unchanged).
         let pin_row_work = router.mark_pin_rows();
@@ -679,7 +675,7 @@ impl Router {
                 self.via_marks.capacity() + 4 * self.via_cover.capacity(),
                 None,
             ),
-            ("pin field", 4 * self.pin_field.capacity(), None),
+            ("pin field", 8 * self.pin_field.capacity(), None),
             ("pour masks", pour_masks, None),
             ("stamp lists", stamp_lists, None),
             ("branches", branches, None),
@@ -731,7 +727,7 @@ impl Router {
             + bytes(&self.covered)
             + self.via_marks.capacity()
             + 4 * self.via_cover.capacity()
-            + 4 * self.pin_field.capacity();
+            + 8 * self.pin_field.capacity();
         let planes: usize = self
             .nets
             .iter()
@@ -1150,6 +1146,10 @@ impl Router {
             }
         }
         self.via_marks = marks;
+        // The marks are new: the pin field's go with them, and its nodes
+        // (the next iteration's end marks them where the pads now are).
+        self.pin_field_cells.clear();
+        self.pin_field = Vec::new();
         // Read only where bit 0 of `via_marks` is set: none without pours
         // (jiran-ble-lite at 0.05 mm: 55 MB).
         if self.covered.iter().all(Vec::is_empty) {
