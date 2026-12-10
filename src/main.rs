@@ -241,7 +241,10 @@ fn print_help() {
     );
     println!("on the PATH.\n");
     println!("{}\n", agent_cli::EXIT_CODES);
-    println!("Environment (docs/handover.md, \"Switches\", lists every variable):");
+    println!(
+        "Environment (docs/agents/contract.md marks the stable ones; the repository's docs/handover.md,"
+    );
+    println!("\"Switches\", lists every variable):");
     for (name, effect) in ENVIRONMENT_HELP {
         let mut lines = effect.lines();
         println!("  {name:<26} {}", lines.next().unwrap_or(""));
@@ -269,7 +272,7 @@ const ENVIRONMENT_HELP: &[(&str, &str)] = &[
     ),
     (
         "PCB_WORK_RATE",
-        "<expansions/s>[,<placer units/s>]: the work rates pinned, not measured at the\nstart (a verdict's work_rate and placer_work_rate repeat its run).",
+        "<expansions/s>[,<placer units/s>]: other work rates than the reference's\n(3.15e6,150e6, every run's default), for an experiment.",
     ),
     (
         "PCB_ROUTER_SEEDS",

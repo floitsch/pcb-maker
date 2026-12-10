@@ -7,8 +7,9 @@ where things go, and gets back a KiCad 10 project that KiCad's own DRC has
 checked, one `verdict:` line with an exit code, and fab files that are
 released only when KiCad finds no copper error and nothing unconnected.
 
-Written in Rust, MIT. It is a research project: [Results](#results) says
-what works today and what does not.
+Written in Rust, MIT. It is a research project at its first release
+(0.1.0): [Limits](#limits) says which boards work today and which do not,
+[Results](#results) has the measurements behind it.
 
 <p align="center">
   <img src="docs/images/routing-interf-u.gif" alt="Negotiated-congestion routing of the KiCad Interf-U demo board" width="720">
@@ -61,8 +62,11 @@ what works today and what does not.
   decoupling capacitors ended from its supply pins, and which ICs got
   none.
 - **On request.** Differential pairs (`"diff_pairs": true` in the router
-  config), pours, net classes, vias in pads, blind vias, parts on the back
-  ([docs/agents/routing.md](docs/agents/routing.md)).
+  config), pours, net classes, vias in pads, blind vias
+  ([docs/agents/routing.md](docs/agents/routing.md)). Parts go on the
+  back where `constraints.json` puts them, and by themselves where the
+  front is over-full (`front` entries keep them there:
+  [docs/constraints.md](docs/constraints.md#allow-additional-parts-on-the-back)).
 - **Change requests.** `--reuse-routes <previous board>` continues a
   finished board after a change: the outline, the untouched parts and
   the copper of untouched nets stay, and every part that moved is named
@@ -77,9 +81,9 @@ what works today and what does not.
 ## Results
 
 The first bullet, the table below it and the "Placement is the larger
-gap" limit are written by the nightly run on main
-([docs/benchmarks.md](docs/benchmarks.md)); the rest of this section
-carries the date it was measured.
+gap" bullet of [Limits](#limits) are written by the nightly run on main
+([docs/benchmarks.md](docs/benchmarks.md)); everything else here and in
+Limits carries the date it was measured.
 
 - **Boards harvested from GitHub** (109 finished open-source KiCad
   designs, 2 to 8 copper layers, 51 with four or more; [the
@@ -110,22 +114,29 @@ carries the date it was measured.
 | Layout from stacked parts and constraints, 1500 s of work (v59, nightly 2026-12-10, main 8ded3bf) | 109 | 75 clean (strict rule 5; 74 per type), 1088 connections open in all (1088 on the 108 boards with a result in v58 too, which left 1103 there), no row cut or killed |
 | Routing the designer's placement at the layout's routing budget, 813 s of work (matched designer tier, nightly 2026-12-10) | 109 | 74 clean (strict rule 5; 73 per type), 242 open on the 100 target boards, against 463 of the v59 layout there |
 
-Against other open-source autorouters (measured 2026-10-15 to 23, not
-rerun since): on the same 109 placements pcb-maker passed 51 boards
-against Freerouting's 3 and KiCadRoutingTools' 7, with Freerouting at a
-median 1.31 times our CPU seconds per board
+Against other open-source autorouters (measured 2026-10-15 to 23 with
+the binary of that time, not rerun since; routing only, on the designers'
+placements of the same 109 boards, both sides judged by KiCad's DRC under
+the same rules): pcb-maker passed 51 boards against 3 for Freerouting
+2.2.4 and 7 for KiCadRoutingTools. Speed, from the same runs: Freerouting
+was given our wall-clock time per board, and on the 74 boards both
+finished it used a median 1.31 times our CPU seconds; in the cold routes
+of 2026-10-15 (1500 s each, 67 boards both finished) pcb-maker used 0.65
+times Freerouting's CPU seconds
 ([details](docs/benchmarks.md#head-to-heads-against-freerouting-and-kicadroutingtools-2026-10-15-to-23)).
+No other speed comparison has been measured.
 
 **Strict** means: KiCad reports no unconnected item, and no DRC error
 that the designer's own board (its copper stripped) does not have at the
 same place. "Open" counts KiCad's unconnected items.
 
-### Three agent trials on outside boards
+### Agent trials on outside boards
 
-From 2026-11-28 to 2026-11-30 a fresh agent each day, with the binary of
-that day and the docs, took one public board, none of them in the benchmark,
-through the documented flow. In all three an independent `kicad-cli` run
-agreed with every count the tool reported.
+Fresh agents, with the binary of the day and the docs, took public boards
+that are not in the benchmark through the documented flow, from the
+schematic. In every trial an independent `kicad-cli` run agreed with the
+counts the tool reported, and the fab gate released no board with an open
+connection or a copper error.
 
 | Board | Trial | What the agent got |
 | --- | --- | --- |
@@ -133,18 +144,56 @@ agreed with every count the tool reported.
 | [antmicro/hdmi-mipi-bridge](https://github.com/antmicro/hdmi-mipi-bridge): 4 layers, two 0.65 mm BGA-64 | 2026-11-29 | From the schematic to a released board with 0 unconnected and 0 DRC errors in 13 minutes, on defaults, first try. 2460 mm of track against the designer's 1545 mm; 28 % of the capacitors within 3 mm of a supply pin against 72 %; differential pairs routed as single nets. |
 | [machdyne/eis](https://github.com/machdyne/eis): 4 layers, BGA-121, RP2040, 12 differential pairs | 2026-11-30 | Defaults left 1 unconnected; the seed the verdict named completed it. 3570 mm of track against 2362 mm; capacitors a median 6.0 mm from their rail pin against 3.7 mm; with `diff_pairs` on, 40 % of the pair track runs beside its partner against the designer's 85 %. |
 
-What the trial agents named as working: the constraints template and the
-place check as a quick answer, the one-line verdict with its exit code,
-the fab gate's refusals and releases, and the advice of the missing
-footprint message and of the seed line.
 
-### Known limits
+The trial of 2026-12-09 (binary df859d9, seven boards of 49 to 359 parts
+on 2 to 6 layers, defaults throughout): **2 of 7 complete on the first
+run, 5 of 7 after following the tool's own advice** (three imports needed
+`--footprints-from` the designer's board because KiCad 10's libraries
+renamed pads; two layouts needed the placement seed the verdict named),
+one of the five only on an outline 1.87 times the designer's area. The
+two that stayed incomplete: tracks through custom-shaped pads (the pad
+shape is read since f466cb3; the board was not laid out again) and a
+board whose outline is drawn by a module footprint (since 98fc57f3 it
+imports and passes the place check on the designer's outline, rerun
+2026-12-10; its layout was not rerun). No crash, no hang. On the boards
+that completed the track length was 0.98 to 1.23 times the designer's
+and the vias 0.36 to 1.09 times.
+
+What the trial agents named as working: the import (seconds, a clear
+list of what is missing), the place check as a quick answer, the one-line
+verdict with its exit code, KiCad as the judge, the fab gate's refusals
+and releases, and the ready-to-run seed command.
+
+## Limits
+
+Read this before you rely on a board. The counts are of the nightly of
+2026-12-10 (109 harvested boards, each placed from stacked parts and
+routed on defaults within 1500 s of work, judged by KiCad's DRC) unless
+another date is given. The tool is developed against these 109 boards:
+they are not held out, and outside boards do worse (the trials above).
+
+**What works.** Boards of up to about 200 parts on two or four layers
+with little fine pitch: 56 of the 62 boards of up to 200 footprints come
+out complete and clean. By layers: 45 of 58 two-layer boards, 26 of 39
+four-layer boards. Above that the rate falls: 13 of 33 boards of 201 to
+400 footprints, 6 of 14 above 400, 4 of 12 boards with six or eight
+layers, 3 of the 10 boards with more than 300 fine pads (pads 0.3 mm
+wide or narrower). A complete board is one KiCad finds nothing wrong
+with; it is not a board a designer would sign off without review (see
+"Quality" below).
+
+**What does not work, or is not there.**
 
 - **Dense boards stay incomplete.** Boards with fine-pitch QFNs or BGAs
   and little room (pico-ice above; in the nightly the boards that leave
-  more than 20 connections open, counted in the first bullet of this
-  section) do not finish. An incomplete board comes back with its open
-  connections named, and the fab gate refuses it.
+  more than 20 connections open, counted in the first bullet of
+  [Results](#results)) do not finish. An incomplete board comes back
+  with its open connections named, and the fab gate refuses it.
+- **BGAs beyond the ones shown.** The outside boards with a BGA that
+  completed have two BGA-64 at 0.65 mm and one BGA-121, on four layers
+  (the trials above). BGA escape has not been measured apart from the
+  rest of a board, and nothing here shows a larger or finer array
+  escaping: expect open connections there.
 - **Dense two-sided boards from a schematic are not yet laid out
   complete.** In the trial of 2026-12-03 (cynthion-hardware: 348 parts,
   253 of them on the back of the designer's 56 x 56 mm six-layer board)
@@ -159,20 +208,82 @@ footprint message and of the seed line.
   (nightly 2026-12-10). The worst boards: Batch_1 136 open against 2 on
   the designer's placement, OpenESC-30x30 4in1 84 against 15, glasgow
   revC3 53 against 18.
+- **The designer's board size is often not reached.** The outline the
+  tool sizes from the parts is larger than a dense designer's board, and
+  on the designer's own outline parts may find no place (the trial of
+  2026-12-09: one board completed only on 1.87 times the designer's
+  area). The place check says so in seconds and names an outline on
+  which every part found a place.
+- **Panels and repeated circuits.** A panel of copies of one circuit is
+  placed copy by copy, and a file with several different boards needs to
+  be told which part belongs to which board where the parts do not say
+  ([docs/agents/panels.md](docs/agents/panels.md)). On the 18 boards of
+  the nightly where the tool finds copies of a circuit or an outline in
+  several pieces, 7 come out complete (1 of the 9 with copies), and one
+  has no result at all (its two boards' parts cannot be told apart). The
+  tool makes no panel: no tabs, no mouse bites, no V-cuts.
+- **High-speed and RF.** No impedance control, no return-path or
+  crosstalk check, no RF structures (antenna feeds, coplanar lines,
+  via fences). Length and skew constraints of the project's custom rules
+  get meanders and are reported per net (`lengths` in the verdict), but
+  no completed length-matched bus has been measured against a designer's
+  board. Treat such a board as unsupported.
 - **Differential pairs** are off by default in a layout, and when asked
   for they couple only where the pads lie side by side: expect a part of
-  the pairs coupled, and on a dense board fewer connections.
+  the pairs coupled (40 % of the pair track beside its partner against
+  the designer's 85 % on the one board measured, 2026-11-30), and on a
+  dense board fewer connections.
+- **Rules the router does not keep.** Custom rules it does not model
+  (creepage, rules on areas, conditions it cannot parse) are listed in
+  the verdict and in `board-router.json`; KiCad's DRC still checks the
+  result against them, so a violation shows as an incomplete verdict,
+  not as a silent pass.
+
+**Quality of a complete board** (it passes KiCad; a reviewer would still
+object):
+
 - **Decoupling** capacitors end farther from their supply pins than a
-  designer puts them (the trials above; tens of millimetres on some
-  boards of the nightly). The verdict reports the distances; a `near`
-  entry holds one capacitor at one pin.
-- **Track length** was 1.5 to 1.6 times the designer's on the two trial
-  boards that completed (on the harvested boards a median 0.96 times).
-- **What is not checked:** signal integrity, current capacity, thermal
-  behaviour, and whether a mechanically legal board is a sensible one.
-  ERC errors are counted but do not block a release. Review the board.
-- Linux and macOS; KiCad 10. Windows builds and passes its tests, but no
-  run with KiCad has been checked there ([Windows](#windows)).
+  designer puts them (27 % of the supply pins with a capacitor within
+  3 mm against the designer's 82 % on one board of the trial of
+  2026-12-09; tens of millimetres on some boards of the nightly). The
+  verdict reports the distances; a `near` entry holds one capacitor at
+  one pin.
+- **Power copper.** Since 2026-12-09 supply nets and nets on a power
+  path are widened and a two-layer board gets ground pours; before, the
+  trial of that day found a 24 V supply on 0.127 to 0.25 mm tracks where
+  the designer has 2.75 to 4 mm. A designer's wide pours for a switch
+  node or a motor phase are not reproduced, and the widening has not
+  been judged on outside boards yet. Give power nets a net class with
+  the width they need.
+- **Parts on the back.** Where the front is over-full, surface-mount
+  parts go to the back by themselves (29 of 49 parts on one trial board
+  whose designer has 3 there). The verdict says so and prints the
+  `front` entries that undo it.
+- **Track length and vias** are near the designers' on the harvested
+  boards (medians in the first bullet of [Results](#results)) and were
+  up to 1.6 times the designer's length on the outside boards of the
+  trials.
+
+**What is not checked:** signal integrity, current capacity, thermal
+behaviour, manufacturability beyond KiCad's DRC, and whether a
+mechanically legal board is a sensible one. ERC errors are counted but
+do not block a release. Review the board before you order it.
+
+**Platforms.** Developed and measured on Linux x86_64 with KiCad 10.0.8;
+KiCad 10 is required (older `kicad-cli` is refused). The macOS (Apple
+silicon) binary is built by CI on every push, and no test runs on macOS
+in CI. The Windows binary is built and its tests that need no KiCad run
+in CI on every push; nothing that launches `kicad-cli` or KiCad's Python
+has been run on Windows, by a test or by hand: no DRC, no import of a
+schematic, no layout, no fab release ([Windows](#windows)). Without
+KiCad's check no run is ever `complete`, so on Windows the tool is
+unverified end to end.
+
+**Speed.** A layout takes up to its work budget (1500 s of work by
+default: about 25 minutes of one core of the reference machine, less
+wall clock with more threads); small boards finish in a minute or two.
+The only comparisons with other tools are the dated ones in
+[Results](#results).
 
 ## Install
 
@@ -194,7 +305,7 @@ curl -LO https://github.com/floitsch/pcb-maker/releases/download/snapshot/pcb-ma
 curl -LO https://github.com/floitsch/pcb-maker/releases/download/snapshot/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 tar xzf pcb-maker-linux-x86_64.tar.gz
-pcb-maker-linux-x86_64/pcb-maker --version   # pcb-maker <commit> <build date>
+pcb-maker-linux-x86_64/pcb-maker --version   # pcb-maker 0.1.0 (<commit> <build date>)
 ```
 
 Or from source, any commit:

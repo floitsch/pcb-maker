@@ -198,6 +198,7 @@ Detail for every step: [troubleshooting.md](agents/troubleshooting.md).
 | [agents/repairs.md](agents/repairs.md) | Verified repairs on a routed board: `repair-kicad-opens`, `repair-kicad-necks`, `repair-kicad-via-short`, `repair-kicad-dangling`, `shorten-kicad-pad-path`, `add-kicad-parallel-feed`. |
 | [agents/check-and-fab.md](agents/check-and-fab.md) | `drc-kicad-board`, `fab-kicad-board` and its gate, `export-kicad-fab`, `score-kicad-board`. |
 | [agents/machine.md](agents/machine.md) | The memory ledger (why a run waits), KiCad's DRC cache. |
+| [agents/contract.md](agents/contract.md) | Which commands, flags, environment variables and JSON fields are stable, experimental or internal in this release. |
 | [agents/other-commands.md](agents/other-commands.md) | `swap-kicad-pins`, `strip-kicad-tracks`, `strip-kicad-copper`, the placement diagnostics. `repair-kicad-silkscreen` is in [troubleshooting.md](agents/troubleshooting.md). |
 
 Measured results: [benchmarks.md](benchmarks.md) and
