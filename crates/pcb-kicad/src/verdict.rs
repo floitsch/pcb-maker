@@ -57,7 +57,8 @@ pub use footprint_clearance::{KiCadFootprintClearance, KiCadFootprintClearancePa
 pub use invalid_padstack::KiCadInvalidPadstack;
 pub use parity::{
     KiCadFootprintFilterMismatch, KiCadMissingSchematicFootprint, KiCadMissingSchematicPad,
-    KiCadSchematicNetMismatch, KiCadSchematicPinConnection, KiCadSchematicPinEvidence,
+    KiCadRenamedNet, KiCadSchematicNetMismatch, KiCadSchematicPinConnection,
+    KiCadSchematicPinEvidence,
 };
 pub use retry::{KiCadFixedPadFinding, KiCadFixedPadItem, KiCadRetryGuidance};
 pub use via_cost::KiCadViaCostRetry;
@@ -195,6 +196,10 @@ pub struct DrcTally {
     pub missing_schematic_footprints: Vec<KiCadMissingSchematicFootprint>,
     pub missing_schematic_pads: Vec<KiCadMissingSchematicPad>,
     pub schematic_net_mismatches: Vec<KiCadSchematicNetMismatch>,
+    /// Automatic nets the board carries under an older KiCad's generated
+    /// name, over the same pads as the schematic's (`parity/renamed.rs`):
+    /// taken out of `schematic_net_mismatches`, they do not count.
+    pub renamed_nets: Vec<KiCadRenamedNet>,
     pub footprint_filter_mismatches: Vec<KiCadFootprintFilterMismatch>,
 }
 
@@ -3121,6 +3126,10 @@ pub struct KiCadVerdict {
     pub missing_schematic_pads: Vec<KiCadMissingSchematicPad>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub schematic_net_mismatches: Vec<KiCadSchematicNetMismatch>,
+    /// The board's automatic nets that differ from the schematic's in
+    /// their generated name alone (the same pads): not a difference.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renamed_automatic_nets: Vec<KiCadRenamedNet>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub footprint_filter_mismatches: Vec<KiCadFootprintFilterMismatch>,
     /// Clearance violations the router's own exact check found.
@@ -6935,6 +6944,11 @@ pub(crate) fn judge_at(
             .as_ref()
             .map(|native| native.schematic_net_mismatches.clone())
             .unwrap_or_default(),
+        renamed_automatic_nets: facts
+            .native
+            .as_ref()
+            .map(|native| native.renamed_nets.clone())
+            .unwrap_or_default(),
         footprint_filter_mismatches: facts
             .native
             .as_ref()
@@ -7173,6 +7187,7 @@ pub fn route_facts(
             && let Some(native) = &mut facts.native
         {
             native.footprint_filter_mismatches = parity::footprint_filter_matches(report, &board);
+            parity::set_aside_renamed_nets(native, &board);
             facts.class_clearance_warnings = class_clearance::collect(&board, report);
             facts.via_in_pad_retries = Some(via_in_pad::grouped_retries(
                 &board,

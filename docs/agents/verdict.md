@@ -319,6 +319,18 @@ Use `erc.json` to inspect the schematic finding. The summary's
 verification cache match for such a check. Board-only verification leaves
 it false and applies the existing completion policy.
 
+**A board from KiCad 6 or 7 with automatic net names.** Those versions
+named a net without a label after a pad (`Net-(C3-Pad1)`); KiCad 8 and
+later name it after a pin (`Net-(U3-BST)`), so KiCad's parity check
+reports every pad of such a net as a `net_conflict` on a board that
+joins exactly the schematic's pads. The verdict compares these nets by
+their pads: a board net and a schematic net that both carry a generated
+name and join the same pads are one net, listed in
+`renamed_automatic_nets` and not counted. A pad in another net, a net
+split or joined, and a written name that differs (`VBUS` against `+5V`)
+are differences and make the result `incomplete` as before
+([verdict-fields.md](verdict-fields.md)).
+
 The other commands exit 0 when done, 1 when their result is incomplete
 (`repair-kicad-silkscreen` with findings left, `import-kicad-netlist` with
 footprints missing or with symbol pins on named nets that their footprint

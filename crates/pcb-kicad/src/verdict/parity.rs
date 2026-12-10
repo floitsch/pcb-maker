@@ -6,9 +6,12 @@ use super::*;
 
 mod footprint_filters;
 mod netlist;
+mod renamed;
 pub use footprint_filters::KiCadFootprintFilterMismatch;
 pub(super) use footprint_filters::matches_on_board as footprint_filter_matches;
 pub(super) use netlist::note_schematic_pins;
+pub use renamed::KiCadRenamedNet;
+pub(super) use renamed::set_aside as set_aside_renamed_nets;
 
 /// A schematic component for which KiCad found no PCB footprint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -379,8 +382,14 @@ pub(super) fn actions(native: &DrcTally, drc: &str) -> Vec<String> {
             brief(&labels, 3)
         ));
     }
+    actions.extend(renamed::action(&native.renamed_nets));
     let described = native.missing_schematic_footprints.len()
         + native.missing_schematic_pads.len()
+        + native
+            .renamed_nets
+            .iter()
+            .map(|net| net.pads)
+            .sum::<usize>()
         + native
             .schematic_net_mismatches
             .iter()
