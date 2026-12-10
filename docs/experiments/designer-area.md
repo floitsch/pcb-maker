@@ -8,8 +8,10 @@ run, the place check often fails outright, and the tool calls boards
 where the area goes and changed what the measurement showed to be wrong
 in the model of what a footprint denies to others.
 
-Scripts: `experiments/designer-area/` (`census.sh`, `table.py`, `gaps.py`,
-`corpus.py`, `bomscan.py`, `pc.sh`, `lay.sh`, `sum.py`, `q.sh`). Outputs:
+Scripts: `experiments/designer-area/` (`census.sh`, `table.py`,
+`table2.py`, `gaps.py`, `corpus.py`, `sides.py`, `bomscan.py`, `pc.sh`,
+`lay.sh`, `short.sh`, `sum.py`, `evidence.py`, `layouts.py`,
+`shortsum.py`, `q.sh`). Outputs:
 `build/scratch/designer-area` (`area/` the census with main's model,
 `area2/` with this branch's, `runs/<binary>/` the place checks and
 layouts, `corpus/` the census over the benchmark's 109 designer boards
@@ -81,10 +83,12 @@ start, per board (mm2 and share of the outline):
 | openfc | 129 % | Card1, 16.7 x 15.8 mm, 21 %, held, on the back | 363 mm2, 30 % | 0 mm2, 0 % | 45 %, 65 % |
 
 (RP2350 Duel's board is unfinished, its parts parked outside the
-outline. xESC2's and OpenFC's fuller side is the back.)
+outline. xESC2's and OpenFC's fuller side is the back. nrfmicro's 701 %
+is the frame as a held body: it leaves 27 mm2 usable.)
 
-So the model of a part is wrong in one place and the start from a
-schematic lacks three decisions the designer made:
+So the model of a part is wrong in one place, the start from a schematic
+lacks two decisions the designer made, and the count has the spacing in
+it:
 
 1. **A footprint that frames the board is taken as a body** (nrfmicro:
    `pro_micro`, the board's own two pin rows, 482 of 549 mm2). Fixed
@@ -109,9 +113,9 @@ schematic lacks three decisions the designer made:
 
 What is left of "the designer's board is over 100 %" once the frame, the
 sides and the overhangs are as the designer has them is the column
-"room.utilization as placed": 56 to 98 %, over the tool's 70 % on
-UPduino (80 %) and OtterPill (98 %, its 48-pin QFN at 45 degrees, which
-the model counts by its bounding box).
+"room.utilization as placed": 62 to 98 % on the dense boards, over the
+tool's 70 % on UPduino (80 %) and OtterPill (98 %, its 48-pin QFN at 45
+degrees, which the model counts by its bounding box).
 
 Not found: silkscreen or fabrication outlines counted as body (the body
 is the courtyard and the pads), through-hole parts blocking both sides
@@ -147,7 +151,7 @@ the IC's).
 `legality-kicad-board` on the same boards says the same from the
 levels' side: the designers' placements of Bus Pirate 6 and diyBMS are
 legal in full only at the last level (0 of 212 and 0 of 79 parts
-illegal there; 96 and 54 at the level before, courtyards a clearance
+illegal there; 89 and 54 at the level before, courtyards a clearance
 apart), irtoy 4 of 32, xESC2 11 of 105, OtterPill 5 of 37, nrfmicro 3
 of 20.
 
@@ -161,9 +165,9 @@ An outline the tool sizes (`"outline": {}`) is `area_factor` times the
 bodies' area with spacing: 2 on two layers and 1.5 on more, the medians
 of 616 open-source boards (1.9 and 1.4; docs/constraints.md). The
 trial's boards are denser than the median board: the same quotient on
-the designers' outlines is 0.48 (nrfmicro, the frame counted), 0.75
-(OtterPill), 0.73 (xESC2), 0.81 (Bus Pirate 6), 0.84 (irtoy), 0.85
-(UPduino), 1.22 (diyBMS). The ratio of the two is the trial's "1.6 to
+the designers' outlines (less the edge band) is 0.48 (nrfmicro, the
+frame counted), 0.75 (OtterPill), 0.73 (xESC2), 0.81 (Bus Pirate 6),
+0.84 (irtoy), 0.85 (UPduino), 1.22 (diyBMS). The ratio of the two is the trial's "1.6 to
 3.4 times the designer's area" board by board (diyBMS 2 / 1.22 = 1.6,
 irtoy 2 / 0.84 = 2.4 against 2.2 measured, OtterPill 2.7 against 2.5,
 xESC2 2.1 against 2.0, Bus Pirate 6 1.9 against 1.8): the gap on the
@@ -179,14 +183,19 @@ the README's limit and not a matter of the spacing model:
   (4 with every part held on the front); Bus Pirate 6 49 open; nrfmicro
   and UPduino fail the place check.
 - OtterPill from its schematic with `"outline": {"area_factor": F}`
-  (this branch, 2 threads): F = 1.25, 42 x 28 mm, 1.55 times the
+  (an earlier commit of this branch, 2 threads): F = 1.25, 42 x 28 mm, 1.55 times the
   designer's area: complete (673 s); F = 1.5, 46 x 30.5 mm: complete
   (422 s); the tool's own 2: complete in the trial. At F = 1 the default
   aspect gives 37.5 x 25 mm, shorter than the board's 39.1 mm headers,
   and they have no place. On each of them the tool sends 34 of 43 parts
   to the back: an outline below the tool's own is over the room's 70 %
   on one side.
-SHRINK
+- OtterPill with `"outline": {"shrink": true}` (the tool's own search
+  for the smallest board a quick route completes, docs/constraints.md):
+  the probes route at 2 and at 1.6 times the parts' area and leave 5
+  open at 1.28; the layout is complete on 47.5 x 31.5 mm on one side
+  (302 s, 81 vias, 1207 mm): 2.0 times the designer's area for the
+  default's 2.5.
 
 So the spacing the levels start from (0.5 mm, with halos) is what the
 router is given where the board has the room, the levels give it up
@@ -205,9 +214,9 @@ contract.
    (`solid_pin_rows`). Not where its pads are all drilled, that box
    covers at least half of the outline's box and leaves less area
    beside it than the bodies of the other footprints on its side take:
-   then the rows are the board's own
-   or the carrier its parts stand in, they block with their pads and
-   holes, parts with holes may stand between them (no courtyard says
+   then the rows are the board's own or the carrier its parts stand in,
+   they block with their pads and holes, parts with holes may stand
+   between them (no courtyard says
    otherwise: KiCad has no `pth_inside_courtyard` to report), and they
    have no courtless body that keeps other courtless parts out. nrfmicro:
    `pro_micro` 482 mm2 on a board of 549, the other front parts' bodies
@@ -232,9 +241,10 @@ contract.
    (`pcb-placer/src/lib.rs::misfit`, in `walk_levels` and
    `first_fitting_level`), as a level is whose bodies need more area
    than a side has. The margin is the level's: the edge margin, less the
-   copper's inset from the level on that lets bodies near the edge, none
-   at KiCad's legality; parts held at an edge or reaching over one are
-   left out. The room's limit ("J2 is 3.5 x 62.0 mm") and the outline
+   copper's inset from the level on that lets bodies near the edge (a
+   touch at least on a board with constraints, as the outline test
+   asks), none at KiCad's legality; parts held at an edge or reaching
+   over one are left out. The room's limit ("J2 is 3.5 x 62.0 mm") and the outline
    the tool sizes keep the full margin around the longest part, as
    before.
 
@@ -279,10 +289,11 @@ All runs at 2 threads, at most four side by side, on a machine at a load
 of 50, `PCB_MAKER_LEDGER_SHORT=1` and a cold cache each; main is
 802f5702 (`bin/pcb-maker-main`), this branch 62aae58e
 (`bin/pcb-maker-fin`; later commits change comments and documents).
-The place checks of nrfmicro, UPduino, irtoy, OtterPill and xESC2 ran on
-c0fadd2e, which differs from it in the room's limit alone (reverted in
-62aae58e: it enters the sizes a failing check tries and an outline the
-tool sizes, not a placement on a given outline).
+Five place checks (irtoy C, OtterPill C, xESC2 C, UPduino A and C) ran
+on c0fadd2e, which differs from it in the room's limit alone (reverted
+in 62aae58e: it enters the sizes a failing check tries and an outline
+the tool sizes, not a placement on a given outline), and nrfmicro A on
+6108a1be, before the frame rule asked for drilled pads (nrfmicro's are).
 Wall seconds depend on the load.
 
 ### The place check on the designer's outline
@@ -291,19 +302,52 @@ Wall seconds depend on the load.
 designer's board with the unedited constraints template, path C the
 schematic imported on the designer's outline.
 
-PLACETABLE
+| Board, path | main | this branch | Placed board |
+| --- | --- | --- | --- |
+| nrfmicro A | exit 1, 5 without a place (J1, J3, J4, U1, U4), 18 of 25 on the back (16 by the tool), 465 s | exit 1, 3 without a place (J1, J4, U4), 2 constraints missed, 2 of 25 on the back, 1266 s | differs |
+| nrfmicro C | exit 1, 9 without a place (J1, J2, J3, J4, Q1, Q2, U1, U4, X1), 14 of 24 on the back (14 by the tool), 212 s | exit 1, 4 without a place (J3, J4, U1, U4), 1 constraints missed, 0 of 24 on the back, 640 s | differs |
+| irtoy A | exit 1, 1 constraints missed, 17 of 35 on the back (17 by the tool), 207 s | exit 1, 1 constraints missed, 17 of 35 on the back (17 by the tool), 122 s | identical |
+| irtoy C | pass, 25 of 35 on the back (25 by the tool), 329 s | pass, 25 of 35 on the back (25 by the tool), 219 s | identical |
+| OtterPill A | pass, 25 of 45 on the back (22 by the tool), 159 s | pass, 25 of 45 on the back (22 by the tool), 135 s | identical |
+| OtterPill C | pass, 34 of 43 on the back (34 by the tool), 446 s | pass, 34 of 43 on the back (34 by the tool), 240 s | identical |
+| diyBMS A | pass, 1 of 113 on the back, 100 s | pass, 1 of 113 on the back, 52 s | identical |
+| diyBMS C | pass, 0 of 95 on the back, 185 s | pass, 0 of 95 on the back, 70 s | identical |
+| UPduino A | exit 1, 1 without a place (J1), 42 of 113 on the back, 1188 s | exit 1, 1 without a place (J1), 42 of 113 on the back, 1201 s | identical |
+| UPduino C | exit 1, 5 without a place (H1, H3, J2, J3, U3), 77 of 111 on the back (77 by the tool), 1963 s | exit 1, 5 without a place (H1, H3, J1, J2, J3), 77 of 111 on the back (77 by the tool), 1320 s | differs |
+| xESC2 A | exit 1, 7 constraints missed, 66 of 114 on the back, 224 s | exit 1, 7 constraints missed, 66 of 114 on the back, 100 s | identical |
+| xESC2 C | pass, 74 of 114 on the back (74 by the tool), 640 s | pass, 74 of 114 on the back (74 by the tool), 311 s | identical |
+| Bus Pirate 6 A | exit 1, 45 constraints missed, 5 of 227 on the back, 261 s | exit 1, 45 constraints missed, 5 of 227 on the back, 86 s | identical |
+| Bus Pirate 6 C | pass, 206 of 227 on the back (206 by the tool), 1021 s | pass, 206 of 227 on the back (206 by the tool), 429 s | identical |
+| RP2350 Duel A | pass, 0 of 45 on the back, 85 s | pass, 0 of 45 on the back, 27 s | differs |
+| kolibri (trial 5) | exit 1, 4 without a place (D2, PMOD1, U1, U3), 63 of 69 on the back (63 by the tool), 253 s | exit 1, 4 without a place (D2, PMOD1, U1, U3), 63 of 69 on the back (63 by the tool), 213 s | identical |
 
-The misses of path A's template `near` entries and the locked connector
-with a flush `edge` entry (UPduino A) are the trial's findings 1 and 7,
-another package's. Where the lowering did not change the placement is
-the same file: irtoy C, OtterPill C and xESC2 C were placed with both
-binaries and the placed boards are byte-identical; the rows "not run"
-are by that argument (the corpus check below covers the benchmark, not
-these).
+"Passes" went from 8 of 15 to 8 of 15; parts without a place from 20 to
+13 over the four checks that fail for them (nrfmicro A 5 to 3, C 9 to
+4; UPduino A 1 and C 5 unchanged); parts the tool sends to the back on
+nrfmicro from 16 and 14 to none (the frame's holes count as the back's,
+and its front is 105 % by the room for 200 %). The misses of path A's
+template `near` entries and the locked connector with a flush `edge`
+entry (UPduino A) are the trial's findings 1 and 7, another package's.
+Where the lowering did not change, the placed board is the same file
+(the last column: 11 of 15, and trial 5's kolibri, which still has four
+parts without a place); it differs on nrfmicro (the frame), UPduino C
+(the level) and RP2350 Duel (the rule area).
 
 ### Layouts
 
-LAYOUTS
+`layout-kicad-board` (`lay.sh`) on the three smallest boards whose place
+check passes on the designer's outline:
+
+| Board, path | main | this branch |
+| --- | --- | --- |
+| RP2350 Duel A (45 parts) | incomplete, 3 unconnected, `items_not_allowed` 9 (parts in the radio module's rule area), 53 vias, 1162 mm, 701 s | 0 unconnected, no `items_not_allowed`, 62 vias, 904 mm, 256 s; incomplete for the input's own parity findings (the designer's unfinished board: SW3's two pads without a net) and one `copper_edge_clearance`: a pad of J2, held at the left edge, 0.4993 mm from a corner arc where the project asks 0.5 |
+| irtoy C (35 parts) | the placed board is the same file | complete, 24/24, 2 vias, 237 mm, 25 of 35 parts on the back, 208 s (the trial's result) |
+| OtterPill C (43 parts) | the placed board is the same file | incomplete, 12 unconnected, 75 vias, 1019 mm, 34 of 43 parts on the back, 812 s (the trial's result: the designer's area does not route) |
+
+On Duel the placed board of main has 103 `items_not_allowed` by
+`drc-kicad-board` (85 in the radio module's `RF KEEPOUT`, 18 in J2's
+own rule area), this branch's 16, all in J2's own rule area (its own
+pads).
 
 ### The benchmark
 
@@ -319,11 +363,34 @@ LAYOUTS
   `router.json` and `layout.json`; not through run.py, whose memory
   ledger had 20 runs of other packages reserved and 8 waiting):
 
-SHORTTABLE
+| Board | main: verdict, open, new errors, vias, mm | this branch: verdict, open, new errors, vias, mm | Routed board |
+| --- | --- | --- | --- |
+| 0xCB-dev__0xCB-1337__1337-v4.0 | complete, 0, 0, 65, 1435 | complete, 0, 0, 65, 1435 | identical |
+| CDFER__Business-Cards__USB_Cable_Tester__PCB | complete, 0, 0, 85, 1885 | complete, 0, 0, 85, 1885 | identical |
+| CDFER__Business-Cards__USB_Keypad | incomplete, 0, 6, 155, 1974 | incomplete, 0, 6, 155, 1974 | identical |
+| CDFER__Business-Cards__WLED_Matrix | incomplete, 3, 3, 139, 2660 | incomplete, 3, 3, 139, 2660 | identical |
+| CRImier__MyKiCad__framework_mobo_lefthalf | incomplete, 0, 6, 105, 1329 | incomplete, 0, 6, 105, 1329 | identical |
+| ISSUIUC__ISS-PCB__MIDAS-MK1.1__MIDAS-MK1.1-revA | complete, 0, 0, 277, 4107 | complete, 0, 0, 277, 4107 | identical |
+| OpenDrone-hw__OpenFC-Lite__OpenFC | complete, 0, 0, 174, 1477 | complete, 0, 0, 174, 1477 | identical |
+| Seeed-Studio__OSHW-reCamera-Series__reCamera_S101_v1.1 | incomplete, 0, 4, 72, 695 | incomplete, 0, 4, 72, 695 | identical |
+| bitshiftcrazy__spell_tome__spell_tome_bottom | complete, 0, 0, 7, 256 | complete, 0, 0, 7, 256 | identical |
+| duckyb__eternal-keypad__eternal-keypad | complete, 0, 0, 32, 3069 | complete, 0, 0, 32, 3069 | identical |
+| duckyb__urchin__main | incomplete, 0, 8, 40, 2609 | incomplete, 0, 8, 40, 2609 | identical |
+| tomunderwood99__CharlieBoard__Blue_Line | complete, 0, 0, 26, 230 | complete, 0, 0, 26, 230 | identical |
+| sum | 7 complete, 3 open, 1177 vias, 21726 mm | 7 complete, 3 open, 1177 vias, 21726 mm | |
+
+  The twelve routed boards are byte-identical: no completion lost, no
+  via or millimetre moved. "Verdict" is the direct run's (without the
+  designer's board as reference, so findings the harness subtracts
+  count as new errors: the harness passed 10 of these 12 that night);
+  0xCB-1337's run on this branch was on c0fadd2e.
 
 ### Gate
 
-GATE
+At 2a106557 (the code of 62aae58e): `cargo fmt --check` clean;
+`cargo clippy --workspace --all-targets -- -D warnings` clean;
+`bash scripts/check.sh --fast`: "all checks passed (fast) on 2a106557";
+`cargo test --release --test agent_walkthrough`: 3 passed.
 
 ## Not verified, and left
 

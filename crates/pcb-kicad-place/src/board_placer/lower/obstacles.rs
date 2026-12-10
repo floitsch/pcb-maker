@@ -505,11 +505,10 @@ pub(super) fn add_footprint_rule_areas(
             // area of 36 x 21 mm that forbids footprints, pads and
             // tracks: with the body alone two capacitors lay in the
             // area, their pads unreachable and KiCad's items_not_allowed
-            // on each).
-            // One that forbids pads only keeps other parts' pads out, as
-            // a hole's ring does.
-            // Not of a part that reaches over an edge with it (`overhang`):
-            // that area lies outside the board, where no part goes.
+            // on each). One that forbids pads only keeps other parts'
+            // pads out, as a hole's ring does. Not of a part that reaches
+            // over an edge with it (`overhang`): that area lies outside
+            // the board, where no part goes.
             if component.side.collides(problem.components[index].side)
                 && problem.constraints.overhang(index).is_none()
             {
