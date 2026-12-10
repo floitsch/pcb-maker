@@ -1574,7 +1574,8 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   the verdict does not count it as narrow track. Past both sides the
   piece keeps the class's width on the routed line. On the expansion
   tier the power paths' track under the least width went from 40 % to
-  31 % and no count changed
+  31 % with 483 and 482 unconnected items, 1034 open terminals and 30
+  complete boards on both sides
   ([experiments/power-paths.md](experiments/power-paths.md), "Thin
   remainders"); a supply by its name or pins alone is widened as before,
   so a board without a net on a power path is written byte for byte as
