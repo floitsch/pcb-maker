@@ -76,7 +76,6 @@ Entry point and cookbook: [../agents.md](../agents.md).
   `benchmarks/agent-tasks/legality_census.py` runs it on
   every task's designer placement.
 
-
 - `pcb-maker area-kicad-board <project-dir> <board-id> <report.json> [--placer <placer.json>]`
   (a diagnostic, [experiments/designer-area.md](../experiments/designer-area.md)):
   where a board's area goes by the placer's model, at the board's own
