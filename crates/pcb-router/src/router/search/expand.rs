@@ -487,6 +487,10 @@ impl Router {
                         cut *= node.thermal_guard_cost;
                     }
                 }
+                // The pads whose ways out the via takes (`pin_field`).
+                if marks & pin_field::VIA_MARK_PIN_FIELD != 0 {
+                    cut *= self.pin_field_factor(cell, own);
+                }
                 let step =
                     search.via_cost * cut * (1.0 + history) * (1.0 + search.present * occupied);
                 if free_layers & (1 << target_layer) == 0 {
@@ -600,6 +604,10 @@ impl Router {
             if self.guard.iter().any(foreign) {
                 cut *= self.config.thermal_guard_cost as f32;
             }
+        }
+        // The pads whose ways out the via takes (`pin_field`).
+        if marks & pin_field::VIA_MARK_PIN_FIELD != 0 {
+            cut *= self.pin_field_factor(cell, own);
         }
         let step = search.via_cost * cut * (1.0 + history) * (1.0 + search.present * occupied);
         let cell_class = if search.necks {

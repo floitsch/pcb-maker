@@ -378,6 +378,11 @@ impl Router {
             guard: vec![Vec::new(); layers],
             via_marks: Vec::new(),
             via_cover: Vec::new(),
+            pin_field: Vec::new(),
+            pin_field_cost: std::env::var("PCB_ROUTER_PIN_FIELD")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(pin_field::PIN_FIELD_COST),
             covered: vec![Vec::new(); layers],
             hot: Vec::new(),
             hot_of: Vec::new(),
@@ -462,6 +467,7 @@ impl Router {
         router.guard = router.thermal_guards();
         router.mark_covered();
         router.mark_via_cells();
+        router.mark_pin_field();
         // The marking's work is in the build's (as before the moves
         // rebuilt it: route mode's work unchanged).
         let pin_row_work = router.mark_pin_rows();
@@ -669,6 +675,7 @@ impl Router {
                 self.via_marks.capacity() + 4 * self.via_cover.capacity(),
                 None,
             ),
+            ("pin field", 8 * self.pin_field.capacity(), None),
             ("pour masks", pour_masks, None),
             ("stamp lists", stamp_lists, None),
             ("branches", branches, None),
@@ -719,7 +726,8 @@ impl Router {
             + bytes(&self.guard)
             + bytes(&self.covered)
             + self.via_marks.capacity()
-            + 4 * self.via_cover.capacity();
+            + 4 * self.via_cover.capacity()
+            + 8 * self.pin_field.capacity();
         let planes: usize = self
             .nets
             .iter()
