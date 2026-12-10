@@ -163,7 +163,9 @@ pub struct KiCadSupplyTrackWidths {
     /// between this and `width_mm`).
     pub least_mm: f64,
     /// Whether its parts put it on a power path (a power-output pin, an
-    /// inductor, ferrite or fuse in series), whatever its name.
+    /// inductor, ferrite or fuse in series, or a sense resistor, a diode
+    /// or a transistor's channel that carries a supply's current to it),
+    /// whatever its name.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub power_path: bool,
     /// The longest run of connected track at its class's width or
@@ -352,7 +354,7 @@ pub(crate) fn power_widths_action(widths: &[KiCadSupplyTrackWidths]) -> Option<S
         .map(|width| format!("{:?}", width.net))
         .collect();
     Some(format!(
-        "{} net{} on a power path keep{} a signal's width over a long run: {}{}. A power-output pin, an inductor, a ferrite or a fuse on them says they carry a supply's current; the tool widens such a net only where the wider track keeps every clearance, and these runs had no room. Check the current they carry; a net class with a width routes them at it from the start and makes the room, in the router config: {{\"net_classes\": [{{\"name\": \"Power\", \"nets\": [{}], \"track_width_mm\": {}}}]}} (supply_widths has every net's narrow_run_mm)",
+        "{} net{} on a power path keep{} a signal's width over a long run: {}{}. A power-output pin, an inductor, a ferrite or a fuse on them, or a sense resistor, a diode or a transistor between them and a supply, says they carry a supply's current; the tool widens such a net only where the wider track keeps every clearance, and these runs had no room. Check the current they carry; a net class with a width routes them at it from the start and makes the room, in the router config: {{\"net_classes\": [{{\"name\": \"Power\", \"nets\": [{}], \"track_width_mm\": {}}}]}} (supply_widths has every net's narrow_run_mm)",
         narrow.len(),
         if narrow.len() == 1 { "" } else { "s" },
         if narrow.len() == 1 { "s" } else { "" },

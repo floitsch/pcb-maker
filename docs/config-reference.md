@@ -44,7 +44,7 @@ The environment variables are indexed in the hand-over
 | [Layout settings](#layout-settings) | 19 | 13 | 6 | 19 | 8 |
 | [Layout settings: tuning](#layout-settings-tuning) | 9 | 9 | 0 | 9 | 5 |
 | [Layout settings: swappable entries](#layout-settings-swappable-entries) | 3 | 3 | 0 | 3 | 1 |
-| [Layout settings: free_dimension](#layout-settings-free_dimension) | 11 | 11 | 0 | 11 | 3 |
+| [Layout settings: free_dimension](#layout-settings-free_dimension) | 11 | 11 | 0 | 11 | 4 |
 | [Layout settings: silkscreen](#layout-settings-silkscreen) | 1 | 1 | 0 | 1 | 0 |
 | [Layout settings: tuning.race_probe](#layout-settings-tuningrace_probe) | 3 | 3 | 0 | 3 | 3 |
 | [Placer core](#placer-core) | 14 | - | 0 | 14 | - |
@@ -529,7 +529,7 @@ The `free_dimension` object of the layout settings: one edge of a rectangular ou
 
 | Key | Type | Default | Docs | Description |
 |---|---|---|---|---|
-| `free_dimension.edge` | `String` | required | - | The edge of the rectangular outline that moves: `bottom`, `top`, `left` or `right`. The opposite edge stays where it is. |
+| `free_dimension.edge` | `String` | required | placer.md | The edge of the rectangular outline that moves: `bottom`, `top`, `left` or `right`. The opposite edge stays where it is. |
 | `free_dimension.min` | `Option<f64>` | optional | router.md, placer.md | The smallest extent of the board along the free axis (its height for `top` and `bottom`, its width for `left` and `right`), in millimetres; with `max` and `step`. |
 | `free_dimension.max` | `Option<f64>` | optional | router.md | The largest extent along the free axis, in millimetres. |
 | `free_dimension.step` | `Option<f64>` | optional | - | The sizes tried: `min`, `min + step`, ... up to `max` (and `max` itself). |

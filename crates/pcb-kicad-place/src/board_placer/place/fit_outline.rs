@@ -7,6 +7,11 @@
 //! (`place_kicad_board_fitting`). The size reported is one a placement
 //! reached, with the entry that gives that very placement, so the agent
 //! does not walk there a step a round on the room's estimate.
+//!
+//! The rectangles keep the outline's aspect, except where held parts lie
+//! at the two opposite edges of one dimension and not of the other: growing that
+//! dimension would leave one of them inside the board, so the other one
+//! alone grows, by the same areas.
 
 use super::*;
 use crate::placement_room::KiCadFittedOutline;
@@ -23,6 +28,22 @@ const AT_EDGE_MM: f64 = 1.0;
 
 fn round_up(value: f64) -> f64 {
     (value * 2.0 - 1.0e-9).ceil() / 2.0
+}
+
+/// The dimension that alone grows (0 the width, 1 the height), if one
+/// does. A dimension is pinned where held parts lie at each of its two
+/// edges and not at the opposite one (`only_at`: left, top, right, bottom;
+/// a part that spans the board is at both and stays at the edge kept):
+/// whichever edge moves, it moves away from a held part. Where one
+/// dimension is pinned and the other is not, the other one grows, to the
+/// areas the aspect's sizes have; else the outline keeps its aspect.
+fn growing_dimension(only_at: [bool; 4]) -> Option<usize> {
+    let pinned = [only_at[0] && only_at[2], only_at[1] && only_at[3]];
+    match pinned {
+        [true, false] => Some(1),
+        [false, true] => Some(0),
+        _ => None,
+    }
 }
 
 /// The parts without a place (a part both unplaced and illegal is one).
@@ -182,6 +203,21 @@ fn fit(
             (at * 1.0e6).round() / 1.0e6
         })
     };
+    let smallest = failed.room.smallest_outline_mm;
+    let free = growing_dimension([0, 1, 2, 3].map(|side: usize| {
+        at_edge[side]
+            .iter()
+            .any(|part| !at_edge[(side + 2) % 4].contains(part))
+    }));
+    let along = |size: [f64; 2]| match free {
+        Some(axis) => {
+            // The pinned side as it is, to KiCad's resolution.
+            let mut grown = supplied.map(|side| (side * 1.0e6).round() / 1.0e6);
+            grown[axis] = round_up((size[0] * size[1] / supplied[1 - axis]).max(supplied[axis]));
+            grown
+        }
+        None => size,
+    };
     let entry = |size: [f64; 2]| {
         let corner = corner(size);
         serde_json::json!({"outline": {
@@ -197,6 +233,7 @@ fn fit(
         size_mm: supplied.map(round_up),
         corner_mm: corner(supplied.map(round_up)),
         kept_edges,
+        grown_along: free.map(|axis| ["width", "height"][axis].to_string()),
         ..Default::default()
     };
     if only_held(failed) {
@@ -227,14 +264,14 @@ fn fit(
                 .ok()
                 .and_then(|prepared| prepared.outline_size)
                 .map(|size| [size[0].max(supplied[0]), size[1].max(supplied[1])].map(round_up))
+                .map(along)
         }
         _ => None,
     };
-    let smallest = failed.room.smallest_outline_mm;
-    let estimate = [
+    let estimate = along([
         round_up(supplied[0].max(smallest[0])),
         round_up(supplied[1].max(smallest[1])),
-    ];
+    ]);
     let below_ceiling =
         |size: [f64; 2]| ceiling.is_none_or(|ceiling| size[0] * size[1] < ceiling[0] * ceiling[1]);
     let mut sizes: Vec<[f64; 2]> = Vec::new();
@@ -243,8 +280,10 @@ fn fit(
     {
         sizes.push(estimate);
     }
+    let step_size =
+        |step: i32| along(supplied.map(|side| round_up(side * AREA_STEP.sqrt().powi(step))));
     for step in 1..=12 {
-        let size = supplied.map(|side| round_up(side * AREA_STEP.sqrt().powi(step)));
+        let size = step_size(step);
         if !below_ceiling(size) {
             break;
         }
@@ -264,9 +303,7 @@ fn fit(
         }
         // The outline is already the size the tool would give: three steps.
         _ => {
-            sizes = (1..=3)
-                .map(|step| supplied.map(|side| round_up(side * AREA_STEP.sqrt().powi(step))))
-                .collect();
+            sizes = (1..=3).map(step_size).collect();
         }
     }
 
@@ -376,12 +413,36 @@ fn fit(
             }
         }
         fitted.shape_lost = shaped;
+        // How the rectangles grew.
+        let how = match free {
+            Some(axis) => {
+                let only = |side: usize| -> Vec<&str> {
+                    at_edge[side]
+                        .iter()
+                        .copied()
+                        .filter(|part| !at_edge[(side + 2) % 4].contains(part))
+                        .collect()
+                };
+                let (near, across) = (only(1 - axis), only(3 - axis));
+                format!(
+                    "its {} alone growing, the {} kept as it is (held parts lie at its {} edge, {}, and at its {} edge, {}), to the area of the room's estimate first, then a quarter more area each time",
+                    ["width", "height"][axis],
+                    ["width", "height"][1 - axis],
+                    ["left", "top"][1 - axis],
+                    near.join(", "),
+                    ["right", "bottom"][1 - axis],
+                    across.join(", "),
+                )
+            }
+            None => "the room's estimate first, then the outline's aspect with a quarter more area each time".to_string(),
+        };
         fitted.summary = format!(
-            "a placement on {:.1} x {:.1} mm gave every part a place (now {:.1} x {:.1} mm; the tool placed on larger rectangles, the room's estimate first, then the outline's aspect with a quarter more area each time: {tried}): {} in constraints.json gives that placement; the rectangle keeps the outline's {} and {} edges where they are{}{}",
+            "a placement on {:.1} x {:.1} mm gave every part a place (now {:.1} x {:.1} mm; the tool placed on larger rectangles, {}: {tried}): {} in constraints.json gives that placement; the rectangle keeps the outline's {} and {} edges where they are{}{}",
             fitted.size_mm[0],
             fitted.size_mm[1],
             supplied[0],
             supplied[1],
+            how,
             format_args!(
                 "\"outline\": {{\"width\": {:?}, \"height\": {:?}, \"x\": {:?}, \"y\": {:?}}}",
                 fitted.size_mm[0], fitted.size_mm[1], fitted.corner_mm[0], fitted.corner_mm[1]
@@ -412,4 +473,25 @@ fn fit(
         );
     }
     Some(fitted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_parts_at_two_opposite_edges_leave_the_other_dimension_to_grow() {
+        let free = growing_dimension;
+        // Left and right: the height grows. Top and bottom: the width.
+        assert_eq!(free([true, false, true, false]), Some(1));
+        assert_eq!(free([false, true, false, true]), Some(0));
+        // A part at a third edge pins nothing more.
+        assert_eq!(free([true, true, true, false]), Some(1));
+        // Nothing held (or one part spanning the board, at no edge alone),
+        // one edge, a corner, all four: the aspect.
+        assert_eq!(free([false; 4]), None);
+        assert_eq!(free([true, false, false, false]), None);
+        assert_eq!(free([true, true, false, false]), None);
+        assert_eq!(free([true; 4]), None);
+    }
 }

@@ -1477,7 +1477,23 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   node, a driver's output behind its filter, the input before a fuse. The
   designers draw the nets an inductor or fuse marks at twice the signal
   width at the median (61 % at 1.5 times or more, against 5 % of the
-  nets nothing marks). Such a net's widths are steps
+  nets nothing marks). A supply's current is followed on through the parts
+  in series with it (`NetFacts::carried`,
+  [experiments/power-paths.md](experiments/power-paths.md)): a two-pad
+  resistor of 1 Ω or less and more than none (a sense resistor; its value
+  field), a two-pad diode from its anode to its cathode (the pins' names,
+  else pad 1 the cathode), a transistor's channel between the pins named
+  `D` and `S`, and the inductors, ferrites and fuses. A net that is no
+  supply itself is on a power path where such parts join it to a supply, a
+  ground or a net on a power path upstream and the current goes on from
+  it: to another such net or a net with a connector's, a battery's, a
+  motor's (`J`, `P`, `CN`, `CON`, `TB`, `BT`, `M`) or a power pin, the
+  net itself having such a pin and no signal pin of an IC (input, output,
+  bidirectional), or two series parts. A net at a sense resistor needs the
+  supply alone. So a FET's drain to a valve's connector, a half bridge's
+  phase, a driver's sense net and a load switch's output are power paths;
+  a level-setting resistor, a link of no ohms, a clamp to a rail or from
+  a ground and a lamp behind its resistor are not. Such a net's widths are steps
   (`KiCadSupplyWidth::steps`): the narrower side of its median pad, then
   half of the step before while that stays a fifth over the least, then
   the least, which is the supply width above. A piece takes the first step

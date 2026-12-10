@@ -24,7 +24,9 @@ Entry point and cookbook: [../agents.md](../agents.md).
   and last, where the board's size may change, the `"outline"` entry that
   replaces the supplied Edge.Cuts with the rectangle a placement gave
   every part a place on (`room.fitted_outline`; held parts keep their
-  places in it, and the line names those whose edge moved away).
+  places in it, parts held at two opposite edges keep both edges because
+  the rectangle then grows along the other dimension alone, and the line
+  names those whose edge moved away).
   `placed/board-placer.json` has the same `hints` and the `utilization`
   per side. "Full" is the room's measure, `room.utilization`: the movable parts' bodies with spacing over the side's
   usable area, the outline less its edge band, its cutouts and the fixed

@@ -56,7 +56,8 @@ Written in Rust, MIT. It is a research project at its first release
 - **Defaults a designer would expect.** Ground and supply nets without a
   class width are widened to twice their class's width where the track
   has room, and nets on a power path (a regulator's output, a switch
-  node, a motor phase behind its filter, the input before its fuse) as
+  node, a motor phase, a FET's drain to its load, a sense resistor's net,
+  the input before its fuse) as
   far as their pads allow; the verdict names a power net that stays at a
   signal's width over a long run. A two-layer board with no pours gets
   its ground poured on both layers, one with four or more copper layers

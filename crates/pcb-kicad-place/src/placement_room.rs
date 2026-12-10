@@ -87,6 +87,11 @@ pub struct KiCadFittedOutline {
     /// `right`, `top` or `bottom`): the one with held parts at it where
     /// the opposite one has none, else the left and the top one.
     pub kept_edges: [String; 2],
+    /// The dimension that alone grew (`width` or `height`): held parts lie
+    /// at both edges of the other one, which stays as it is. Absent where
+    /// the rectangles kept the outline's aspect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grown_along: Option<String>,
     /// Held parts at an edge that moved away: inside the board now.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub held_off_edge: Vec<String>,
