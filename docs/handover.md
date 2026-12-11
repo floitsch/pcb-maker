@@ -1,4 +1,4 @@
-# Hand-over (state as of 2026-12-10; measured by layout sweep v59, the nightly of 2026-12-10 on main 8ded3bf)
+# Hand-over (state as of 2026-12-11; measured by layout sweep v60, the nightly of 2026-12-11 on main 24dcea4)
 
 Read this first. It says what the tool does today, which benchmarks
 count, what is known to be wrong, how to work on the code and what still
@@ -77,23 +77,22 @@ The line below and the next paragraph are rewritten by the nightly;
 [benchmarks.md](benchmarks.md) has the table of the last 14 nights.
 
 <!-- nightly-state:begin -->
-**Nightly** 2026-12-10 (main 8ded3bf66d1a, `build/nightly/2026-12-10/summary.md`): fingerprints changed: jetson-nano-baseboard, Sisu_SSE-9, Castor_and_Pollux__mainboard; expansion 28/46 (strict 29), 506 open; short 10/12 (strict 10), 4 open; sweep 74/109 (strict 75), 1088 open; designer 73/109 (strict 74), 2669 open at 0.542; gap placement 48%, routing 52%.
+**Nightly** 2026-12-11 (main 24dcea4d9573, `build/nightly/2026-12-11/summary.md`): fingerprints changed: jetson-nano-baseboard, Sisu_SSE-9, Castor_and_Pollux__mainboard; expansion 28/46 (strict 29), 506 open; short 10/12 (strict 10), 3 open; sweep 74/109 (strict 75), 1088 open; designer 74/109 (strict 75), 2653 open at 0.602; gap placement 52%, routing 48%.
 <!-- nightly-state:end -->
 
-**Layout sweep v59** (the nightly of 2026-12-10, main 8ded3bf, written
+**Layout sweep v60** (the nightly of 2026-12-11, main 24dcea4, written
 by the nightly): **75 of 109 pass the strict rule** (74 the per-type
-rule), 1088 unconnected in all, strict errors 19, no row cut or killed,
-1 without a result; medians against the designer's board: vias x0.67,
-length x0.93, open 0.000 (mean 0.041), bends x0.88, stair-steps +23.5,
-crossings +0.5. Against the nightly of 2026-12-09: better 11, same 89,
-worse 8, strict passes 72 -> 75 (gained framework_mobo_lefthalf, laptop
-power, DSP-ADAU1452, poly_corne_split42_right; lost reCamera_S101_v1.1).
-The matched designer tier on the same binary (budget scale 0.542): 74
-strict passes (73 per type); over the 100 target boards placement 48 %,
-routing 52 % of the open connections (placement 58 %, routing 42 %
-without MegaDrive). `build/nightly/2026-12-10/`; table, gap split, the
-costliest placements and the losers in
-[benchmarks.md](benchmarks.md#layout-sweep-v59-2026-12-10).
+rule), 1088 unconnected in all, strict errors 20, no row cut or killed,
+1 without a result; medians against the designer's board: vias x0.65,
+length x0.93, open 0.000 (mean 0.041), bends x1.00, stair-steps +35,
+crossings +0.5. Against the nightly of 2026-12-10: better 0, same 108,
+worse 0, strict passes 75 -> 75. The matched designer tier on the same
+binary (budget scale 0.602): 75 strict passes (74 per type); over the
+100 target boards placement 52 %, routing 48 % of the open connections
+(placement 61 %, routing 39 % without MegaDrive).
+`build/nightly/2026-12-11/`; table, gap split, the costliest placements
+and the losers in
+[benchmarks.md](benchmarks.md#layout-sweep-v60-2026-12-11).
 
 The strict rule became rule 5 on 2026-11-11: a track or via against a
 footprint's own copper graphic that walls in a pad of its net counts as
