@@ -1138,6 +1138,7 @@ pass is analysed in [router.md](router.md).
 <!-- nightly:begin -->
 | Night | main | Fingerprints | Expansion | Short | Sweep | Designer | Gap (placement / routing) | Against the previous night (better/same/worse) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-14 | `c94e7bb891f1` | identical | 28/46 (strict 29), 506 open | 10/12 (strict 10), 3 open | 74/109 (strict 75), 1088 open | 74/109 (strict 75), 2653 open at 0.603 | 52% / 48% | fingerprints 0/4/0; expansion 0/46/0; short 0/12/0; sweep 0/108/0; designer 0/109/0 |
 | 2026-12-11 | `24dcea4d9573` | changed: jetson-nano-baseboard, Sisu_SSE-9, Castor_and_Pollux__mainboard | 28/46 (strict 29), 506 open | 10/12 (strict 10), 3 open | 74/109 (strict 75), 1088 open | 74/109 (strict 75), 2653 open at 0.602 | 52% / 48% | fingerprints 1/3/0; expansion 0/46/0; short 1/11/0; sweep 0/108/0; designer 9/99/1 (pass +1 -0) |
 | 2026-12-10 | `8ded3bf66d1a` | changed: jetson-nano-baseboard, Sisu_SSE-9, Castor_and_Pollux__mainboard | 28/46 (strict 29), 506 open | 10/12 (strict 10), 4 open | 74/109 (strict 75), 1088 open | 73/109 (strict 74), 2669 open at 0.542 | 48% / 52% | fingerprints 0/4/0; expansion 6/39/1 (pass +1 -0); short 0/11/1; sweep 11/89/8 (pass +4 -0); designer 5/93/11 (pass +1 -5) |
 | 2026-12-09 | `9e43def33546` | identical | 27/46 (strict 28), 569 open | 10/12 (strict 10), 3 open | 70/109 (strict 72), 1103 open | 77/109 (strict 78), 2712 open at 0.558 | 52% / 48% | fingerprints 0/4/0; expansion 0/46/0; short 0/11/1 (pass +1 -0); sweep 1/106/1 (pass +1 -0); designer 0/109/0 |
@@ -1151,7 +1152,6 @@ pass is analysed in [router.md](router.md).
 | 2026-11-30 | `0aee6b8a8b82` | identical | 27/46 (strict 28), 569 open | 9/12 (strict 10), 3 open | 70/109 (strict 72), 1116 open | 77/109 (strict 78), 2663 open at 0.528 | 54% / 46% | fingerprints 0/4/0; expansion 0/46/0; short 0/11/1; sweep 15/84/9 (pass +1 -3); designer 1/102/0 |
 | 2026-11-28 | `ce582e602428` | identical | 27/46 (strict 28), 569 open | 9/12 (strict 10), 2 open | 72/109 (strict 74), 1209 open | 77/109 (strict 78), 2663 open at 0.528 | 61% / 39% | fingerprints 0/4/0; expansion 0/46/0; short 0/12/0; sweep 0/108/0; designer 0/109/0 |
 | 2026-11-27 | `592c633155dd` | identical | 27/46 (strict 28), 569 open | 9/12 (strict 10), 2 open | 72/109 (strict 74), 1209 open | 77/109 (strict 78), 2663 open at 0.528 | 61% / 39% | fingerprints 0/4/0; expansion 0/46/0; short 0/12/0; sweep 0/108/0; designer 1/107/1 |
-| 2026-11-26 | `cb7743eb2bc6` | changed: Sisu_SSE-9 | 27/46 (strict 28), 569 open | 9/12 (strict 10), 2 open | 72/109 (strict 74), 1209 open | 77/109 (strict 78), 2662 open at 0.524 | 61% / 39% | fingerprints 0/4/0; expansion 1/45/0; short 0/12/0; sweep 9/97/2; designer 4/102/0 (pass +1 -0) |
 <!-- nightly:end -->
 
 ## Four-layer recovery on the Capybully keyboard (2026-11-19)
@@ -1210,131 +1210,6 @@ opens, and parity findings.
 The CyberKeeb inputs, logs and independent native comparison are in
 `build/cyberkeeb-partial-mechanical-20261120/`. The BumWings comparison
 is in `build/bumwings-diode-placement-20261120/`.
-
-## Layout sweep v59 (2026-12-10)
-
-<!-- nightly-sweep night=2026-12-10 sweep=build/nightly/2026-12-10/sweep.log main=8ded3bf66d1a140a7c1c5517947e45f99d272259 -->
-
-Written by the nightly (`scripts/nightly-report.py --docs`) from
-`build/nightly/2026-12-10/`: main 8ded3bf (75 commits after v58's main
-9e43def; 75 commits after the nightly of 2026-12-09's main 9e43def),
-binary `pcb-maker-nightly-2026-12-10-8ded3bf66d1a` (sha256
-acb46294f0c8), tasks v7 (sha256 c8f95caf5089), `--quality`, at the
-reference's work rates (the measured router rate had a median of 2.3e6,
-work over wall 0.70), 10 jobs x 2 threads, `--order peak-desc`, through
-the memory ledger with `--ledger-priority nightly`: 12686 s wall,
-largest peak 4.2 GB, no row cut or killed in any stage. Per board:
-`build/nightly/2026-12-10/summary.md`, `diff-sweep.txt` and `gap.txt`.
-
-**Inputs.** Every board in both ran on the same input as in v58 (nightly
-2026-12-09).
-
-| | v58 (nightly 2026-12-09) | v59 (nightly 2026-12-10, 8ded3bf) |
-|---|---|---|
-| pass, per-type rule | 70 of 109 | **74 of 109** |
-| pass, strict rule (rule 5) | 72 of 109 | **75 of 109** |
-| unconnected (all rows) | 1103 | 1088 |
-| unconnected where both have a result on the same input (that run / this) | 1103 / **1088** (108 boards) | - |
-| new DRC errors (per-type rule) | 42 | 39 |
-| new DRC errors (strict rule) | 23 | 19 |
-| vias (rows with a result) | 30063 (108) | 32003 (108) |
-| length (rows with a result) | 776 m (108) | 753 m (108) |
-| work s | 77713 (108) | 75256 (108) |
-| CPU s (unpaired, a shared machine) | 84383 | 120174 |
-| first-route open terminals | 1882 (108) | 1731 (108) |
-| rows cut by the wall clock / killed | 0 / 0 | **0 / 0** |
-| rows without a result | 1 | 1 |
-| our vias in small SMD pads (score-kicad-board) | 0 on all 108 | 0 on all 108 |
-| vias against the designer's (median) | x0.64 (108) | x0.67 (108) |
-| length against the designer's (median) | x0.96 (108) | x0.93 (108) |
-| open over connections (median, mean) | 0.000, 0.042 | 0.000, 0.041 |
-| bends per connection against the designer's (median) | x0.90 | x0.88 |
-| stair-steps, ours less the designer's (median) | +23 | +23.5 |
-| pin-row crossings, ours less the designer's (median) | +1 | +0.5 |
-| ground pour cut, ours less the designer's (median) | -5.6 mm (101; 1 lost) | -65.3 mm (102; 0 lost) |
-| final ladder's share of the budget (median) | 0.542 (35 rows) | **0.602** (35 rows) |
-
-**Against the nightly of 2026-12-09 (v58)** (compare.py, 109 boards in
-both on the same input): better 11, same 89, worse 8; 53 of the 108 with
-a result in both are identical in routed count, unconnected, vias,
-length and strict findings; unconnected there 1103 -> 1088. Better, the
-largest: laptop power 17 -> 0, glasgow revC3 65 -> 53, sbc_allwinner_a13
-module 12 -> 5, DSP-ADAU1452 3 -> 0, 4in1-mini 72 -> 70, katia 4 -> 2,
-poly_kybd_split72_left 3 -> 1, framework_mobo_lefthalf 1 -> 0,
-RP2040_base 5 -> 4, SUMEC_MK_IV 6 -> 5 and 1 more. Worse:
-OpenRX-panel-rev2 70 -> 84, 0xCB-1337 pcb-panel 3 -> 14, vaio_re 3 -> 5,
-OpenESC-30x30 4in1 82 -> 84, poly_kb_molecule_5x4_wave 15 -> 17,
-Sisu_SSE-9 0 -> 1, SmartSpin2k_Panelized 2 -> 3, link 4 -> 5. Strict
-passes 72 -> 75: gained 4: framework_mobo_lefthalf (1 open -> none),
-laptop power (17 open -> none), DSP-ADAU1452 (3 open -> none),
-poly_corne_split42_right (1 open -> none); lost 1: reCamera_S101_v1.1
-(courtyards_overlap 1).
-
-**Rows without a result, 1** (the nightly of 2026-12-09: 1):
-OpenESC-30x30 4in1-panel (the panel's 2 boards' parts are mixed: 392
-movable parts belong to no sub-board; the previous night the panel's 2
-boards' parts are mixed: 392 movable parts belong to no sub-board).
-
-**Strict errors, 19 on 7 boards**: Sisu_SSE-9
-(diff_pair_gap_out_of_range 4, diff_pair_uncoupled_length_too_long 2,
-skew_out_of_range 1), link (length_out_of_range 6), eurorack-pmod-pcb
-(solder_mask_bridge 2), Batch_1 (starved_thermal 1),
-poly_kb_molecule_5x4_wave (starved_thermal 1), reCamera_S101_v1.1
-(courtyards_overlap 1), USB_Keypad (connection_width 1). Failing the
-strict rule with nothing open, 2: USB_Keypad (connection_width 1),
-reCamera_S101_v1.1 (courtyards_overlap 1). Of the 34 that fail, 18 are
-within five connections and five errors of clean, 10 leave more than 20
-open, 1 have no result.
-
-### Placement or routing on one binary (matched designer tier, nightly 2026-12-10)
-
-`build/nightly/2026-12-10/designer.log`: 109 boards routed by the same
-binary on the designer's placement at `--budget-scale 0.542` (the median
-final-ladder share of the previous night's sweep, `nightly-report.py
---ladder-share`; 813 s of work), `--quality`, 8 jobs x 1 thread,
-`--order peak-desc`: 6100 s wall, largest peak 2.6 GB, no row cut or
-killed, 109 with a result. **73 of 109 pass the per-type rule, 74 the
-strict rule**; 2669 unconnected in all; strict errors 6; medians against
-the designer's own board: vias x0.51, length x0.98, bends x0.83,
-stair-steps -1.
-
-`compare.py --gap build/nightly/2026-12-10/sweep.log
-build/nightly/2026-12-10/designer.log --targets` over the **100 target
-boards with both results** (of 100): **layout open 463, designer-route
-open 242: placement gap +221 (48 %), routing gap 242 (52 %)**; ours is
-worse on 13, the same on 72, better on 15. MegaDrive dominates the
-routing side (the designer route 72 open, ours 54); without it 409
-against 170: placement 58 %, routing 42 %. Over all 108 boards with both
-results (the panels included): 1088 against 2631, placement -142 %,
-routing 242 %. The previous night's split (2026-12-09, 100 target
-boards): 52 % / 48 %.
-
-**The five boards whose placement costs most** (ours / designer route, open connections):
-
-| Board | Connections | Layout open | Designer route open | Placement gap |
-| --- | --- | --- | --- | --- |
-| Batch_1 | 254 | 136 | 2 | +134 |
-| OpenESC-30x30 4in1 | 152 | 84 | 15 | +69 |
-| glasgow revC3 | 226 | 53 | 18 | +35 |
-| 4in1-mini | 152 | 70 | 37 | +33 |
-| 0xCB-1337 pcb-panel | 340 | 14 | 0 | +14 |
-
-Next: sbc_allwinner_a13 module +5 (5 / 0), eurorack-pmod-pcb +4 (5 / 1),
-link +4 (5 / 1), SmartSpin2k_Panelized +3 (3 / 0), vaio_re +2 (5 / 3).
-Routing first (the designer route leaves as much or more): MegaDrive 72
-/ ours 54, SNSP-CPU-01 40 / ours 8, katia 14 / ours 2, RP2040_base 7 /
-ours 4, poly_kybd_split72_right 5 / ours 0, Sisu_SSE-9 4 / ours 1 and 13
-more.
-
-**Worse than the nightly of 2026-12-09, beyond noise** (the next triage;
-a layout is deterministic for its binary, so every change is the
-binary's; on the dense boards of `dense-noise.json` a loss counts only
-when it exceeds the spread of the board's unconnected count over the
-placer seeds there), 6: OpenRX-panel-rev2 70 -> 84, 0xCB-1337 pcb-panel
-3 -> 14, vaio_re 3 -> 5, poly_kb_molecule_5x4_wave 15 -> 17, Sisu_SSE-9
-0 -> 1, link 4 -> 5. Losing the strict pass: reCamera_S101_v1.1
-(courtyards_overlap 1). Within the seed spread: OpenESC-30x30 4in1 82 ->
-84 (spread 49), SmartSpin2k_Panelized 2 -> 3 (spread 74).
 
 ## Layout sweep v60 (2026-12-11)
 
@@ -1442,6 +1317,117 @@ ours 4, Sisu_SSE-9 4 / ours 1, PCB-Modular-Multi-Protocol-Hub Hub 3 /
 ours 2 and 12 more.
 
 **Worse than the nightly of 2026-12-10, beyond noise** (the next triage;
+a layout is deterministic for its binary, so every change is the
+binary's; on the dense boards of `dense-noise.json` a loss counts only
+when it exceeds the spread of the board's unconnected count over the
+placer seeds there), 0: none.
+
+## Layout sweep v61 (2026-12-14)
+
+<!-- nightly-sweep night=2026-12-14 sweep=build/nightly/2026-12-14/sweep.log main=c94e7bb891f174e998cb3a2f0d50f58a5b640090 -->
+
+Written by the nightly (`scripts/nightly-report.py --docs`) from
+`build/nightly/2026-12-14/`: main c94e7bb (1 commit after v60's main
+24dcea4; 1 commit after the nightly of 2026-12-11's main 24dcea4),
+binary `pcb-maker-nightly-2026-12-14-c94e7bb891f1` (sha256
+78aa1428f0ec), tasks v7 (sha256 c8f95caf5089), `--quality`, at the
+reference's work rates (the measured router rate had a median of 2.6e6,
+work over wall 1.01), 10 jobs x 2 threads, `--order peak-desc`, through
+the memory ledger with `--ledger-priority nightly`: 6777 s wall, largest
+peak 4.2 GB, no row cut or killed in any stage. Per board:
+`build/nightly/2026-12-14/summary.md`, `diff-sweep.txt` and `gap.txt`.
+
+**Inputs.** Every board in both ran on the same input as in v60 (nightly
+2026-12-11).
+
+| | v60 (nightly 2026-12-11) | v61 (nightly 2026-12-14, c94e7bb) |
+|---|---|---|
+| pass, per-type rule | 74 of 109 | **74 of 109** |
+| pass, strict rule (rule 5) | 75 of 109 | **75 of 109** |
+| unconnected (all rows) | 1088 | 1088 |
+| unconnected where both have a result on the same input (that run / this) | 1088 / **1088** (108 boards) | - |
+| new DRC errors (per-type rule) | 39 | 39 |
+| new DRC errors (strict rule) | 20 | 20 |
+| vias (rows with a result) | 31860 (108) | 31860 (108) |
+| length (rows with a result) | 757 m (108) | 757 m (108) |
+| work s | 75920 (108) | 75920 (108) |
+| CPU s (unpaired, a shared machine) | 88668 | 85303 |
+| first-route open terminals | 1733 (108) | 1733 (108) |
+| rows cut by the wall clock / killed | 0 / 0 | **0 / 0** |
+| rows without a result | 1 | 1 |
+| our vias in small SMD pads (score-kicad-board) | 0 on all 108 | 0 on all 108 |
+| vias against the designer's (median) | x0.65 (108) | x0.65 (108) |
+| length against the designer's (median) | x0.93 (108) | x0.93 (108) |
+| open over connections (median, mean) | 0.000, 0.041 | 0.000, 0.041 |
+| bends per connection against the designer's (median) | x1.00 | x1.00 |
+| stair-steps, ours less the designer's (median) | +35 | +35 |
+| pin-row crossings, ours less the designer's (median) | +0.5 | +0.5 |
+| ground pour cut, ours less the designer's (median) | -62.6 mm (102; 0 lost) | -62.6 mm (102; 0 lost) |
+| final ladder's share of the budget (median) | 0.603 (36 rows) | **0.603** (36 rows) |
+
+**Against the nightly of 2026-12-11 (v60)** (compare.py, 109 boards in
+both on the same input): better 0, same 108, worse 0; 108 of the 108
+with a result in both are identical in routed count, unconnected, vias,
+length and strict findings; unconnected there 1088 -> 1088. Strict
+passes 75 -> 75: gained 0; lost 0.
+
+**Rows without a result, 1** (the nightly of 2026-12-11: 1):
+OpenESC-30x30 4in1-panel (the panel's 2 boards' parts are mixed: 392
+movable parts belong to no sub-board; the previous night the panel's 2
+boards' parts are mixed: 392 movable parts belong to no sub-board).
+
+**Strict errors, 20 on 7 boards**: Sisu_SSE-9
+(diff_pair_gap_out_of_range 4, diff_pair_uncoupled_length_too_long 2,
+skew_out_of_range 1), link (length_out_of_range 6), Batch_1
+(starved_thermal 2), eurorack-pmod-pcb (solder_mask_bridge 2),
+poly_kb_molecule_5x4_wave (starved_thermal 1), reCamera_S101_v1.1
+(courtyards_overlap 1), USB_Keypad (connection_width 1). Failing the
+strict rule with nothing open, 2: USB_Keypad (connection_width 1),
+reCamera_S101_v1.1 (courtyards_overlap 1). Of the 34 that fail, 18 are
+within five connections and five errors of clean, 10 leave more than 20
+open, 1 have no result.
+
+### Placement or routing on one binary (matched designer tier, nightly 2026-12-14)
+
+`build/nightly/2026-12-14/designer.log`: 109 boards routed by the same
+binary on the designer's placement at `--budget-scale 0.603` (the median
+final-ladder share of the previous night's sweep, `nightly-report.py
+--ladder-share`; 904.5 s of work), `--quality`, 8 jobs x 1 thread,
+`--order peak-desc`: 5588 s wall, largest peak 2.6 GB, no row cut or
+killed, 109 with a result. **74 of 109 pass the per-type rule, 75 the
+strict rule**; 2653 unconnected in all; strict errors 6; medians against
+the designer's own board: vias x0.50, length x0.98, bends x0.91,
+stair-steps +9.
+
+`compare.py --gap build/nightly/2026-12-14/sweep.log
+build/nightly/2026-12-14/designer.log --targets` over the **100 target
+boards with both results** (of 100): **layout open 463, designer-route
+open 223: placement gap +240 (52 %), routing gap 223 (48 %)**; ours is
+worse on 13, the same on 74, better on 13. MegaDrive dominates the
+routing side (the designer route 63 open, ours 54); without it 409
+against 160: placement 61 %, routing 39 %. Over all 108 boards with both
+results (the panels included): 1088 against 2619, placement -141 %,
+routing 241 %. The previous night's split (2026-12-11, 100 target
+boards): 52 % / 48 %.
+
+**The five boards whose placement costs most** (ours / designer route, open connections):
+
+| Board | Connections | Layout open | Designer route open | Placement gap |
+| --- | --- | --- | --- | --- |
+| Batch_1 | 254 | 136 | 2 | +134 |
+| OpenESC-30x30 4in1 | 152 | 84 | 15 | +69 |
+| glasgow revC3 | 226 | 53 | 17 | +36 |
+| 4in1-mini | 152 | 70 | 37 | +33 |
+| 0xCB-1337 pcb-panel | 340 | 14 | 0 | +14 |
+
+Next: sbc_allwinner_a13 module +5 (5 / 0), eurorack-pmod-pcb +4 (5 / 1),
+link +4 (5 / 1), SmartSpin2k_Panelized +3 (3 / 0), vaio_re +2 (5 / 3).
+Routing first (the designer route leaves as much or more): MegaDrive 63
+/ ours 54, SNSP-CPU-01 39 / ours 8, katia 14 / ours 2, RP2040_base 4 /
+ours 4, Sisu_SSE-9 4 / ours 1, PCB-Modular-Multi-Protocol-Hub Hub 3 /
+ours 2 and 12 more.
+
+**Worse than the nightly of 2026-12-11, beyond noise** (the next triage;
 a layout is deterministic for its binary, so every change is the
 binary's; on the dense boards of `dense-noise.json` a loss counts only
 when it exceeds the spread of the board's unconnected count over the
