@@ -5491,6 +5491,14 @@ fn pairs_line(facts: &KiCadRunFacts, already: &[String]) -> Option<String> {
     {
         return None;
     }
+    // The default's pass after the route says it all in its own line.
+    if let Some(pairs) = facts
+        .diff_pairs
+        .as_ref()
+        .filter(|pairs| !pairs.summary.is_empty())
+    {
+        return Some(format!("{PAIRS_LINE}{}", pairs.summary));
+    }
     if let Some(pairs) = facts.diff_pairs.as_ref().filter(|pairs| pairs.on) {
         if pairs.found == 0 {
             return None;

@@ -161,6 +161,18 @@ pub struct KiCadBoardRouterConfig {
     /// keep the default off).
     #[serde(skip)]
     pub diff_pairs_by_need: bool,
+    /// The pairs planned, by their two nets (positive, negative; as
+    /// connection IDs), in place of those KiCad's name rule finds: the
+    /// recognised pairs of the pass after the route (`pair_pass`). Set by
+    /// that pass, not read from a file.
+    #[serde(skip)]
+    pub pair_filter: Option<Vec<[String; 2]>>,
+    /// This route is the pass that couples the recognised pairs on a
+    /// routed board (`pair_pass`): the board's copper is kept as it is and
+    /// the pass's caller judges the result against the board it had, so
+    /// the kept-input trial and the open repair are left out.
+    #[serde(skip)]
+    pub pair_pass: bool,
     /// The project's rules for the nets of differential pairs, keyed by
     /// normalized net name like `connection_rules` (set by the project's
     /// rules, not read from a file).

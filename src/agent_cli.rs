@@ -808,6 +808,22 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         }
         classify(error)
     })?;
+    // The recognised differential pairs, coupled where that makes the
+    // routed board no worse (docs/router.md, "The default: a pass after
+    // the route"); with what the ladder left of its budget, a tenth of it
+    // at most.
+    let mut result = result;
+    if reuse.is_none() && comparison.is_none() {
+        let left = (config.ladder_budget() - result.work_seconds).max(0.0);
+        pcb_kicad::couple_pairs_after_route(
+            output,
+            board_id,
+            &config,
+            &mut result,
+            left.min(config.ladder_budget() * 0.1),
+        )
+        .map_err(classify)?;
+    }
     let pending = if result
         .route_reuse
         .as_ref()

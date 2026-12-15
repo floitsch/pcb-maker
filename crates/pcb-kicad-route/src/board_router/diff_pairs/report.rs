@@ -112,6 +112,16 @@ pub struct KiCadDiffPairs {
     pub fallback_lengths: Vec<KiCadFallbackPairLength>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pairs: Vec<KiCadDiffPair>,
+    /// One line on the recognised pairs after the default's pass
+    /// (`pair_pass`): how many, coupled, partly, single-ended, the first
+    /// reason and the largest skew. Empty where the settings or the
+    /// project's rules decided the pairs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    /// Whether the pairs' impedance is controlled, and why not
+    /// (`pair_pass`: it never is, the tool has no stackup solver).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub impedance: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -258,6 +268,26 @@ pub struct KiCadDiffPair {
     pub pair_vias: usize,
     #[serde(default)]
     pub return_vias: usize,
+    /// What a recognised pair is ("USB", "Ethernet", ...) and what said
+    /// so ("the nets' names", "the pins J1.D+ and J1.D-"): the default's
+    /// pass after the route (`pair_pass`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub interface: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recognised_by: String,
+    /// What became of it (`pair_pass`): "coupled" (at least half of each
+    /// net's track runs beside the other), "partly coupled", or
+    /// "single-ended" (routed as two ordinary nets; `why` says why).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    /// The share of each net's track that runs beside the other net (the
+    /// smaller of the two), measured on the board written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coupled_share: Option<f64>,
+    /// The two nets' track lengths apart in millimetres, vias not
+    /// counted: what the review's `emc.pair-skew` judges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_skew_mm: Option<f64>,
 }
 
 /// The pads at the unmatched end of a two-terminal differential pair.

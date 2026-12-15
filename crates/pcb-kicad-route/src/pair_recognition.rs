@@ -33,6 +33,13 @@ pub struct RecognisedPair {
 /// without its polarity), if any. The words are the name's runs of
 /// letters, in capitals.
 fn interface_of(base: &str) -> Option<&'static str> {
+    interface_and_word(base).map(|(interface, _)| interface)
+}
+
+/// `interface_of`, and whether a word of its own said it (not the lone
+/// `D` or `DATA` of USB's data lines, which other parts' pins carry too:
+/// a protection array's `D1+` and `D1-` on any two lines).
+fn interface_and_word(base: &str) -> Option<(&'static str, bool)> {
     let upper = base.to_ascii_uppercase();
     let words: Vec<&str> = upper
         .split(|c: char| !c.is_ascii_alphabetic())
@@ -51,7 +58,7 @@ fn interface_of(base: &str) -> Option<&'static str> {
         .iter()
         .any(|name| upper.contains(name))
     {
-        return Some("RS-485");
+        return Some(("RS-485", true));
     }
     const WORDS: [(&[&str], &str); 11] = [
         (
@@ -78,14 +85,21 @@ fn interface_of(base: &str) -> Option<&'static str> {
             "a differential clock",
         ),
     ];
+    // USB inside a word (`USBUP`, `EUSB`, `USBD`), but for a supply's.
+    if words
+        .iter()
+        .any(|word| word.contains("USB") && !word.starts_with('V'))
+    {
+        return Some(("USB", true));
+    }
     for (known, interface) in WORDS {
         if words.iter().any(|word| known.contains(word)) {
-            return Some(interface);
+            return Some((interface, true));
         }
     }
     // USB's D+ and D-: the name is `D` or `DATA` alone, or ends with it.
     match words.last() {
-        Some(&"D") | Some(&"DATA") => Some("USB"),
+        Some(&"D") | Some(&"DATA") => Some(("USB", false)),
         _ => None,
     }
 }
@@ -110,19 +124,28 @@ fn positive_of(name: &str) -> Vec<(String, String)> {
 }
 
 /// A net's own name: the last part of its sheet path, and of a net KiCad
-/// named after a pin (`Net-(U1-USB_DP)`) the text inside, with what
-/// stands before and after it.
+/// named after a pin (`Net-(U1-USB_DP)`, `Net-(J2-D+-PadA6)`) the pin's
+/// name, with what stands before and after it.
 fn leaf(net: &str) -> (&str, &str, &str) {
     let start = net.rfind('/').map_or(0, |slash| slash + 1);
     let name = &net[start..];
     if let Some(inner) = name
         .strip_prefix("Net-(")
         .and_then(|rest| rest.strip_suffix(')'))
+        && let Some(dash) = inner.find('-')
     {
-        let inner_start = start + "Net-(".len();
-        return (&net[..inner_start], inner, ")");
+        let pin_start = start + "Net-(".len() + dash + 1;
+        let pin = &inner[dash + 1..];
+        let pin = pin.find("-Pad").map_or(pin, |pad| &pin[..pad]);
+        return (&net[..pin_start], pin, &net[pin_start + pin.len()..]);
     }
     (&net[..start], name, "")
+}
+
+/// Whether a part is a connector, by its reference's letters.
+fn connector(reference: &str) -> bool {
+    let letters = reference.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+    ["J", "P", "CN", "CON", "USB", "X", "XS"].contains(&letters.to_ascii_uppercase().as_str())
 }
 
 /// A pad's pin names: its `pinfunction`, each alternative of a pin with
@@ -146,8 +169,12 @@ pub fn recognised_pairs(pcb: &Expr) -> Vec<RecognisedPair> {
         let reference = footprint
             .children()
             .iter()
-            .filter(|item| item.head() == Some("property"))
-            .find(|item| item.children().get(1).and_then(Expr::atom) == Some("Reference"))
+            .find(|item| {
+                (item.head() == Some("property")
+                    && item.children().get(1).and_then(Expr::atom) == Some("Reference"))
+                    || (item.head() == Some("fp_text")
+                        && item.children().get(1).and_then(Expr::atom) == Some("reference"))
+            })
             .and_then(|item| item.children().get(2).and_then(Expr::atom))
             .unwrap_or("");
         for pad in footprint
@@ -164,25 +191,8 @@ pub fn recognised_pairs(pcb: &Expr) -> Vec<RecognisedPair> {
             }
         }
     }
-    let mut found: BTreeMap<String, RecognisedPair> = BTreeMap::new();
-    // A net in two different pairs is in none.
-    let mut refused: BTreeSet<String> = BTreeSet::new();
-    let mut add = |pair: RecognisedPair, found: &mut BTreeMap<String, RecognisedPair>| {
-        let clash = found.values().any(|known| {
-            let same = known.positive == pair.positive && known.negative == pair.negative;
-            let shares = [&known.positive, &known.negative]
-                .iter()
-                .any(|net| **net == pair.positive || **net == pair.negative);
-            shares && !same
-        });
-        if clash {
-            refused.insert(pair.positive.clone());
-            refused.insert(pair.negative.clone());
-        } else {
-            found.entry(pair.positive.clone()).or_insert(pair);
-        }
-    };
     // By the nets' names.
+    let mut found: BTreeMap<String, RecognisedPair> = BTreeMap::new();
     for net in &nets {
         let (before, name, after) = leaf(net);
         for (partner, base) in positive_of(name) {
@@ -191,58 +201,85 @@ pub fn recognised_pairs(pcb: &Expr) -> Vec<RecognisedPair> {
                 continue;
             };
             if nets.contains(partner.as_str()) {
-                add(
-                    RecognisedPair {
-                        positive: net.to_string(),
-                        negative: partner,
-                        interface,
-                        by: "the nets' names".into(),
-                    },
-                    &mut found,
-                );
+                found.entry(net.to_string()).or_insert(RecognisedPair {
+                    positive: net.to_string(),
+                    negative: partner,
+                    interface,
+                    by: "the nets' names".into(),
+                });
             }
         }
     }
-    // By a part's pins.
+    let named: BTreeSet<String> = found
+        .values()
+        .flat_map(|pair| [pair.positive.clone(), pair.negative.clone()])
+        .collect();
+    // By a part's pins: a connector's, pins whose own word says the
+    // interface, or two parts that say the same of the same two nets.
+    let mut by_pins: BTreeMap<(&str, &str), (RecognisedPair, bool, BTreeSet<&str>)> =
+        BTreeMap::new();
     for (reference, pads) in &parts {
         for (pin, net) in pads {
             for (partner, base) in positive_of(pin) {
-                let Some(interface) = interface_of(&base) else {
+                let Some((interface, word)) = interface_and_word(&base) else {
                     continue;
                 };
-                let others: BTreeSet<&str> = pads
-                    .iter()
-                    .filter(|(other, _)| *other == partner)
-                    .map(|(_, other)| *other)
-                    .collect();
+                let nets_of = |name: &str| -> BTreeSet<&str> {
+                    pads.iter()
+                        .filter(|(other, _)| *other == name)
+                        .map(|(_, net)| *net)
+                        .collect()
+                };
                 // One net on the positive pins and one other on the negative.
-                let positives: BTreeSet<&str> = pads
-                    .iter()
-                    .filter(|(other, _)| other == pin)
-                    .map(|(_, other)| *other)
-                    .collect();
-                let (Some(negative), 1, 1) = (others.first(), others.len(), positives.len()) else {
+                let (positives, negatives) = (nets_of(pin), nets_of(&partner));
+                let (Some(negative), 1, 1) = (negatives.first(), negatives.len(), positives.len())
+                else {
                     continue;
                 };
                 if negative == net {
                     continue;
                 }
-                add(
-                    RecognisedPair {
-                        positive: net.to_string(),
-                        negative: negative.to_string(),
-                        interface,
-                        by: format!("the pins {reference}.{pin} and {reference}.{partner}"),
-                    },
-                    &mut found,
-                );
+                let entry = by_pins.entry((net, negative)).or_insert_with(|| {
+                    (
+                        RecognisedPair {
+                            positive: net.to_string(),
+                            negative: negative.to_string(),
+                            interface,
+                            by: format!("the pins {reference}.{pin} and {reference}.{partner}"),
+                        },
+                        false,
+                        BTreeSet::new(),
+                    )
+                });
+                entry.1 |= word || connector(reference);
+                entry.2.insert(reference);
             }
         }
     }
-    found
+    let by_pins: Vec<RecognisedPair> = by_pins
         .into_values()
-        .filter(|pair| !refused.contains(&pair.positive) && !refused.contains(&pair.negative))
-        .collect()
+        .filter(|(_, strong, parts)| *strong || parts.len() >= 2)
+        .map(|(pair, ..)| pair)
+        .collect();
+    // The names go first: a pair by pins that takes a net of a pair by
+    // name is none, and a net in two pairs by pins is in none.
+    for pair in &by_pins {
+        let same = found
+            .get(&pair.positive)
+            .is_some_and(|known| known.negative == pair.negative);
+        let clash = named.contains(&pair.positive)
+            || named.contains(&pair.negative)
+            || by_pins.iter().any(|other| {
+                other != pair
+                    && [&other.positive, &other.negative]
+                        .iter()
+                        .any(|net| **net == pair.positive || **net == pair.negative)
+            });
+        if !same && !clash {
+            found.insert(pair.positive.clone(), pair.clone());
+        }
+    }
+    found.into_values().collect()
 }
 
 #[cfg(test)]
@@ -283,6 +320,8 @@ mod tests {
     fn interfaces_are_told_by_the_names_words() {
         for (base, interface) in [
             ("USB_D", Some("USB")),
+            ("USBUP", Some("USB")),
+            ("VUSB", None),
             ("D", Some("USB")),
             ("/Left/USB/DATA", Some("USB")),
             ("ENET_TRD0_", Some("Ethernet")),
@@ -322,6 +361,11 @@ mod tests {
             ("U3", "2", "USB_DM"),
             ("U4", "1", "Net-(U4-TX_P)"),
             ("U4", "2", "Net-(U4-TX_N)"),
+            // An op-amp's inputs and a diode's pins, as KiCad names them.
+            ("U5", "1", "Net-(U5D-+)"),
+            ("U5", "2", "Net-(U5D--)"),
+            ("D6", "1", "Net-(D6-+)"),
+            ("D6", "2", "Net-(D6--)"),
         ]);
         assert_eq!(
             names(&pcb),
@@ -354,6 +398,28 @@ mod tests {
         assert_eq!(pairs[0].by, "the pins J1.D+ and J1.D-");
         assert_eq!(pairs[1].positive, "Net-(R1-Pad1)");
         assert_eq!(pairs[1].negative, "Net-(R2-Pad1)");
+    }
+
+    #[test]
+    fn a_protection_arrays_pins_alone_say_nothing() {
+        // An array with pins D1+ and D1- on two lines of a card socket.
+        let array = [("U23", "D1+", "/SD/DET"), ("U23", "D1-", "/SD/VDD")];
+        assert!(recognised_pairs(&board(&array)).is_empty());
+        // A second part saying the same of the same nets makes the pair.
+        let mut both = array.to_vec();
+        both.extend([("U1", "D+", "/SD/DET"), ("U1", "D-", "/SD/VDD")]);
+        assert_eq!(recognised_pairs(&board(&both)).len(), 1);
+        // Pins never take a net from a pair by name.
+        let named = [
+            ("J1", "D+", "USB_D+"),
+            ("J1", "D-", "OTHER"),
+            ("U1", "PA12", "USB_D+"),
+            ("U1", "PA11", "USB_D-"),
+        ];
+        assert_eq!(
+            names(&board(&named)),
+            vec![("USB_D+".into(), "USB_D-".into(), "USB")]
+        );
     }
 
     #[test]

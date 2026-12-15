@@ -187,6 +187,17 @@ pub(super) fn find_pairs(board: &core::Board, config: &KiCadBoardRouterConfig) -
         .collect();
     let mut pairs = Vec::new();
     let parts = part_pads(board);
+    // The pass after the route names its pairs (`pair_filter`).
+    if let Some(filter) = &config.pair_filter {
+        for [positive, negative] in filter {
+            if let (Some(&positive), Some(&negative)) =
+                (ids.get(positive.as_str()), ids.get(negative.as_str()))
+            {
+                pairs.extend(pair_of_nets(board, config, &parts, [positive, negative]));
+            }
+        }
+        return pairs;
+    }
     for (index, net) in board.nets.iter().enumerate() {
         let Some((partner, _, true)) = crate::project_rules::diff_pair_of(&net.name) else {
             continue;

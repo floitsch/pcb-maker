@@ -97,6 +97,7 @@ pub(super) fn probe_input(
 ) -> Option<NativeInput> {
     if config.skip_native_verification
         || config.kicad_kept.is_some()
+        || config.pair_pass
         || config.route_reuse_clearance_unverified
         || config.route_reuse_preserve_input_layers
         || config.pours == KiCadPourMode::Tracks
