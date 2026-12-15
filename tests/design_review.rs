@@ -223,3 +223,37 @@ fn a_route_prints_the_review_before_its_verdict_and_keeps_the_verdict() {
     // The project's review.json came along with the result.
     assert!(out.join("review.json").is_file());
 }
+
+/// Every rule has its section in docs/agents/review.md, where a
+/// finding's `doc` points, and is named in docs/design-review.md.
+#[test]
+fn every_rule_is_documented() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let user = fs::read_to_string(root.join("docs/agents/review.md")).unwrap();
+    let judged = fs::read_to_string(root.join("docs/design-review.md")).unwrap();
+    for rule in &pcb_kicad::REVIEW_RULES {
+        let anchor = format!("<a id=\"{}\"></a>", rule.id.replace('.', "-"));
+        assert!(
+            user.contains(&anchor),
+            "docs/agents/review.md lacks {anchor}"
+        );
+        assert!(user.contains(&format!("**`{}`**", rule.id)), "{}", rule.id);
+        assert!(
+            judged.contains(&format!("`{}`", rule.id)),
+            "docs/design-review.md lacks {}",
+            rule.id
+        );
+        // A commercial-only rule says so where it is described.
+        if rule.commercial_only {
+            let section = &user[user.find(&anchor).unwrap()..];
+            let end = section[1..]
+                .find("<a id=")
+                .map_or(section.len(), |at| at + 1);
+            assert!(
+                section[..end].contains("commercial boards only"),
+                "{}",
+                rule.id
+            );
+        }
+    }
+}

@@ -60,7 +60,10 @@ the saved file and repeat with `--refill-zones`. A difference in open
 connections means the saved and regenerated copper need separate review.
 
 Other commands: `drc-kicad-board` (KiCad's DRC, cached), `score-kicad-board`
-(quality measures and price), `repair-kicad-silkscreen`, `swap-kicad-pins`,
+(quality measures and price), `review-kicad-board` (questionable design
+choices as findings to fix or to accept in `review.json`; a layout, a route
+and a release print its counts in `review` lines, which never change the
+verdict), `repair-kicad-silkscreen`, `swap-kicad-pins`,
 `export-kicad-fab` (fab files without the DRC gate), `strip-kicad-tracks`,
 `strip-kicad-copper`. Output directories must not exist yet.
 

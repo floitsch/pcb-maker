@@ -1009,7 +1009,7 @@ pub fn review_board(
         .accept
         .iter()
         .zip(&used)
-        .filter(|(entry, used)| !**used && rules.iter().any(|id| *id == entry.rule))
+        .filter(|(entry, used)| !**used && rules.contains(&entry.rule))
         .map(|(entry, _)| entry.clone())
         .collect();
     let mut summary = KiCadReviewSummary {
@@ -1236,6 +1236,10 @@ impl KiCadReview {
 pub(super) mod tests {
     use super::*;
 
+    /// A pad of a test footprint: name, kind, dx, dy, w, h, net, extra
+    /// forms.
+    pub(super) type TestPad<'a> = (&'a str, &'a str, f64, f64, f64, f64, &'a str, &'a str);
+
     /// A two-layer board of 40 x 30 mm at (100, 100) with `items` on it.
     pub(super) fn board(items: &str) -> String {
         format!(
@@ -1255,7 +1259,7 @@ pub(super) mod tests {
         value: &str,
         x: f64,
         y: f64,
-        pads: &[(&str, &str, f64, f64, f64, f64, &str, &str)],
+        pads: &[TestPad],
     ) -> String {
         let mut text = format!(
             "  (footprint \"{name}\" (layer \"F.Cu\") (at {x} {y})\n    (property \"Reference\" \"{reference}\" (at 0 -2) (layer \"F.SilkS\"))\n    (property \"Value\" \"{value}\" (at 0 2) (layer \"F.Fab\"))\n"

@@ -269,7 +269,7 @@ pub(super) fn plane_gap(context: &Context, out: &mut Vec<Raw>) {
 /// A board of two layers or more with an IC and a ground net and no zone
 /// on a ground net.
 pub(super) fn no_ground_pour(context: &Context, out: &mut Vec<Raw>) {
-    if context.copper.len() < 2 || !context.fitted().any(|part| is_ic(part)) {
+    if context.copper.len() < 2 || !context.fitted().any(is_ic) {
         return;
     }
     let grounds: Vec<&String> = context.net_pads.keys().filter(|net| ground(net)).collect();
