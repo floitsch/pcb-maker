@@ -251,11 +251,16 @@ with; it is not a board a designer would sign off without review (see
   get meanders and are reported per net (`lengths` in the verdict), but
   no completed length-matched bus has been measured against a designer's
   board. Treat such a board as unsupported.
-- **Differential pairs** are off by default in a layout, and when asked
-  for they couple only where the pads lie side by side: expect a part of
-  the pairs coupled (40 % of the pair track beside its partner against
-  the designer's 85 % on the one board measured, 2026-11-30), and on a
-  dense board fewer connections.
+- **Differential pairs** couple only where the placement lets them:
+  between two parts whose pads of the pair lie side by side. On the
+  tool's own placements a pair's series resistors often stand apart and
+  the pair then stays single-ended (the verdict says so per pair);
+  `"pair_rows": true` in the layout's placer config places them side by
+  side, which took one keyboard from 0 to 2 of its 3 USB pairs coupled
+  ([docs/experiments/pairs-default.md](docs/experiments/pairs-default.md)).
+  The impedance is not controlled: width and gap are the project's, and
+  no stackup is read. Pairs whose names do not say the interface (an
+  FPGA bank's `Z0_P`/`Z0_N`) are not recognised.
 - **Rules the router does not keep.** Custom rules it does not model
   (creepage, rules on areas, conditions it cannot parse) are listed in
   the verdict and in `board-router.json`; KiCad's DRC still checks the
