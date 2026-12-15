@@ -37,7 +37,10 @@ what the missing connections mean, not by their names; a missing
 connection with a zone on a side is still named by the zone in one
 check and by a via or track of its island in the next, and where a
 repair searches still follows the names, so a board whose repairs work
-on such an open can still come out two ways (see "Gotchas"). A layout's default budget is 1500 s of work:
+on such an open can still come out two ways (see "Gotchas"). A mask
+aperture over copper of several nets, which KiCad reports by other
+copper and in other numbers from check to check, is one finding per
+aperture before anything reads it (`mask_aperture.rs`, 2026-12-15). A layout's default budget is 1500 s of work:
 the placement race gets up to 40 %, the moves up to 65 % of the total,
 the final ladder what is left.
 
@@ -594,12 +597,53 @@ CPU pairs reserve for both sides at once and start both inside it
   cut (`repair`, `kicad`, `deadline`; exit 3), and
   `PCB_ROUTER_NO_WALL_GUARD` also drops `deadline_seconds` and the
   steps' safety stops, so a determinism check has no wall clock in it.
-  Still wall clock without a note: the wall time of `plan_row_escapes`
-  booked as work (`route.rs`, `diff_pairs/plan.rs`: only with
-  `prepared_row_escape_pads`), the decoupling shortcut's 60 s publish
-  and the candidate ranker's reference check (`verdict.rs`), and the
-  memory ledger's room deciding how many probes run side by side
-  (`routers_side_by_side`). The expansion tier's `deadline_seconds` of
+  The third input was KiCad's `solder_mask_bridge` under a mask
+  aperture (an item on a mask layer and no copper layer: a text, a
+  line, a mask-only pad) over copper of several nets: KiCad's test
+  remembers the first copper item it meets under the aperture and
+  reports the later ones of other nets, on several threads, so the
+  number of findings and the copper named change from check to check
+  (OpenESC-20x20 4in1-mini, the text `ESC` on B.Mask over four nets:
+  33, 35 or 36 findings in eight checks of one file, five different
+  multisets). The open repair compares violations whole and by count,
+  so it refused a net's copper in one run and accepted it in the next
+  (36, 37, 38 or 39 unconnected items from one input and binary; the
+  routes and every trial's search were equal). `mask_aperture.rs`
+  (2026-12-15) rewrites every fresh and cached report to one finding
+  per aperture, side and severity, with the aperture as its only item;
+  what is lost is that copper of one more net under an aperture that
+  already bridges is no new finding. Bridges between items with copper
+  are tested pair by pair and stay as KiCad wrote them.
+  Route mode's rung probes were the fourth: a wave of probes side by
+  side charged all of its probes, a probe alone ended the probing when
+  it completed and re-asked the shares before the next, so the work
+  left for the ladder followed the wave's size (the threads and the
+  memory ledger's room). Since 2026-12-15 the probes count as run one
+  after the other whatever ran side by side (a probe beside a complete
+  rung, or one the shares no longer admit, is dropped uncharged;
+  `route_mode_a_complete_probe_ends_the_probing_whatever_ran_beside_it`).
+  The memory free still decides how many probes, rungs, seeds and race
+  placements run side by side (`routers_side_by_side`), which changes
+  the wall clock and the peak, not what is charged or kept.
+  No wall clock is booked as work any more (`plan_row_escapes` books a
+  millisecond a pad), and in the layout crate every limit that skips or
+  drops a step is a noted cut (2026-12-15: the layout's deadline after
+  the routes, `LayoutContext::wall_passed`, about 25 callers: the
+  repairs, the fills' publication, the reuse trials; the routed
+  board's fill publication; the relocation's search and verification;
+  the terminal launch's stored-board check; the hatch, rule-area,
+  local-pour and dangling repairs; the retry comparison; the candidate
+  ranking's reference check; a feed's fill publication). Not off under
+  `PCB_ROUTER_NO_WALL_GUARD`, though noted when they fire: the
+  relocation's `safety_cap` limits (150 s and 24 s, stretched), the
+  fixed limits of the standalone repairs (rule area 20 s, local pour
+  60 s, dangling 150 s, the diagnosis' 15 s, a feed's 60 s) and route
+  mode's `deadline_seconds` as the fill publication and the retry
+  comparison read it (`agent_cli.rs`). A wait in the memory ledger
+  before a KiCad check counts against a limit computed before it: a
+  noted cut under memory pressure, not a silent change.
+  `experiments/determinism/stress.sh` runs a board list cold N times,
+  half beside busy loops and held memory, and compares the hashes. The expansion tier's `deadline_seconds` of
   three times the budget passes inside the repairs of boards with slow
   checks (Wonkle: 7 checks of 9 to 13 s): such a row is now CUT.
   What still reads the names, and can decide otherwise when a side

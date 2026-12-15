@@ -14,7 +14,13 @@ Nothing has to be set for that. One exception is known: KiCad's check
 names a missing connection between a zone and a pad by other items from
 run to run, and on a board whose last repairs work on such a connection
 two runs can end with different copper there (both are checked by KiCad
-as usual).
+as usual). What KiCad's check otherwise reports differently from run to
+run on one file is made the same before anything reads it: the items
+that name a missing connection between pads, vias and tracks, and a
+`solder_mask_bridge` under a mask-only item (a text or a line on a mask
+layer) over copper of several nets, which `drc.json` lists once per such
+item, with the item alone, where KiCad lists it once per copper item it
+happened to meet, other items in the next run.
 
 - A run measures the machine in its first second and prints it (`work
   rate: ... (reference); measured ... 0.35 and 0.16 of the reference`).
@@ -42,7 +48,9 @@ as usual).
   not compare its board with another run's. That holds for the repairs
   after the route too (since 2026-12-10): a repair that a deadline or a
   step's safety stop ended or refused is listed as `repair`, a kicad-cli
-  run past its timeout or a check's safety stop as `kicad`. Route mode's
+  run past its timeout or a check's safety stop as `kicad`, and a
+  layout's step after its routes (a repair, the saving of the fills)
+  that its deadline skipped as `layout` (since 2026-12-15). Route mode's
   `deadline_seconds` counts KiCad's checks, which are not work there: a
   deadline of three times the budget passes inside the repairs of a
   board whose check takes ten seconds, and the run is then cut. With

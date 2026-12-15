@@ -59,7 +59,8 @@ row = {"name": name, "mode": mode, "threads": int(threads), "run": int(run), "lo
 if mode == "layout":
     row["placed"] = sha(os.path.join(work, "layout", "placed", board + ".kicad_pcb"))
 try:
-    verdict = json.load(open(os.path.join(result, "verdict.json")))
+    # A layout's verdict lies beside its result directory.
+    verdict = json.load(open(os.path.join(result if mode == "route" else os.path.dirname(result), "verdict.json")))
     row["unconnected"] = verdict.get("kicad_unconnected_items")
     row["work"] = round(verdict.get("work_seconds") or 0, 1)
 except (OSError, ValueError):
