@@ -169,4 +169,5 @@ def main():
         print(f"| {what} | {df} | {db} | {db / (df + db):.0%} | {tf} | {tb} | {tb / (tf + tb):.0%} | {agree[what][0]} of {agree[what][1]} |")
 
 
-main()
+if __name__ == "__main__":
+    main()

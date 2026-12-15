@@ -2194,12 +2194,13 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         // Not complete on the compact size: on the designers' size next
         // (the attempt keeps its verdict among its files).
         write_verdict(output, Some(&report), &verdict).map_err(Failure::Internal)?;
-        return Err(attempt.go_on(
-            &given,
-            output,
-            &verdict.reason,
-            facts.work_seconds.unwrap_or(0.0),
-        ));
+        // This attempt's own work (the verdict's includes the attempt's
+        // before it).
+        let own_work = facts.work_seconds.unwrap_or(0.0)
+            - followed
+                .as_ref()
+                .map_or(0.0, |previous| previous.work_seconds);
+        return Err(attempt.go_on(&given, output, &verdict.reason, own_work));
     }
     print_review(
         Some(Path::new(&positional[0])),
