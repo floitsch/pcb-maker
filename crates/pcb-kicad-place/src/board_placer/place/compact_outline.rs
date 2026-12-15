@@ -64,6 +64,8 @@ pub fn compact_outline(
     let size = |factor: Option<f64>| -> Result<Option<[f64; 2]>, String> {
         let mut config = resolved.clone();
         config.compact_outline = factor;
+        // The size is the same with every part on the front (`prepare`).
+        config.compact_both_sides = true;
         Ok(prepare_board(source_directory, board_id, &config, None)?.outline_size)
     };
     let (Some(compact), Some(designers)) = (size(Some(COMPACT_AREA_FACTOR))?, size(None)?) else {
@@ -110,7 +112,25 @@ pub fn place_kicad_board_compact_first(
     };
     let mut compact = config.clone();
     compact.compact_outline = Some(sizes.factor);
-    let result = fitting(&compact)?;
+    let missed = |result: &KiCadBoardPlacerResult| result.unplaced.len() + result.illegal.len();
+    // Every part on the front first; with the sides chosen where that
+    // leaves parts without a place and the choice has parts for the back.
+    let mut result = fitting(&compact)?;
+    if missed(&result) > 0
+        && result
+            .sides
+            .as_ref()
+            .is_some_and(|sides| sides.kept_on_front > 0)
+    {
+        eprintln!(
+            "placer: the compact outline leaves {} parts without a place on one side: choosing parts for the back",
+            missed(&result)
+        );
+        fs::remove_dir_all(output_directory)
+            .map_err(|error| format!("failed to remove {}: {error}", output_directory.display()))?;
+        compact.compact_both_sides = true;
+        result = fitting(&compact)?;
+    }
     let without_place: BTreeSet<&str> = result
         .unplaced
         .iter()
@@ -134,6 +154,8 @@ pub fn place_kicad_board_compact_first(
                 .join(", ")
         ),
         work_seconds: result.work_seconds,
+        one_sided: false,
+        before: None,
         directory: None,
     };
     eprintln!(

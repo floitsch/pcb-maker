@@ -47,9 +47,10 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
      part's `place` entry in `constraints.json` to release it).
 2. **Place check: do the parts fit, and do the constraints hold?** No
    routing; seconds to a few minutes. On an outline the tool sizes it
-   checks the compact size first (a yes there says the parts fit; the
-   layout may still go on at the larger size where the board does not
-   route on the compact one, and says so).
+   checks the compact size first, with every part on the front (a yes
+   there says the parts fit; the layout may still go on with parts on
+   the back, or at the larger size, where the board does not route so,
+   and says so).
    - Exit 0: go on.
    - Exit 1: the `next:` lines name the edit (parts on the back, a larger
      outline as a ready `"outline"` entry, a looser constraint). Edit
@@ -62,10 +63,14 @@ pcb-maker fab-kicad-board out/result B release --profile jlcpcb --input work
      observations (parts on the back, supply widths, decoupling). Where
      the tool sized the outline, `sized_outline` in the verdict has the
      size, whether it is the compact one, and the `outline` entry that
-     pins it for later runs; where the compact size did not complete,
-     its attempt is in `out/compact-attempt/` and the board is on the
-     larger size (the first lines of the run say so, and that a third of
-     the budget went there).
+     pins it for later runs. The compact size is laid out with every
+     part on the front first; where that did not complete, its attempt
+     is in `out/compact-attempt-one-side/` and the board has parts the
+     tool chose on the back (a `next:` line lists what to add to `front`
+     for one-sided assembly); where the compact size did not complete
+     at all, its attempt is in `out/compact-attempt/` and the board is
+     on the larger size (the first lines of the run say so, and that a
+     third of the budget went to each attempt).
    - Exit 1 (`incomplete`): act on the first `next:` lines, in their
      order; `out/verdict.json` has each in full under `next_actions`,
      often with a ready command (another `--placement-seed`, a `near`
@@ -112,8 +117,9 @@ footprint and clearance checks.
   indicators, parts over the edge and locked parts where they are (both
   below). Without either, `"outline": {}` in `constraints.json` sizes
   the board from the parts: the tool tries a compact board first (1.25
-  times the parts' area with their spacing, parts on both sides where
-  the front alone would be over 70 % full) and goes on at the size
+  times the parts' area with their spacing; every part on the front,
+  and parts on both sides where that layout does not end complete) and
+  goes on at the size
   designers use at the median (2 times on two copper layers, 1.5 on
   more) where parts find no place on it or the layout on it does not
   end complete; `sized_outline` in the verdict says which size the board

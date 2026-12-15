@@ -143,6 +143,14 @@ pub(super) fn prepare_board_with_front_retry(
         // (`side_assign`): a board the tool lays out on two sides is sized
         // for two. The front retry's exclusion stays out of the size, so
         // the retry places on the same outline.
+        //
+        // On the compact size the board is sized likewise, and placed
+        // with every part on the front first (`one_side`): the layout
+        // itself says whether one side does, and the caller goes on with
+        // the sides chosen where it does not (`compact_both_sides`).
+        let one_side = config.compact_outline.is_some()
+            && !config.compact_both_sides
+            && config.allow_back.is_empty();
         let mut sized = pcb.clone();
         let at_area = lower_with_sides(&mut sized, &config, None)?;
         let settled = settle_outline(&at_area, area_size, part_area);
@@ -159,7 +167,20 @@ pub(super) fn prepare_board_with_front_retry(
             outline_size = applied.outline_size;
             keepout_warnings = applied.keepout_warnings;
             outline_sources = applied.outline_sources;
-            lower_with_sides(&mut pcb, &config, exclude_from_automatic_back)?
+            if one_side {
+                let mut chosen = pcb.clone();
+                let with_sides = lower_with_sides(&mut chosen, &config, None)?;
+                if with_sides.back_side_assignments.is_empty() {
+                    pcb = chosen;
+                    with_sides
+                } else {
+                    lower_on_front(&pcb, &config, &with_sides)?
+                }
+            } else {
+                lower_with_sides(&mut pcb, &config, exclude_from_automatic_back)?
+            }
+        } else if one_side && !at_area.back_side_assignments.is_empty() {
+            lower_on_front(&pcb, &config, &at_area)?
         } else if exclude_from_automatic_back.is_some() {
             lower_with_sides(&mut pcb, &config, exclude_from_automatic_back)?
         } else {
@@ -209,6 +230,23 @@ fn lower_with_sides(
     }
     lowered.sides = super::side_assign::sides_report(&lowered, &choice);
     lowered.back_side_assignments = choice.moved;
+    Ok(lowered)
+}
+
+/// Lowers the board with every part on the side it has, where the choice
+/// of sides (`chosen`) would have put parts on the back: the compact
+/// size's first placement (`side_assign::kept_on_front`).
+fn lower_on_front(
+    pcb: &Expr,
+    config: &KiCadBoardPlacerConfig,
+    chosen: &LoweredPlacement,
+) -> Result<LoweredPlacement, String> {
+    let mut lowered = lower_placement(pcb, config).map_err(crate::exit::input_error)?;
+    let would_move = chosen.back_side_assignments.len();
+    eprintln!(
+        "placer: every part stays on the front on the compact size (one side first; the choice of sides would put {would_move} SMD footprints on the back)"
+    );
+    lowered.sides = super::side_assign::kept_on_front(&lowered, would_move);
     Ok(lowered)
 }
 

@@ -256,7 +256,7 @@ fn sized_outline(
         room.smallest_outline_mm[0],
         room.smallest_outline_mm[1],
         if outline.compact_factor.is_some() {
-            "a place check and a layout of this project try this size first at every seed, and go on at the designers' size where parts find no place on it or the layout does not end complete (sized_outline.compact_attempt then says what it left)"
+            "a place check and a layout of this project try this size first at every seed, with every part on the front and then with parts the tool chooses on the back, and go on at the designers' size where parts find no place on it or the layout does not end complete (sized_outline.compact_attempt then says what it left)"
         } else {
             "a place check and a layout of this project get this size at every seed"
         },

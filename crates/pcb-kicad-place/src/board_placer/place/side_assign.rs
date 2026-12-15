@@ -64,6 +64,15 @@ pub struct KiCadSides {
     /// other part (a pattern where one fits, else the references).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub front_only: Vec<String>,
+    /// On the compact size of its own outline the tool keeps every part
+    /// on the front first, although the front is over the target: the
+    /// parts it would put on the back otherwise.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub kept_on_front: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl KiCadSides {
@@ -453,7 +462,29 @@ pub(super) fn sides_report(lowered: &LoweredPlacement, choice: &SideChoice) -> O
         nets_on_both_sides: nets_on_both_sides(&lowered.problem),
         left_because,
         front_only: choice.front_only.clone(),
+        kept_on_front: 0,
     })
+}
+
+/// The report of a board on the compact size of the tool's own outline
+/// whose parts all stay on the front, where the choice would have put
+/// `would_move` of them on the back (`lowered` is the board without the
+/// choice). A designer uses the back when the front does not do, and a
+/// board assembled on one side is the cheaper one: the tool tries that
+/// first and chooses sides where the board does not come out
+/// (`KiCadBoardPlacerConfig::compact_both_sides`).
+pub(super) fn kept_on_front(lowered: &LoweredPlacement, would_move: usize) -> Option<KiCadSides> {
+    let choice = SideChoice {
+        moved: Vec::new(),
+        left_because: Some(format!(
+            "on the compact size of its own outline the tool keeps every part on the front first (one-sided assembly; it would put {would_move} surface-mount parts on the back); where the board does not come out on one side, the tool chooses parts for the back at this size, and after that the board grows to the designers' size. placer.allow_back names parts that may go to the back at once"
+        )),
+        front_only: Vec::new(),
+        given: crate::placement_room::room(&lowered.problem, &lowered.references, false),
+    };
+    let mut report = sides_report(lowered, &choice)?;
+    report.kept_on_front = would_move;
+    Some(report)
 }
 
 /// Nets with surface-mount pads on both sides (a drilled pad is on both

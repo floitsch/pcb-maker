@@ -369,8 +369,17 @@ pub struct KiCadCompactAttempt {
     /// What the attempt left: parts without a place, or the layout's
     /// verdict on that size.
     pub outcome: String,
-    /// The work the attempt took, part of the run's.
+    /// The work the attempt took, part of the run's (both attempts'
+    /// where the compact size was tried on one side and then on two).
     pub work_seconds: f64,
+    /// The attempt kept every part on the front, and the board is on the
+    /// compact size with parts on both sides.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_sided: bool,
+    /// The attempt with every part on the front that came before this
+    /// one, where the compact size was tried on one side and then on two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Box<KiCadCompactAttempt>>,
     /// A layout's attempt: its files (the placement, the routed board,
     /// its verdict).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -380,10 +389,23 @@ pub struct KiCadCompactAttempt {
 impl KiCadSizedOutline {
     /// Records the compact attempt this size follows, in the summary too.
     pub fn note_compact_attempt(&mut self, attempt: KiCadCompactAttempt) {
-        self.summary.push_str(&format!(
-            "; the compact size of {} x {} mm ({} times the parts' area) was tried first and left {}",
-            attempt.size_mm[0], attempt.size_mm[1], attempt.area_factor, attempt.outcome
-        ));
+        if attempt.one_sided {
+            self.summary.push_str(&format!(
+                "; with every part on the front this size was tried first and left {}, so the tool chose parts for the back",
+                attempt.outcome
+            ));
+        } else {
+            self.summary.push_str(&format!(
+                "; the compact size of {} x {} mm ({} times the parts' area) was tried first and left {}",
+                attempt.size_mm[0], attempt.size_mm[1], attempt.area_factor, attempt.outcome
+            ));
+            if let Some(before) = &attempt.before {
+                self.summary.push_str(&format!(
+                    " with parts on both sides (with every part on the front before that: {})",
+                    before.outcome
+                ));
+            }
+        }
         self.compact_attempt = Some(attempt);
     }
 
