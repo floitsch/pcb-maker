@@ -224,10 +224,14 @@ with; it is not a board a designer would sign off without review (see
   the designer's placement, OpenESC-30x30 4in1 84 against 15, glasgow
   revC3 53 against 17.
 - **The designer's board size is often not reached.** The outline the
-  tool sizes from the parts is larger than a dense designer's board, and
-  on the designer's own outline parts may find no place (the trial of
-  2026-12-09: one board completed only on 1.87 times the designer's
-  area). The place check says so in seconds and names an outline on
+  tool sizes from the parts is tried compact first and grows when the
+  compact layout does not complete: on 22 boards laid out from their
+  schematics the median is 0.96 times the designer's area, with single
+  boards at 1.8 to 3 times (measured 2026-12-15,
+  [docs/experiments/compact-outline.md](docs/experiments/compact-outline.md));
+  a compact board has parts on both sides. On the designer's own
+  outline parts may find no place (the trial of 2026-12-09: one board
+  completed only on 1.87 times the designer's area). The place check says so in seconds and names an outline on
   which every part found a place.
 - **Panels and repeated circuits.** A panel of copies of one circuit is
   placed copy by copy, and a file with several different boards needs to

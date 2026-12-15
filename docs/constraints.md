@@ -721,12 +721,19 @@ parts on the back before it places, without a setting:
   go to the back, as on designers' boards.
 - **How many:** enough for both sides to end equally full; the pins of
   the front's through-hole parts count as the back's.
-- **An outline the tool sizes** (`"outline": {}`) is sized for one side
-  (1.5 times the parts' area on more than two copper layers, twice on
-  two), which leaves the front below that level: such a board stays on
-  one side. Where the edge band or held parts take so much of a small
-  board that the front passes the level all the same, the sides are
-  chosen before the size is settled.
+- **An outline the tool sizes** (`"outline": {}`) is tried compact first
+  (1.25 times the parts' area with spacing, since 2026-12-15): on that
+  size the front is over the level, so parts go to the back unless they
+  are through-hole or held on the front. Where the compact layout does
+  not complete in a third of the budget, the layout runs again on the
+  larger size (1.5 times the parts' area on more than two copper layers,
+  twice on two), which leaves the front below the level: that board
+  stays on one side. The verdict's `sized_outline` says which size the
+  board is on and why (`compact`, `compact_attempt`). Where the edge
+  band or held parts take so much of a small board that the front
+  passes the level all the same, the sides are chosen before the size
+  is settled. A `front` entry keeps the parts on the front
+  ([agents/schematic.md](agents/schematic.md)).
 - **Which:** the set that leaves the fewest small nets with pads on both
   sides (each needs a via). A part moves with the parts it shares small
   nets with: a resistor on an IC's pin stays on the IC's side, and an IC

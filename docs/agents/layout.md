@@ -124,8 +124,11 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      (`"outline": {}`, the import's starter: the size is computed from
      the project and takes none of the placement's work; `sized_outline`
      in `board-placer.json` and the verdict says the size, what set it,
-     how full it is and the `outline` entry that pins it, and the place
-     check's size is the layout's). Only `"outline": {"shrink": true}`
+     how full it is and the `outline` entry that pins it. The compact
+     size is tried first: a place check that passes on it does not
+     promise that the layout stays on it, since a layout that does not
+     complete compact runs again on the larger size and says so in
+     `sized_outline.compact_attempt`). Only `"outline": {"shrink": true}`
      sizes by trial placements, whose work comes out of those 600 s
      first. A layout
      with `total_seconds` under 1250 or a place check with

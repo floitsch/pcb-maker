@@ -97,7 +97,7 @@ stable ones are those an agent needs to decide what to do next:
 | `room`: `outline_mm`, `usable_mm2`, `parts_mm2`, `utilization`, `suggested_outline_mm` | stable |
 | `room.fitted_outline`: `placed`, `size_mm`, `corner_mm`, `entry` (the `outline` entry to paste into `constraints.json`), `summary` | stable (new on 2026-12-09) |
 | `room`: `target_utilization`, `missing_mm2`, `smallest_outline_mm`, `limits`; `room.fitted_outline`: `kept_edges`, `held_off_edge`, `shape_lost`, `tried`, `work_seconds` | experimental |
-| `sized_outline` (`size_mm`, `pin`, `summary`) | stable; its other fields experimental |
+| `sized_outline` (`size_mm`, `pin`, `summary`) | stable; its other fields experimental (among them `compact` and `compact_attempt`, new 2026-12-15) |
 | `alternate_placement_seed` (the seed a `next:` line advises) | experimental |
 | every other field (about a hundred: `new_findings`, `preexisting_*`, `footprint_findings`, `input_findings`, `walled_pads`, `repairs`, `route_reuse`, `diff_pairs`, `lengths`, `pours`, `supply_widths`, `decoupling_at_pins`, `panel_copies`, `sub_boards`, `race`, the work rates, ...) | experimental |
 
