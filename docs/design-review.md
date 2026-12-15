@@ -184,12 +184,12 @@ on our layout and not on the designer's.
 | `power.switch-inductor-far` | 3 | 12 | 7 | 17 | 5 |
 | `power.exposed-pad-no-vias` | 19 | 41 | 20 | 56 | 8 |
 | `power.mains-clearance` | 0 | 0 | 0 | 0 | 0 |
-| `emc.plane-gap` | 38 | 152 | 41 | 166 | 18 |
+| `emc.plane-gap` | 34 | 111 | 39 | 131 | 18 |
 | `emc.no-ground-pour` | 2 | 2 | 0 | 0 | 0 |
 | `emc.crystal-far` | 7 | 29 | 12 | 30 | 7 |
 | `emc.track-under-crystal` | 14 | 27 | 21 | 56 | 9 |
 | `emc.antenna-not-at-edge` | 1 | 1 | 3 | 3 | 3 |
-| `emc.pair-skew` | 5 | 7 | 17 | 28 | 15 |
+| `emc.pair-skew` | 1 | 1 | 9 | 11 | 9 |
 | `emc.pair-crossed-ends` | 11 | 36 | 11 | 36 | 0 |
 | `emc.usb-no-esd` | 13 | 17 | 13 | 17 | 0 |
 | `emc.esd-far` | 7 | 12 | 11 | 17 | 8 |
@@ -236,7 +236,9 @@ Where ours fires and the designer's does not is where our layouts are
 worse than the designers' in a way a reviewer would name:
 `power.thin-track` (47 boards: a supply widened where there was room and
 left thin where there was not, which a designer draws at one width),
-`emc.plane-gap` (18), `emc.pair-skew` (15), `power.decoupling-far` (15),
+`emc.plane-gap` (18), `power.decoupling-far` (15), `emc.pair-skew` (9;
+the pair rules judge the recognised pairs since 2026-12-15, these two
+rows are of that night's binary: docs/experiments/pairs-default.md),
 `emc.track-under-crystal` (9), `emc.esd-far` (8),
 `power.exposed-pad-no-vias` (8: the designers' thermal vias are not
 carried over), `emc.crystal-far` (7), `mech.mounting-hole-clearance`
