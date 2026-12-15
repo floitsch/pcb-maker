@@ -536,14 +536,26 @@ pub fn couple_pairs_after_route(
         .children()
         .iter()
         .any(|item| item.head() == Some("generated"));
-    let left = budget - pass.work_seconds;
-    if let (None, Some(before), false, true) = (blocked, &before, patterns, any_link)
-        && left >= WHOLE_LEAST_WORK
-        && route_work.is_none_or(|work| work <= left - 2.0 * LEAST_WORK)
-    {
+    // The pairs it plans: all recognised ones, then (once) without those
+    // that came out coupled with their lengths further apart, which are
+    // ordinary nets of the second try.
+    let mut planned: Vec<&RecognisedPair> = pairs.iter().collect();
+    let mut dropped: Vec<String> = Vec::new();
+    for attempt in 0..2 {
+        let left = budget - pass.work_seconds;
+        let (None, Some(before), false, true) = (blocked, &before, patterns, any_link) else {
+            break;
+        };
+        if left < WHOLE_LEAST_WORK
+            || route_work.is_some_and(|work| work > left - 2.0 * LEAST_WORK)
+            || planned.is_empty()
+        {
+            break;
+        }
         eprintln!(
-            "differential pairs: {} recognised, routing the board again with them coupled ({:.0} s of work at most); the routed board stays unless this one is no worse",
+            "differential pairs: {} recognised, routing the board again with {} of them coupled ({:.0} s of work at most); the routed board stays unless this one is no worse",
             pairs.len(),
+            planned.len(),
             left - 2.0 * LEAST_WORK
         );
         staged(directory, &stage, board_id, None)?;
@@ -551,9 +563,16 @@ pub fn couple_pairs_after_route(
             &stage,
             board_id,
             &trial,
-            &pass_config(config, all_ids.clone(), left - 2.0 * LEAST_WORK, true),
+            &pass_config(
+                config,
+                planned.iter().map(|pair| ids(pair)).collect(),
+                left - 2.0 * LEAST_WORK,
+                true,
+            ),
         );
         let _ = fs::remove_dir_all(&stage);
+        let mut skewed: Vec<&RecognisedPair> = Vec::new();
+        whole_rejected = None;
         match result {
             Ok(result) => {
                 pass.work_seconds += result.work_seconds;
@@ -566,21 +585,26 @@ pub fn couple_pairs_after_route(
                         })
                         .count();
                     if worth == 0 {
-                        Err("no pair came out running more side by side than it did".to_string())
-                    } else if shares(&written, &pairs) < shares(&pcb, &pairs) {
-                        Err("the pairs ran less side by side in all than they did".to_string())
-                    } else {
-                        // No coupled pair with its lengths further apart.
-                        pairs
-                            .iter()
-                            .filter(|pair| coupled_in(&result, pair))
-                            .find_map(|pair| {
-                                skew_worse(&pcb, &written, pair).map(|why| {
-                                    format!("{} and {}: {why}", pair.positive, pair.negative)
-                                })
-                            })
-                            .map_or(Ok(()), Err)
+                        return Err(
+                            "no pair came out running more side by side than it did".to_string()
+                        );
                     }
+                    if shares(&written, &pairs) < shares(&pcb, &pairs) {
+                        return Err(
+                            "the pairs ran less side by side in all than they did".to_string()
+                        );
+                    }
+                    // No coupled pair with its lengths further apart.
+                    let mut first = None;
+                    for pair in pairs.iter().filter(|pair| coupled_in(&result, pair)) {
+                        if let Some(why) = skew_worse(&pcb, &written, pair) {
+                            first.get_or_insert_with(|| {
+                                format!("{} and {}: {why}", pair.positive, pair.negative)
+                            });
+                            skewed.push(pair);
+                        }
+                    }
+                    first.map_or(Ok(()), Err)
                 });
                 match verdict {
                     Ok(()) => {
@@ -602,6 +626,21 @@ pub fn couple_pairs_after_route(
         if let Some(reason) = &whole_rejected {
             eprintln!(
                 "differential pairs: the board routed again with the pairs coupled was not kept ({reason})"
+            );
+        }
+        if adopted.is_some() || attempt > 0 || skewed.is_empty() {
+            break;
+        }
+        for pair in &skewed {
+            dropped.push(ids(pair)[0].clone());
+        }
+        planned.retain(|pair| !skewed.contains(pair));
+    }
+    if adopted.is_some() {
+        for id in dropped {
+            unworthy.insert(
+                id,
+                "routed coupled with the whole board its lengths ended too far apart, so the board kept has it as two ordinary nets".to_string(),
             );
         }
     }
@@ -701,7 +740,7 @@ pub fn couple_pairs_after_route(
             let probed = probe_entries.get(&id);
             entry.why = match (blocked, probed) {
                 (Some(blocked), _) => vec![blocked.to_string()],
-                (None, Some(_)) if unworthy.contains_key(&id) => vec![unworthy[&id].clone()],
+                (None, _) if unworthy.contains_key(&id) => vec![unworthy[&id].clone()],
                 (None, Some(found)) if found.links_coupled == 0 => {
                     if found.why.is_empty() {
                         vec![if found.links == 0 {
