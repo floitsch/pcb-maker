@@ -34,6 +34,9 @@ const GAIN: f64 = 0.25;
 /// The track lengths' difference a coupled pair may have where it had
 /// less before: the review's `emc.pair-skew` limit.
 const SKEW_LIMIT: f64 = 3.8;
+/// The pair router's word for a pair without a link, and what helps.
+const SIDE_BY_SIDE: &str = "fewer than two parts with the pair's pads side by side";
+const SIDE_BY_SIDE_LEVER: &str = " (its series parts stand apart, or its pins at one part do): \"pair_rows\": true in the layout's placer config places a pair's series parts side by side";
 /// What the report says of the width and gap.
 const IMPEDANCE: &str = "not controlled: the width and gap are the project's (a custom rule, the net class's pair values, else the net's track width and clearance); the tool has no stackup solver";
 
@@ -709,7 +712,7 @@ pub fn couple_pairs_after_route(
                 (None, Some(found)) if found.links_coupled == 0 => {
                     if found.why.is_empty() {
                         vec![if found.links == 0 {
-                            "fewer than two parts with the pair's pads side by side".to_string()
+                            SIDE_BY_SIDE.to_string()
                         } else {
                             "the coupled run found no room on the routed board".to_string()
                         }]
@@ -729,6 +732,12 @@ pub fn couple_pairs_after_route(
                 entry.links = found.links;
             }
             entry.links_coupled = 0;
+        }
+        // What the user can do about the commonest reason.
+        for why in &mut entry.why {
+            if why == SIDE_BY_SIDE {
+                why.push_str(SIDE_BY_SIDE_LEVER);
+            }
         }
         report.pairs.push(entry);
     }
