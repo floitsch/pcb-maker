@@ -1067,7 +1067,9 @@ recognised pairs are tried on it:
    and where the caller knows the route's work no more than that, a copy
    of the routed board without its tracks is routed from nothing with the
    recognised pairs as negotiated links (`pair_filter`) and checked by
-   KiCad. Where that is not kept, **the commit**: the pairs the probe
+   KiCad; one that leaves a coupled pair's lengths too far apart is
+   routed once more without those pairs, where the work is left. Where
+   that is not kept, **the commit**: the pairs the probe
    coupled lose their copper and are routed coupled between the other
    tracks, the others keeping the copper they had; KiCad checks it.
 4. **The judgement** (`no_worse`, `not_worth`). A candidate of 3 replaces
@@ -1084,8 +1086,12 @@ recognised pairs are tried on it:
 
 The work is the route's own budget (what the ladder left, half the budget
 at most; a layout: what its budget has left, 400 s at most); with none
-left nothing is tried and the pairs' `why` says so. A board without a
-recognised pair is not touched and its report says nothing new.
+left nothing is tried and the pairs' `why` says so, and likewise without
+KiCad's check of the board (`skip_native_verification`). A board without
+a recognised pair is not touched and its report says nothing new.
+Measured yield and cost: docs/experiments/pairs-default.md (on the tool's
+own placements a pair's series parts often stand apart and few pairs
+couple; the placer's `pair_rows` helps and is not on by default).
 
 `diff_pairs` in board-router.json and the verdict then has `default`
 `recognised`, per pair `interface`, `recognised_by`, `outcome` (by the
