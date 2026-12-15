@@ -11,6 +11,8 @@ use crate::footprint_bodies::{connector_mouth, local_body};
 use crate::kicad_nets::footprint_value;
 use std::collections::HashMap;
 
+pub mod review;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct KiCadQualityReport {
     pub board_id: String,
