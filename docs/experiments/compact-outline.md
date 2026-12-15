@@ -158,6 +158,9 @@ What it says:
   through-hole or held on the front: at 1.25 the front is over the
   room's 70 % and the tool sends 14 to 77 surface-mount parts to the
   back (the "Back" column; the keyboards and diyBMS stay on one side).
+  (Since 2026-12-16 the compact size is laid out with every part on the
+  front first, and 12 of 14 such boards complete so:
+  [sides.md](sides.md).)
 - **The work is the same order, with outliers upward**: at 1.25 against
   the rule's size 142 s for 110 (nrfmicro), 60 for 26, 43 for 65, 86
   for 80, 169 for 238, 90 for 91, 143 for 196, 75 for 81, 308 for 299,
