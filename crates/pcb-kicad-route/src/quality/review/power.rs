@@ -7,8 +7,9 @@ use super::*;
 /// An IC's supply pins on one rail farther than this from every capacitor
 /// of the rail: a finding. The designers' boards have their median pin at
 /// 5.6 mm (docs/quality.md); the rule asks for one capacitor per IC and
-/// rail, not per pin.
-const DECOUPLING_FAR_MM: f64 = 10.0;
+/// rail, not per pin, and at 10 mm it still fired on half of the 109
+/// designers' boards (docs/design-review.md).
+const DECOUPLING_FAR_MM: f64 = 15.0;
 
 /// The capacitors between a rail and a ground, per rail: reference and
 /// the rail pad's centre.
@@ -82,10 +83,14 @@ pub(super) fn decoupling_far(context: &Context, out: &mut Vec<Raw>) {
                     .nets([rail.clone()])
                     .at(pad.center),
                 ),
+                // No capacitor at all: only for a pin the schematic calls a
+                // power input (a rail by its name alone may be a sense or
+                // an enable pin's net).
+                None if !pads.iter().any(|pad| pad.power_pin) => {}
                 None => out.push(
                     Raw::new(
                         "power.decoupling-far",
-                        WorthALook,
+                        Note,
                         object,
                         format!(
                             "{} has {} supply pin{} on {rail}, and no capacitor on the board joins {rail} to ground",
@@ -147,6 +152,15 @@ pub(super) fn usb_c_cc(context: &Context, out: &mut Vec<Raw>) {
             })
         };
         let (net1, net2) = (net(&cc1), net(&cc2));
+        // Both on a ground or a supply: the connector carries something
+        // else than USB (a link between two halves of a keyboard).
+        if net1
+            .as_ref()
+            .is_some_and(|net| ground(net) || context.rails.contains(net))
+            && net1 == net2
+        {
+            continue;
+        }
         if net1.is_some() && net1 == net2 {
             out.push(
                 Raw::new(
@@ -399,9 +413,11 @@ fn mains(net: &str) -> bool {
         )
 }
 
-/// Basic insulation for 230 V mains on a board (IEC 62368-1's creepage
-/// for pollution degree 2, material group III, rounded as the usual
-/// practice has it).
+/// The gap under which mains copper beside other copper is a finding: the
+/// common rule of thumb for 230 V mains to other circuits (the creepage of
+/// IEC 60664-1 at 250 V for pollution degree 2 on ordinary FR-4, as the
+/// tables are usually read; the product's own standard decides, and
+/// reinforced insulation to touchable parts is twice that).
 const MAINS_BASIC_MM: f64 = 2.5;
 
 /// The smallest gap between the copper of a mains net (pads, tracks) and
@@ -480,7 +496,7 @@ pub(super) fn mains_clearance(context: &Context, out: &mut Vec<Raw>) {
                     },
                     net.clone(),
                     format!(
-                        "{net} (a mains net by its name) comes within {} mm of {} at {} ({}): under the {} mm of basic insulation",
+                        "{net} (a mains net by its name) comes within {} mm of {} at {} ({}): under the {} mm usually kept around mains",
                         fine(round(gap)),
                         other.net,
                         own.name,

@@ -8,11 +8,14 @@ use super::*;
 /// at an edge (`connectors_of`).
 pub(super) fn connector_not_at_edge(context: &Context, out: &mut Vec<Raw>) {
     for reference in connectors_of(&context.parts, context.board).not_facing_out {
-        let Some(part) = context
-            .parts
-            .iter()
-            .find(|part| part.reference == reference && !part.unfitted)
-        else {
+        // A connector a plug comes to from outside, by its footprint
+        // (a key switch and a module have a mouth too).
+        let Some(part) = context.parts.iter().find(|part| {
+            part.reference == reference
+                && !part.unfitted
+                && crate::footprint_bodies::edge_connector(&part.footprint)
+                && matches!(part.prefix(), "J" | "P" | "CN" | "CON" | "USB" | "X")
+        }) else {
             continue;
         };
         let gap = context.box_edge_gap(part.body);
@@ -67,26 +70,18 @@ pub(super) fn connector_not_at_edge(context: &Context, out: &mut Vec<Raw>) {
     }
 }
 
-/// A footprint's pads with their kind and drill, parallel to its part's.
-fn holes_of(footprint: &Expr) -> Vec<(&str, f64)> {
-    footprint
-        .children()
-        .iter()
-        .filter(|child| child.head() == Some("pad"))
-        .map(|pad| {
-            let kind = pad.children().get(2).and_then(Expr::atom).unwrap_or("");
-            let drill = pad.child("drill").map_or(0.0, |drill| {
-                drill
-                    .children()
-                    .iter()
-                    .skip(1)
-                    .filter_map(Expr::atom)
-                    .filter_map(|text| text.parse::<f64>().ok())
-                    .fold(0.0, f64::max)
-            });
-            (kind, drill)
-        })
-        .collect()
+/// A mounting hole of its own: by its reference or its footprint's
+/// library name, not a connector's footprint that has mounting holes.
+fn mounting_hole(part: &Part) -> bool {
+    let name = part
+        .footprint
+        .rsplit(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(part.prefix(), "H" | "MH" | "HOLE" | "MNT")
+        || name.starts_with("mountinghole")
+        || name.starts_with("mounting_hole")
 }
 
 /// A hole of this diameter or more in a mounting-hole footprint takes a
@@ -100,7 +95,7 @@ const HEAD_RADIUS_PER_HOLE: f64 = 0.875;
 /// inside a mounting screw's head circle.
 pub(super) fn mounting_hole_clearance(context: &Context, out: &mut Vec<Raw>) {
     for (index, (part, footprint)) in context.parts.iter().zip(&context.footprints).enumerate() {
-        if !is_mounting(part) {
+        if !mounting_hole(part) {
             continue;
         }
         let Some((pad, drill)) = part

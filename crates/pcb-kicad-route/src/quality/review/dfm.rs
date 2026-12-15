@@ -8,11 +8,41 @@ use super::*;
 
 /// Open (not filled and capped) vias in small SMD pads, per part.
 pub(super) fn via_in_pad(context: &Context, out: &mut Vec<Raw>) {
+    // Nothing is soldered at a test point or an unfitted part.
+    let soldered: BTreeSet<&str> = context
+        .parts
+        .iter()
+        .filter(|part| !part.unfitted && !super::service::test_point(part))
+        .map(|part| part.reference.as_str())
+        .collect();
     let mut by_part: BTreeMap<String, Vec<KiCadViaInPadSite>> = BTreeMap::new();
     for site in sites_of(&context.parts, &context.board_vias, false) {
-        if !site.filled {
+        if !site.filled && soldered.contains(site.part.as_str()) {
             by_part.entry(site.part.clone()).or_default().push(site);
         }
+    }
+    // On many parts it is the board's way (the designer orders filled
+    // vias, or accepts the risk): one note. On a few: a note per part.
+    // A note and no more: 60 of the 109 designers' boards have some.
+    if by_part.len() > VIA_IN_PAD_PARTS {
+        let parts: Vec<String> = by_part.keys().cloned().collect();
+        let vias: usize = by_part.values().map(Vec::len).sum();
+        let first = &by_part[&parts[0]][0];
+        out.push(
+            Raw::new(
+                "dfm.via-in-pad",
+                Note,
+                "board",
+                format!(
+                    "{} parts have open vias in small pads ({vias} vias; {}): the file does not mark them filled and capped",
+                    parts.len(),
+                    listed(&parts, 5)
+                ),
+            )
+            .at(first.at)
+            .parts(parts),
+        );
+        return;
     }
     for (part, sites) in by_part {
         let mut pads: Vec<String> = sites.iter().map(|site| site.pad.clone()).collect();
@@ -20,7 +50,7 @@ pub(super) fn via_in_pad(context: &Context, out: &mut Vec<Raw>) {
         out.push(
             Raw::new(
                 "dfm.via-in-pad",
-                WorthALook,
+                Note,
                 part.clone(),
                 format!(
                     "{part} has {} open via{} in its pad{} {} ({} mm drill)",
@@ -43,35 +73,43 @@ pub(super) fn via_in_pad(context: &Context, out: &mut Vec<Raw>) {
     }
 }
 
+/// More parts than this with open vias in their pads are one note.
+const VIA_IN_PAD_PARTS: usize = 5;
+
 /// Small two-pad parts whose pads take tracks more than twice as wide on
-/// one side (`tombstone_risks`).
+/// one side (`tombstone_risks`), as one note: on a designer's board they
+/// are many and most are fine, and a product's yield is what they cost.
 pub(super) fn tombstone(context: &Context, out: &mut Vec<Raw>) {
-    for reference in tombstone_risks(&context.parts, &context.tracks) {
-        let Some(part) = context
-            .parts
-            .iter()
-            .find(|part| part.reference == reference)
-        else {
-            continue;
-        };
-        if part.unfitted {
-            continue;
-        }
-        out.push(
-            Raw::new(
-                "dfm.tombstone",
-                Note,
-                reference.clone(),
-                format!(
-                    "{reference} ({}) takes more than twice the track width into one pad than into the other",
-                    part.footprint.rsplit(':').next().unwrap_or("")
-                ),
-            )
-            .parts([reference])
-            .at([(part.body[0] + part.body[2]) / 2.0, (part.body[1] + part.body[3]) / 2.0]),
-        );
+    let parts: Vec<String> = tombstone_risks(&context.parts, &context.tracks)
+        .into_iter()
+        .filter(|reference| {
+            context
+                .parts
+                .iter()
+                .any(|part| part.reference == *reference && !part.unfitted)
+        })
+        .collect();
+    if parts.is_empty() {
+        return;
     }
+    out.push(
+        Raw::new(
+            "dfm.tombstone",
+            Note,
+            "board",
+            format!(
+                "{} small two-pad part{} more than twice the track width into one pad than into the other: {}",
+                parts.len(),
+                if parts.len() == 1 { " takes" } else { "s take" },
+                listed(&parts, 8)
+            ),
+        )
+        .parts(parts),
+    );
 }
+
+/// A hole under this is a via drawn as a pad, not a lead's.
+const LEAD_HOLE_MM: f64 = 0.6;
 
 /// A pour of this area or more pulls an iron's heat away.
 const HEAVY_POUR_MM2: f64 = 400.0;
@@ -91,6 +129,7 @@ pub(super) fn solid_through_hole(context: &Context, out: &mut Vec<Raw>) {
     if fills.is_empty() {
         return;
     }
+    let mut found: Vec<Raw> = Vec::new();
     for (part, footprint) in context.parts.iter().zip(&context.footprints) {
         if part.unfitted || is_mounting(part) {
             continue;
@@ -102,16 +141,16 @@ pub(super) fn solid_through_hole(context: &Context, out: &mut Vec<Raw>) {
             .children()
             .iter()
             .filter(|child| child.head() == Some("pad"));
-        for (pad, form) in part.pads.iter().zip(pad_forms) {
+        for ((pad, form), (kind, drill)) in part.pads.iter().zip(pad_forms).zip(holes_of(footprint))
+        {
             let Some(net) = &pad.net else {
                 continue;
             };
-            if pad.smd
-                || !pad.copper
-                || form.children().get(2).and_then(Expr::atom) != Some("thru_hole")
-            {
+            // A lead's hole: a thermal via drawn as a pad is not soldered.
+            if pad.smd || !pad.copper || kind != "thru_hole" || drill < LEAD_HOLE_MM {
                 continue;
             }
+            let _ = form;
             // The pad's own connection: 0 none, 1 thermal relief, 2 solid.
             let own = form_atom(form, "zone_connect", 1);
             let mut solid_here = false;
@@ -126,7 +165,7 @@ pub(super) fn solid_through_hole(context: &Context, out: &mut Vec<Raw>) {
                     solid_here = true;
                 }
             }
-            if solid_here {
+            if solid_here && !pads.contains(&pad.name) {
                 pads.push(pad.name.clone());
                 nets.insert(net);
             }
@@ -135,7 +174,7 @@ pub(super) fn solid_through_hole(context: &Context, out: &mut Vec<Raw>) {
             continue;
         }
         let layers: Vec<String> = layers.into_iter().map(str::to_string).collect();
-        out.push(
+        found.push(
             Raw::new(
                 "dfm.solid-through-hole",
                 if context.commercial() {
@@ -165,13 +204,36 @@ pub(super) fn solid_through_hole(context: &Context, out: &mut Vec<Raw>) {
             ]),
         );
     }
+    // On many parts the solid joint is the board's choice (a zone set to
+    // solid): one note.
+    if found.len() > SOLID_PARTS {
+        let parts: Vec<String> = found.iter().map(|finding| finding.object.clone()).collect();
+        out.push(
+            Raw::new(
+                "dfm.solid-through-hole",
+                Note,
+                "board",
+                format!(
+                    "{} parts have through-hole pads that join a pour solid: {}",
+                    parts.len(),
+                    listed(&parts, 6)
+                ),
+            )
+            .parts(parts),
+        );
+    } else {
+        out.extend(found);
+    }
 }
+
+/// More parts than this with solid through-hole pads are one note.
+const SOLID_PARTS: usize = 5;
 
 /// Under these the board is outside the standard service of at least one
 /// of the common prototype fabs (docs/design-review.md has their tables).
-const TRACK_MM: f64 = 0.125;
+const TRACK_MM: f64 = 0.1;
 const DRILL_MM: f64 = 0.2;
-const RING_MM: f64 = 0.125;
+const RING_MM: f64 = 0.1;
 
 pub(super) fn fine_features(context: &Context, out: &mut Vec<Raw>) {
     let tolerance = 1e-6;
@@ -382,7 +444,11 @@ mod tests {
                 + &track("A", "F.Cu", [109.2, 110.0], [105.0, 110.0], 0.2)
                 + &track("B", "F.Cu", [110.8, 110.0], [115.0, 110.0], 0.8)),
         );
-        assert_eq!(objects(&review(&text, Personal), "dfm.tombstone"), ["R1"]);
+        assert!(objects(&review(&text, Personal), "dfm.tombstone").is_empty());
+        assert_eq!(
+            objects(&review(&text, Commercial), "dfm.tombstone"),
+            ["board"]
+        );
     }
 
     fn header(connect: &str, pad_extra: &str) -> String {
@@ -428,7 +494,7 @@ mod tests {
     fn fine_tracks_and_small_vias_are_noted() {
         let text = board(
             &(track("A", "F.Cu", [105.0, 110.0], [115.0, 110.0], 0.09)
-                + "  (via (at 120 120) (size 0.35) (drill 0.15) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))\n"),
+                + "  (via (at 120 120) (size 0.3) (drill 0.15) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))\n"),
         );
         assert_eq!(
             objects(&review(&text, Personal), "dfm.fine-features"),

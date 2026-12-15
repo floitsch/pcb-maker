@@ -11,7 +11,14 @@ use crate::quality::review::{
     KiCadReview, KiCadReviewExtra, KiCadReviewProfile, KiCadReviewSeverity, PAIR_ORDER_RULE,
     THIN_TRACK_RULE, review_kicad_board,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
+
+/// A neck is this long at least, in a net that runs `WIDE_SHARE` of its
+/// length `WIDE_FACTOR` times as wide.
+const NECK_MM: f64 = 2.0;
+const WIDE_FACTOR: f64 = 1.8;
+const WIDE_SHARE: f64 = 0.3;
 
 /// A length for a message: one decimal, no trailing zero.
 fn mm(value: f64) -> String {
@@ -36,9 +43,49 @@ fn thin_tracks(directory: &Path, board_id: &str, pcb: &Expr) -> Vec<KiCadReviewE
     .map(|rules| rules.supply_widths) else {
         return Vec::new();
     };
+    // Per net: its track length by width (micrometres).
+    let names = crate::NetNames::of(pcb);
+    let codes = crate::net_codes(pcb);
+    let mut widths: BTreeMap<String, BTreeMap<i64, f64>> = BTreeMap::new();
+    for item in pcb.children() {
+        if !matches!(item.head(), Some("segment" | "arc")) {
+            continue;
+        }
+        let (Some(net), Ok(start), Ok(end), Ok(width)) = (
+            crate::item_net(item, &codes),
+            crate::form_xy(item, "start"),
+            crate::form_xy(item, "end"),
+            crate::form_f64(item, "width", 1),
+        ) else {
+            continue;
+        };
+        *widths
+            .entry(names.normalize(net).to_string())
+            .or_default()
+            .entry((width * 1000.0).round() as i64)
+            .or_default() += (start[0] - end[0]).hypot(start[1] - end[1]);
+    }
     crate::class_view::supply_track_widths(&supplies, pcb)
         .into_iter()
         .filter(|net| net.power_path && net.necked_mm >= crate::class_view::THIN_MM)
+        // A neck: the net runs `WIDE_SHARE` of its length at `WIDE_FACTOR`
+        // times its narrow run's width or wider, and the narrow run is
+        // longer than a pad's entry. A net drawn thin throughout is the
+        // designer's (or the class's) width, which the verdict's line on
+        // supply widths names; here it would fire on most boards.
+        .filter(|net| {
+            let narrow = net.narrow_run_width_mm.unwrap_or(net.class_width_mm);
+            let by_width = widths.get(&net.net);
+            let total: f64 = by_width.map_or(0.0, |widths| widths.values().sum());
+            let wide: f64 = by_width.map_or(0.0, |widths| {
+                widths
+                    .iter()
+                    .filter(|(width, _)| **width as f64 / 1000.0 >= WIDE_FACTOR * narrow - 1e-6)
+                    .map(|(_, length)| *length)
+                    .sum()
+            });
+            net.narrow_run_mm >= NECK_MM && total > 0.0 && wide >= WIDE_SHARE * total
+        })
         .map(|net| {
             let place = net.narrow_run_at.as_ref();
             KiCadReviewExtra {
@@ -46,12 +93,12 @@ fn thin_tracks(directory: &Path, board_id: &str, pcb: &Expr) -> Vec<KiCadReviewE
                 severity: KiCadReviewSeverity::WorthALook,
                 object: net.net.clone(),
                 what: format!(
-                    "{} is on a power path and has {} of its {} mm of track under {} mm (the narrowest {} mm{})",
+                    "{} is on a power path and necks down to {} mm for {} mm, while much of its {} mm of track is at least {} times as wide{}",
                     net.net,
-                    mm(net.necked_mm),
-                    mm(net.length_mm),
-                    width(net.least_mm),
                     width(net.narrow_run_width_mm.unwrap_or(net.class_width_mm)),
+                    mm(net.narrow_run_mm),
+                    mm(net.length_mm),
+                    WIDE_FACTOR,
                     place
                         .and_then(|place| place.pad.as_ref())
                         .map_or(String::new(), |pad| format!(", the longest run near {pad}")),

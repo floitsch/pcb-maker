@@ -191,7 +191,7 @@ pub static REVIEW_RULES: [KiCadReviewRule; 28] = [
         "power.mains-clearance",
         "copper of a mains net is close to other copper",
         "Between mains and anything a person can touch the safety standards ask for millimetres of creepage, far more than a board's ordinary clearance.",
-        "Keep 2.5 mm (basic insulation) or 6 mm (to touchable low voltage) between mains nets and other copper, or cut a slot; have a product checked against its standard.",
+        "Keep 2.5 mm between mains nets and other copper and twice that to anything a person can touch, or cut a slot; the product's safety standard decides the figures.",
         power::mains_clearance,
     ),
     rule(
@@ -264,13 +264,13 @@ pub static REVIEW_RULES: [KiCadReviewRule; 28] = [
         "Move the via beside the pad, or have the fab fill and cap it (via_in_pad in the router config writes such vias).",
         dfm::via_in_pad,
     ),
-    rule(
+    commercial(rule(
         "dfm.tombstone",
         "a small two-pad part has very unequal copper at its pads",
         "The pad with less copper melts first and its surface tension can stand the part on end.",
         "Bring a track of the same width to both pads, or connect the pad in the pour through thermal relief.",
         dfm::tombstone,
-    ),
+    )),
     rule(
         "dfm.solid-through-hole",
         "through-hole pads join a pour without thermal relief",
@@ -847,6 +847,28 @@ impl<'a> Context<'a> {
             reason: reason.to_string(),
         });
     }
+}
+
+/// A footprint's pads with their kind and drill, parallel to its part's.
+pub(super) fn holes_of(footprint: &Expr) -> Vec<(&str, f64)> {
+    footprint
+        .children()
+        .iter()
+        .filter(|child| child.head() == Some("pad"))
+        .map(|pad| {
+            let kind = pad.children().get(2).and_then(Expr::atom).unwrap_or("");
+            let drill = pad.child("drill").map_or(0.0, |drill| {
+                drill
+                    .children()
+                    .iter()
+                    .skip(1)
+                    .filter_map(Expr::atom)
+                    .filter_map(|text| text.parse::<f64>().ok())
+                    .fold(0.0, f64::max)
+            });
+            (kind, drill)
+        })
+        .collect()
 }
 
 /// A length for a message: one decimal, no trailing zero.

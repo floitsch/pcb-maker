@@ -28,7 +28,10 @@ pub(super) fn fast_net(net: &str, pairs: &[(String, String)]) -> Option<&'static
             *word,
             "CLK" | "SCK" | "SCLK" | "MCLK" | "BCLK" | "MCK" | "BCK"
         ) || (word.ends_with("CLK") && !word.starts_with("SW"))
-    }) {
+    }) && !words
+        .iter()
+        .any(|word| word.starts_with("SW") || word.starts_with("JTAG") || *word == "TCK")
+    {
         return Some("clock");
     }
     pairs
@@ -71,6 +74,10 @@ const STEP_MM: f64 = 0.25;
 /// A gap the return current passes within this distance beside the track
 /// is no finding: a via's antipad, a short slot.
 const BYPASS_MM: f64 = 2.5;
+/// A hole's clearance in a plane reaches this far beyond its pad.
+const HOLE_CLEARANCE_MM: f64 = 0.6;
+/// An uncovered stretch shorter than this is not looked at.
+const GAP_MM: f64 = 0.5;
 /// Samples this near a via or through-hole pad of the track's own net are
 /// the layer change's own clearance.
 const OWN_HOLE_MM: f64 = 1.2;
@@ -112,6 +119,18 @@ pub(super) fn plane_gap(context: &Context, out: &mut Vec<Raw>) {
         return;
     }
     let pairs = pairs_of(context);
+    // Every via and through-hole pad with the reach of its clearance.
+    let holes: Vec<([f64; 2], f64)> = context
+        .vias
+        .iter()
+        .map(|via| (via.at, via.size / 2.0 + HOLE_CLEARANCE_MM))
+        .chain(context.parts.iter().flat_map(|part| {
+            part.pads
+                .iter()
+                .filter(|pad| !pad.smd)
+                .map(|pad| (pad.center, pad.half[0].max(pad.half[1]) + HOLE_CLEARANCE_MM))
+        }))
+        .collect();
     // Per net: the crossings, the longest uncovered run and its place.
     struct Crossing {
         count: usize,
@@ -159,6 +178,11 @@ pub(super) fn plane_gap(context: &Context, out: &mut Vec<Raw>) {
                     !pad.smd
                         && distance(pad.center, point) <= OWN_HOLE_MM + pad.half[0].max(pad.half[1])
                 })
+                // Any hole's clearance in the plane: expected, and under a
+                // ball grid the clearances leave no way round within reach.
+                || holes
+                    .iter()
+                    .any(|(at, reach)| distance(*at, point) <= *reach)
         };
         let length = distance(track.start, track.end);
         if length < STEP_MM {
@@ -201,6 +225,9 @@ pub(super) fn plane_gap(context: &Context, out: &mut Vec<Raw>) {
                 continue;
             }
             let run = (last - first + 1) as f64 * STEP_MM;
+            if run < GAP_MM {
+                continue;
+            }
             let entry = crossings.entry(net).or_insert(Crossing {
                 count: 0,
                 longest: 0.0,
@@ -283,7 +310,10 @@ const CRYSTAL_FAR_MM: f64 = 12.0;
 pub(super) fn crystal_far(context: &Context, out: &mut Vec<Raw>) {
     let fitted: Vec<&Part> = context.fitted().collect();
     for part in fitted.iter().filter(|part| {
-        is_crystal(part) && !part.footprint.to_ascii_lowercase().contains("oscillator")
+        let name = part.footprint.to_ascii_lowercase();
+        is_crystal(part)
+            && !name.contains("oscillator")
+            && (matches!(part.prefix(), "Y" | "X" | "XTAL" | "CR") || name.contains("crystal"))
     }) {
         let mut farthest: Option<(f64, &Part, &Pad, [f64; 2])> = None;
         for pad in &part.pads {
@@ -392,14 +422,36 @@ pub(super) fn track_under_crystal(context: &Context, out: &mut Vec<Raw>) {
     }
 }
 
+/// A part with an antenna of its own on the board: a radio module with a
+/// board or chip antenna, a chip antenna, a drawn one. Not a bare radio
+/// chip, a connector for an antenna, or a module's variant with a
+/// connector in place of its antenna (`-1U`, `-32U`, `-IE`).
+fn board_antenna(part: &Part) -> bool {
+    let name = part
+        .footprint
+        .rsplit(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let external = name.split(['-', '_', '.']).any(|word| {
+        matches!(word, "ie" | "ue" | "u" | "ufl" | "ipex" | "sma")
+            || (word.len() >= 2
+                && word.ends_with('u')
+                && word[..word.len() - 1].chars().all(|c| c.is_ascii_digit()))
+    });
+    is_antenna(part)
+        && !external
+        && !matches!(part.prefix(), "J" | "P" | "X")
+        && !["qfn", "lga", "bga", "tqfp", "lqfp", "wlcsp", "sot", "soic"]
+            .iter()
+            .any(|package| name.starts_with(package))
+}
+
 /// An antenna part's body farther than this from every board edge.
-const ANTENNA_EDGE_MM: f64 = 3.0;
+const ANTENNA_EDGE_MM: f64 = 5.0;
 
 pub(super) fn antenna_not_at_edge(context: &Context, out: &mut Vec<Raw>) {
-    for part in context
-        .fitted()
-        .filter(|part| is_antenna(part) && !matches!(part.prefix(), "J" | "P" | "X"))
-    {
+    for part in context.fitted().filter(|part| board_antenna(part)) {
         let Some(gap) = context.box_edge_gap(part.body) else {
             continue;
         };
@@ -425,8 +477,11 @@ pub(super) fn antenna_not_at_edge(context: &Context, out: &mut Vec<Raw>) {
     }
 }
 
-/// The length difference within a pair that is a finding: the 150 mil the
-/// USB 2.0 high-speed guides give, the loosest of the common limits.
+/// The length difference within a pair that is a finding: three times the
+/// 50 mil TI's SPRAAR7 gives for USB 2.0 high speed. Loose on purpose:
+/// most pairs on these boards are full-speed USB, where the skew does not
+/// matter, and the tight limits are the project's own rules to set
+/// (KiCad checks a skew rule where the project has one).
 const PAIR_SKEW_MM: f64 = 3.8;
 
 pub(super) fn pair_skew(context: &Context, out: &mut Vec<Raw>) {
@@ -662,6 +717,7 @@ mod tests {
         assert_eq!(fast_net("XTAL_IN", &[]), Some("crystal"));
         assert_eq!(fast_net("ETH_TX_N", &pairs), Some("pair"));
         assert_eq!(fast_net("SWCLK", &[]), None);
+        assert_eq!(fast_net("SWD_CLK", &[]), None);
         assert_eq!(fast_net("LED_DN", &[]), None);
         assert_eq!(fast_net("RESET", &[]), None);
     }

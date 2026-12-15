@@ -5,7 +5,7 @@
 use super::*;
 
 /// A part to probe at: a test point by reference or footprint.
-fn test_point(part: &Part) -> bool {
+pub(super) fn test_point(part: &Part) -> bool {
     let name = part.footprint.to_ascii_lowercase();
     matches!(part.prefix(), "TP" | "TEST")
         || name.contains("testpoint")
@@ -190,6 +190,14 @@ pub(super) fn names_revision(text: &str) -> bool {
                     return true;
                 }
             }
+        }
+        // R3.5 (a revision as hardware people write it).
+        if rest_bytes[0] == b'R'
+            && rest_bytes.get(1).is_some_and(u8::is_ascii_digit)
+            && rest_bytes.get(2) == Some(&b'.')
+            && rest_bytes.get(3).is_some_and(u8::is_ascii_digit)
+        {
+            return true;
         }
         // V1, V0.3.
         if rest_bytes[0] == b'V' && rest_bytes.get(1).is_some_and(u8::is_ascii_digit) {
@@ -384,6 +392,7 @@ mod tests {
             "(c) 2024",
             "${REVISION}",
             "ver 1",
+            "HW R3.5",
         ] {
             assert!(names_revision(text), "{text}");
         }
@@ -395,6 +404,8 @@ mod tests {
             "GND",
             "20000",
             "OVER 9",
+            "R35",
+            "R3",
             "10 kΩ ±1 %",
             "µVERY",
         ] {
