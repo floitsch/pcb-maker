@@ -79,6 +79,12 @@ pub struct KiCadBoardPlacerConfig {
     /// rectangles (the caller goes on at the designers' size).
     #[serde(skip)]
     pub compact_outline: Option<f64>,
+    /// On the compact size the tool keeps every part on the front first
+    /// (`side_assign::kept_on_front`); set for the attempt that follows
+    /// where the board does not come out on one side: the sides are
+    /// chosen as on any outline whose front is over the room's target.
+    #[serde(skip)]
+    pub compact_both_sides: bool,
     /// Placement constraints: a `constraints.json` path (relative to the
     /// source directory) or the constraints inline.
     pub constraints: Option<KiCadConstraintsSource>,
@@ -580,6 +586,7 @@ impl Default for KiCadBoardPlacerConfig {
             work_seconds: None,
             work_seconds_taken: 0.0,
             compact_outline: None,
+            compact_both_sides: false,
             constraints: None,
             constraint_weight: 50.0,
             copper_clearance_mm: None,

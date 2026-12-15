@@ -1670,11 +1670,19 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     // the budget; this run is the layout on the designers' size where it
     // follows that attempt.
     let attempt = match &followed {
-        Some(previous) => {
+        Some(previous) if !previous.one_sided => {
             config.total_seconds = compact_outline::budget_after(config.total_seconds, previous);
             None
         }
-        None => compact_outline::plan(Path::new(source), board_id, &mut config, &router)?,
+        // No attempt yet, or the one with every part on the front: the
+        // compact size (again, with the sides chosen).
+        _ => compact_outline::plan(
+            Path::new(source),
+            board_id,
+            &mut config,
+            &router,
+            followed.as_ref(),
+        )?,
     };
     let output = Path::new(output);
     let result_directory = output.join("result");

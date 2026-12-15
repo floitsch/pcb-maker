@@ -722,14 +722,20 @@ parts on the back before it places, without a setting:
 - **How many:** enough for both sides to end equally full; the pins of
   the front's through-hole parts count as the back's.
 - **An outline the tool sizes** (`"outline": {}`) is tried compact first
-  (1.25 times the parts' area with spacing, since 2026-12-15): on that
-  size the front is over the level, so parts go to the back unless they
-  are through-hole or held on the front. Where the compact layout does
-  not complete in a third of the budget, the layout runs again on the
-  larger size (1.5 times the parts' area on more than two copper layers,
-  twice on two), which leaves the front below the level: that board
-  stays on one side. The verdict's `sized_outline` says which size the
-  board is on and why (`compact`, `compact_attempt`). Where the edge
+  (1.25 times the parts' area with spacing, since 2026-12-15), and on
+  that size with every part on the front first, although the front is
+  over the level there (since 2026-12-16): a board assembled on one side
+  is the cheaper one, and most boards come out on it. The `next:` line
+  and `sides.kept_on_front` in `board-placer.json` say how many parts
+  the tool would put on the back. Where that layout does not complete in
+  a third of the budget and the tool has parts for the back, the layout
+  runs again on the same size with the sides chosen as above (another
+  third at most); where that does not complete either, on the larger
+  size (1.5 times the parts' area on more than two copper layers, twice
+  on two), which leaves the front below the level: that board stays on
+  one side. The verdict's `sized_outline` says which size the board is
+  on and why (`compact`, `compact_attempt`). `placer.allow_back` names
+  the parts that may go to the back at once. Where the edge
   band or held parts take so much of a small board that the front
   passes the level all the same, the sides are chosen before the size
   is settled. A `front` entry keeps the parts on the front

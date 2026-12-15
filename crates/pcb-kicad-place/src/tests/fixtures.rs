@@ -240,6 +240,27 @@ fn the_tools_outline_is_tried_at_the_compact_size_first() {
         "{}",
         sized.summary
     );
+    // On the compact size every part stays on the front first, although
+    // the front is over the room's target there; the attempt that follows
+    // (`compact_both_sides`) and a user's `allow_back` choose sides.
+    assert!(placed.back_side_assignments.is_empty());
+    let sides = placed.sides.expect("the front is over the target");
+    assert!(sides.given[0] > sides.target, "{sides:?}");
+    let mut both = config("{}");
+    both.compact_outline = Some(sizes.factor);
+    both.compact_both_sides = true;
+    let both = place_kicad_board(&source, "f1", &root.join("both"), &both).unwrap();
+    assert!(!both.back_side_assignments.is_empty());
+    assert_eq!(sides.kept_on_front, both.back_side_assignments.len());
+    assert_eq!(
+        both.sized_outline.expect("the tool sized it").size_mm,
+        sizes.size_mm
+    );
+    let mut allowed = config("{}");
+    allowed.compact_outline = Some(sizes.factor);
+    allowed.allow_back = vec!["*".into()];
+    let allowed = place_kicad_board(&source, "f1", &root.join("allowed"), &allowed).unwrap();
+    assert!(!allowed.back_side_assignments.is_empty());
     // The designers' size, as a placement without the compact factor
     // settles it.
     let designers = place_kicad_board(&source, "f1", &root.join("designers"), &config("{}"))

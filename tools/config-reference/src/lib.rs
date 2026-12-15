@@ -165,7 +165,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_MAKER_COMPACT_ATTEMPT",
         Kind::Switch,
-        "set by `layout-kicad-board` itself, not a setting: the record (JSON) of the attempt on the compact size of an outline the tool sizes, for the layout on the designers' size it starts after it (src/agent_cli/compact_outline.rs); that layout takes the budget the attempt left and reports the attempt as `sized_outline.compact_attempt`.",
+        "set by `layout-kicad-board` itself, not a setting: the record (JSON) of the attempt on the compact size of an outline the tool sizes, for the layout it starts after it (src/agent_cli/compact_outline.rs): on the compact size again with the sides chosen after the attempt with every part on the front (`one_sided`), else on the designers' size; that layout takes the budget the attempts left and reports the attempt as `sized_outline.compact_attempt`.",
     ),
     (
         "PCB_MAKER_LEDGER_SHORT",

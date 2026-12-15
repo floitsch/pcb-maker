@@ -1073,31 +1073,44 @@ tool's own outline came out at 1.6 to 3.4 times their area. So the tool
 tries a smaller size before that one: `COMPACT_AREA_FACTOR` (1.25) times
 the parts' area with spacing, settled like the other (the same raise to
 the room's `smallest_outline_mm`, with the sides chosen at that size: at
-1.25 the front is over the room's 70 % and the tool uses both sides
-unless the parts are through-hole or held on the front). It is tried
+1.25 the front is over the room's 70 %). On that size the placement
+keeps every part on the front first (`prepare.rs::lower_on_front`,
+`side_assign::kept_on_front`, 2026-12-16,
+[experiments/sides.md](experiments/sides.md)): the size is the one the
+choice of sides settles, the parts stay where the input has them, and
+`sides.kept_on_front` says how many the choice would move. The sides are
+chosen at that size where the caller asks for it (`compact_both_sides`:
+the attempt after the one-sided one) or the user names candidates
+(`placer.allow_back`). It is tried
 where it has at most 0.9 of the designers' size's area
 (`compact_outline`: two lowerings, no placement; where the room's raise
 sets both sizes there is nothing to try), and kept on evidence alone:
 
 - the place check (`place_kicad_board_compact_first`) places on the
-  compact size and, where that leaves parts without a place, on the
-  designers' size as before, with its search for a larger rectangle; no
-  search runs at the compact size;
+  compact size with every part on the front; where that leaves parts
+  without a place, with the sides chosen (where the choice has parts for
+  the back); where that does too, on the designers' size as before, with
+  its search for a larger rectangle; no search runs at the compact size;
 - the layout (`src/agent_cli/compact_outline.rs`) lays the board out on
-  the compact size with a third of its budget. A complete verdict is the
-  run's result. Anything else (parts without a place, an open
-  connection, a new DRC error, a missed constraint, the wall guard) and
-  the layout runs again as given on the designers' size with the budget
-  that is left, at least two thirds; the attempt's files stay in
+  the compact size with every part on the front and a third of its
+  budget. A complete verdict is the run's result. Anything else (parts
+  without a place, an open connection, a new DRC error, a missed
+  constraint, the wall guard) and the layout runs again as given: on the
+  compact size with the sides chosen and another third, where the choice
+  has parts for the back (the first attempt's files stay in
+  `<out>/compact-attempt-one-side/`), and where that does not end
+  complete either, or there was nothing to choose, on the designers'
+  size with the budget that is left, at least two thirds after one
+  attempt and a third after two; the last attempt's files stay in
   `<out>/compact-attempt/`.
 
 `sized_outline` says which size the board is on (`compact`), and on the
 designers' size after an attempt what the attempt left
 (`compact_attempt`: its size, outcome, work and files; the summary line
-says it too). The extra work is bounded by the attempt's share: a board
+says it too). The extra work is bounded by the attempts' shares: a board
 that does not complete on the compact size has spent at most a third of
-the budget there and has two thirds for the layout it would have got
-before. The size is still a function of the project alone up to that
+the budget per attempt there and has two thirds, or after both attempts
+one third, for the layout it would have got before. The size is still a function of the project alone up to that
 evidence: a place check and a layout try the same compact size at every
 seed. A size, a factor or `shrink` of the user's is theirs: none of this
 runs (`sized_by_tool`), nor for a layout continuing a board or a free
