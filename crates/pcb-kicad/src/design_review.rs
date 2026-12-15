@@ -14,8 +14,8 @@ use crate::quality::review::{
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// A neck is this long at least, in a net that runs `WIDE_SHARE` of its
-/// length `WIDE_FACTOR` times as wide.
+/// A neck: this much track or more at the net's narrowest width, in a net
+/// that runs `WIDE_SHARE` of its length `WIDE_FACTOR` times as wide.
 const NECK_MM: f64 = 2.0;
 const WIDE_FACTOR: f64 = 1.8;
 const WIDE_SHARE: f64 = 0.3;
@@ -69,24 +69,29 @@ fn thin_tracks(directory: &Path, board_id: &str, pcb: &Expr) -> Vec<KiCadReviewE
         .into_iter()
         .filter(|net| net.power_path && net.necked_mm >= crate::class_view::THIN_MM)
         // A neck: the net runs `WIDE_SHARE` of its length at `WIDE_FACTOR`
-        // times its narrow run's width or wider, and the narrow run is
-        // longer than a pad's entry. A net drawn thin throughout is the
+        // times its narrow run's width or wider, and has more track at
+        // that narrow width than a pad's entry. A net drawn thin throughout is the
         // designer's (or the class's) width, which the verdict's line on
         // supply widths names; here it would fire on most boards.
-        .filter(|net| {
+        .filter_map(|net| {
             let narrow = net.narrow_run_width_mm.unwrap_or(net.class_width_mm);
-            let by_width = widths.get(&net.net);
-            let total: f64 = by_width.map_or(0.0, |widths| widths.values().sum());
-            let wide: f64 = by_width.map_or(0.0, |widths| {
-                widths
+            let by_width = widths.get(&net.net)?;
+            let total: f64 = by_width.values().sum();
+            let at = |from: f64, to: f64| -> f64 {
+                by_width
                     .iter()
-                    .filter(|(width, _)| **width as f64 / 1000.0 >= WIDE_FACTOR * narrow - 1e-6)
+                    .filter(|(width, _)| {
+                        let width = **width as f64 / 1000.0;
+                        width >= from - 1e-6 && width <= to + 1e-6
+                    })
                     .map(|(_, length)| *length)
                     .sum()
-            });
-            net.narrow_run_mm >= NECK_MM && total > 0.0 && wide >= WIDE_SHARE * total
+            };
+            let thin = at(0.0, narrow);
+            let wide = at(WIDE_FACTOR * narrow, f64::INFINITY);
+            (thin >= NECK_MM && wide >= WIDE_SHARE * total).then_some((net, thin))
         })
-        .map(|net| {
+        .map(|(net, thin)| {
             let place = net.narrow_run_at.as_ref();
             KiCadReviewExtra {
                 rule: THIN_TRACK_RULE.to_string(),
@@ -96,7 +101,7 @@ fn thin_tracks(directory: &Path, board_id: &str, pcb: &Expr) -> Vec<KiCadReviewE
                     "{} is on a power path and necks down to {} mm for {} mm, while much of its {} mm of track is at least {} times as wide{}",
                     net.net,
                     width(net.narrow_run_width_mm.unwrap_or(net.class_width_mm)),
-                    mm(net.narrow_run_mm),
+                    mm(thin),
                     mm(net.length_mm),
                     WIDE_FACTOR,
                     place
@@ -183,5 +188,70 @@ pub fn review_result(
             lines
         }
         Err(error) => vec![format!("review: not made: {error}")],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// +5V from an inductor (a power path) to a header: `neck` mm wide
+    /// between x 120 and 126, 1 mm wide elsewhere.
+    fn project(name: &str, neck: f64) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "pcb-maker-design-review-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let board = format!(
+            r#"(kicad_pcb (version 20241229) (generator "test")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+  (gr_rect (start 100 100) (end 140 130) (layer "Edge.Cuts") (stroke (width 0.1) (type default)) (fill no))
+  (footprint "Inductor_SMD:L_1210_3225Metric" (layer "F.Cu") (at 105 110)
+    (property "Reference" "L1" (at 0 -2) (layer "F.SilkS"))
+    (property "Value" "4u7" (at 0 2) (layer "F.Fab"))
+    (pad "1" smd rect (at -1.5 0) (size 1.2 2.4) (layers "F.Cu" "F.Mask" "F.Paste") (net "VIN"))
+    (pad "2" smd rect (at 1.5 0) (size 1.2 2.4) (layers "F.Cu" "F.Mask" "F.Paste") (net "+5V")))
+  (footprint "Connector_PinHeader_2.54mm:PinHeader_1x02" (layer "F.Cu") (at 135 110)
+    (property "Reference" "J1" (at 0 -2) (layer "F.SilkS"))
+    (property "Value" "OUT" (at 0 2) (layer "F.Fab"))
+    (pad "1" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask") (net "+5V"))
+    (pad "2" thru_hole rect (at 0 2.54) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask") (net "GND")))
+  (segment (start 106.5 110) (end 120 110) (width 1) (layer "F.Cu") (net "+5V"))
+  (segment (start 120 110) (end 126 110) (width {neck}) (layer "F.Cu") (net "+5V"))
+  (segment (start 126 110) (end 135 110) (width 1) (layer "F.Cu") (net "+5V"))
+)"#
+        );
+        std::fs::write(directory.join("t.kicad_pcb"), board).unwrap();
+        directory
+    }
+
+    #[test]
+    fn a_neck_in_a_power_path_is_found_and_an_even_width_is_not() {
+        let necked = project("neck", 0.2);
+        let review = review_kicad_project(&necked, "t", None, None).unwrap();
+        let finding = review
+            .findings
+            .iter()
+            .find(|finding| finding.rule == THIN_TRACK_RULE)
+            .expect("the neck is found");
+        assert_eq!(finding.object, "+5V");
+        assert!(
+            finding.what.contains("necks down to 0.2 mm for 6 mm"),
+            "{}",
+            finding.what
+        );
+        let even = project("even", 1.0);
+        let review = review_kicad_project(&even, "t", None, None).unwrap();
+        assert!(
+            !review
+                .findings
+                .iter()
+                .any(|finding| finding.rule == THIN_TRACK_RULE)
+        );
+        for directory in [necked, even] {
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 }

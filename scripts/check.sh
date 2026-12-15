@@ -77,7 +77,7 @@ fi
 step cargo test --release -p pcb-router -p pcb-kicad-file -p pcb-kicad-check -p pcb-kicad-route \
   -p pcb-kicad-place -p pcb-kicad -p pcb-kicad-import -p pcb-kicad-lab -p pcb-global ${placer[@]+"${placer[@]}"} \
   -p pcb-topo -p config-reference
-step cargo test --release -p pcb-maker --bins --test cli_exit_codes ${walkthrough[@]+"${walkthrough[@]}"} \
+step cargo test --release -p pcb-maker --bins --test cli_exit_codes --test design_review ${walkthrough[@]+"${walkthrough[@]}"} \
   --test native_verification --test router_fingerprint --test config_reference --test hostile_inputs --test fixtures
 step python3 -m pytest -q benchmarks/agent-tasks benchmarks/from-schematic
 step python3 -m pytest -q benchmarks/github

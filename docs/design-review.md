@@ -177,7 +177,7 @@ on our layout and not on the designer's.
 
 | Rule | Designers: boards | findings | Ours: boards | findings | Ours only |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `power.thin-track` | 32 | 86 | 76 | 385 | 48 |
+| `power.thin-track` | 33 | 87 | 77 | 412 | 47 |
 | `power.decoupling-far` | 64 | 277 | 77 | 390 | 15 |
 | `power.usb-c-cc` | 2 | 3 | 2 | 3 | 0 |
 | `power.i2c-pull-up` | 19 | 59 | 19 | 59 | 0 |
@@ -207,7 +207,7 @@ on our layout and not on the designer's.
 | commercial only: `test.probe-access` | 44 | 44 | 43 | 43 | 0 |
 
 A designer's board has 7 findings at the median (personal; 18 at the
-90th percentile), ours 11 (28). Two of the 109 designers' boards have
+90th percentile), ours 12 (28). Two of the 109 designers' boards have
 none.
 
 What the table says about the rules:
@@ -234,7 +234,7 @@ What the table says about the rules:
 
 Where ours fires and the designer's does not is where our layouts are
 worse than the designers' in a way a reviewer would name:
-`power.thin-track` (48 boards: a supply widened where there was room and
+`power.thin-track` (47 boards: a supply widened where there was room and
 left thin where there was not, which a designer draws at one width),
 `emc.plane-gap` (18), `emc.pair-skew` (15), `power.decoupling-far` (15),
 `emc.track-under-crystal` (9), `emc.esd-far` (8),

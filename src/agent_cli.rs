@@ -3060,7 +3060,10 @@ fn print_review(
             let _ = fs::copy(&from, &to);
         }
     }
-    let findings = findings_directory.join(pcb_kicad::REVIEW_FINDINGS_FILE);
+    // Absolute, as the verdict's other paths are.
+    let findings = PathBuf::from(path_text(
+        &findings_directory.join(pcb_kicad::REVIEW_FINDINGS_FILE),
+    ));
     for line in pcb_kicad::review_result(result, board_id, source, &findings) {
         println!("{line}");
     }

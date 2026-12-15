@@ -134,7 +134,7 @@ fiducials; a product is.
 <a id="power-thin-track"></a>
 **`power.thin-track`**: a power path runs through a thin track. Severity: worth-a-look. Object: the net.
 
-A net on a power path (a power-output pin, an inductor, ferrite or fuse on it, or a sense resistor, diode, transistor, relay contact or cell between it and a supply: [routing.md](routing.md), supply widths) that runs 30 % of its track or more at 1.8 times the width of its narrowest connected run, and that run is 2 mm or longer. A supply drawn thin throughout is not a finding here: the verdict's line on supply widths names those.
+A net on a power path (a power-output pin, an inductor, ferrite or fuse on it, or a sense resistor, diode, transistor, relay contact or cell between it and a supply: [routing.md](routing.md), supply widths) that runs 30 % of its track or more at 1.8 times its narrowest width, and has 2 mm or more of track at that narrowest width. A supply drawn thin throughout is not a finding here: the verdict's line on supply widths names those.
 
 *Why:* A track far thinner than the rest of a power path heats up and drops voltage at the current the path was made for. *Do:* Check the current the net carries; give the net a class with a track width (router config net_classes) or widen the stretch.
 
