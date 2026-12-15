@@ -40,6 +40,7 @@ pub use incremental::{
 mod ladder;
 mod moves;
 mod near_copper;
+mod pair_pass;
 pub use near_copper::LayoutBodyNearGridRetry;
 mod placement;
 mod placement_evidence;

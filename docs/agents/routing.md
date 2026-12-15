@@ -316,22 +316,65 @@ Entry point and cookbook: [../agents.md](../agents.md).
   - `prepared_row_escape_pads`: two to four exact consecutive pad names
     of one dense surface row on a fixed placement. Use on copper-free
     input or with `--strip`. See the prepared row escape procedure below.
-  - `diff_pairs` (default by need; `PCB_ROUTER_DIFF_PAIRS=1` or `0`
-    where the settings name none): route mode routes differential pairs
-    (KiCad's names: `D+`/`D-`, `USB_DP`/`USB_DN`) as coupled runs at the
+  - `diff_pairs` (unset by default; `PCB_ROUTER_DIFF_PAIRS=1` or `0`
+    where the settings name none). **Unset, the tool couples the pairs it
+    recognises, in a route and in a layout, and you set nothing.** A pair
+    is recognised by its nets' names (`USB_D+`/`USB_D-`, `USB_DP`/`USB_DM`,
+    `ETH_TX_P`/`ETH_TX_N`, `TMDS_CLK_P`/`_N`, `CAN_P`/`CAN_N`, numbered
+    lanes: complementary names with a word that says a differential
+    interface, or `D`/`DATA` alone) or by a part's pins (a USB receptacle's
+    `D+` and `D-`, a controller's `USB_DP` and `USB_DM`), whatever the nets
+    are called; `describe-kicad-board` lists them (`diff_pairs`, with
+    `interface` and `recognised_by`). Two nets whose names merely end like
+    a pair's (a display's `C1P`/`C1N`, a crystal's, a battery's `PACK+`/`PACK-`)
+    are not coupled. The board is routed as always first; then, with work
+    left in the budget, the tool tries the pairs coupled (the whole board
+    again with the pairs as coupled runs, else the pairs alone between
+    the tracks that are there) and keeps the coupled board only where
+    KiCad finds it no worse (no more unconnected items, no more errors)
+    and the pairs run clearly more side by side than before without
+    their lengths drifting apart. A pair that does not couple
+    stays as it was routed: you never switch pairs off to get a complete
+    board. The run prints one line (`differential pairs: 2 recognised
+    (USB: /USB_D+ and /USB_D-, ...): 1 coupled, 0 partly, 1 routed
+    single-ended; first reason: ...; largest skew 0.40 mm; impedance not
+    controlled`) and the verdict's `diff_pairs` has, per pair, `outcome`
+    (by the copper: `coupled` where at least half of each net's track
+    runs beside the other, `partly coupled` from a fifth, else
+    `single-ended`), `coupled_share`, `track_skew_mm`
+    (the two track lengths apart; the review's `emc.pair-skew` judges the
+    same number), `width_mm`, `gap_mm` with their `source`, and `why`
+    where the coupled route was not taken (`default` is `recognised`
+    then). The commonest reason is the placement: a pair couples between
+    two parts whose pads of the pair lie side by side, so keep a pair's
+    series resistors or capacitors side by side (a row of the two in
+    constraints.json) and near one end.
+    **Width and gap** are the project's: a custom rule's, else the net
+    class's differential pair width and gap, else the net's track width
+    and clearance. The impedance is not controlled (`diff_pairs.impedance`
+    says so): the tool has no stackup solver, so set the class's pair
+    width and gap from your fab's calculator where it matters. To leave
+    the pairs as routed, set `"diff_pairs": false`; to name a pair the
+    tool does not recognise, give it a name that says what it is (or a
+    custom rule, below); to keep two nets with a pair's name apart, list
+    them in `diff_pair_exclusions`.
+    **Set to `true`** (experimental), every pair KiCad's name rule finds
+    (`D+`/`D-`, `USB_DP`/`USB_DN`, also `C1P`/`C1N`) is routed in the route
+    itself as coupled runs at the
     project's pair width and gap, negotiated with the other nets, their
-    nets kept to the layers the rules allow. It is on by default where the
-    project's custom rules ask for pairs (a `diff_pair_gap` or
+    nets kept to the layers the rules allow, and the board is not compared
+    with one without pairs: it can cost connections on dense boards
+    (docs/router.md, "Differential pairs"). Route mode does this by itself
+    where the project's custom rules ask for pairs (a `diff_pair_gap` or
     `diff_pair_uncoupled` constraint holding for a paired net; a net
-    class's diff pair width and gap do not), off otherwise; `true` or
-    `false` always wins. The verdict's `diff_pairs` says whether it was on
-    and why (`default`: `rules`, `off` or `explicit`) and what became of
-    the pairs. Without such rules it can cost connections on dense boards
-    (docs/router.md, "Differential pairs"): compare with a run without it.
-    **In a layout** the default is off, whatever the rules ask: give
+    class's diff pair width and gap do not). The verdict's `diff_pairs`
+    says which it was (`default`: `recognised`, `rules`, `off` or
+    `explicit`) and what became of the pairs.
+    **In a layout** the routes themselves plan pairs only with
     `"diff_pairs": true` in the router config
-    (`layout-kicad-board <dir> <id> <out> router.json layout.json`) to
-    couple the pairs there too. A pair couples between two parts whose
+    (`layout-kicad-board <dir> <id> <out> router.json layout.json`), whatever
+    the rules ask. What follows describes how a pair couples, in the default's pass and with
+    the setting alike. A pair couples between two parts whose
     pads of the pair lie side by side (at most 3 mm apart, no other net
     between them). On a ball grid the pair's two balls may lie one behind
     the other from the grid's edge: the one behind leaves through the gap

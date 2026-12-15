@@ -110,6 +110,12 @@ pub(super) fn finish_report(
     };
     let terminal_launch_retry =
         recover_terminal_launches(ctx, ledger, &mut routed, &mut prepublished_fill)?;
+    // The recognised differential pairs, coupled where that makes the
+    // board no worse (`pair_pass`): before the fill is saved, with what
+    // the layout's budget still has.
+    if prepublished_fill.is_none() {
+        super::pair_pass::recover(ctx, ledger, &mut routed)?;
+    }
     // Lines the race decided: the board kept (the layout's own or the
     // final ladder's, which had them from the router config) says why.
     if let Some(why) = &race.lines_why {

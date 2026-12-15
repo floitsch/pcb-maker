@@ -7,6 +7,17 @@
 use super::*;
 use crate::footprint_bodies::local_body;
 
+/// A differential pair recognised on the board (`diff_pairs`).
+#[derive(Clone, Debug, Serialize)]
+pub struct KiCadDescribedPair {
+    pub positive: String,
+    pub negative: String,
+    /// What the pair is ("USB", "Ethernet", ...).
+    pub interface: String,
+    /// "the nets' names" or the pins that say so.
+    pub recognised_by: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct KiCadBoardDescription {
     pub board_id: String,
@@ -42,6 +53,13 @@ pub struct KiCadBoardDescription {
     /// the firmware can use any of them for any of these signals,
     /// `swappable` lets the layout choose.
     pub swap_candidates: Vec<KiCadSwapCandidate>,
+    /// The differential pairs the tool recognises without being told
+    /// (`pair_recognition`): two nets whose names, or the pins of a part
+    /// they are on, say a differential interface. A route couples these
+    /// by default after the board is routed (docs/agents/routing.md,
+    /// `diff_pairs`). Absent without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diff_pairs: Vec<KiCadDescribedPair>,
     /// Footprints with pads no track leaves between their neighbours (a
     /// fine-pitch BGA's inner balls), and what the via-in-pad rule does
     /// with them under the project's rules: the vias it would put in pads
@@ -790,6 +808,15 @@ pub fn describe_kicad_board(
         footprints,
         nets,
         swap_candidates,
+        diff_pairs: pcb_kicad_route::pair_recognition::recognised_pairs(&pcb)
+            .into_iter()
+            .map(|pair| KiCadDescribedPair {
+                positive: pair.positive,
+                negative: pair.negative,
+                interface: pair.interface.to_string(),
+                recognised_by: pair.by,
+            })
+            .collect(),
         vias_in_pads: crate::resolve_project_rules(
             &directory.join(format!("{board_id}.kicad_pro")),
             &board_path,

@@ -221,7 +221,7 @@ A part with an antenna of its own (a radio module with a board antenna, a chip a
 <a id="emc-pair-skew"></a>
 **`emc.pair-skew`**: the two lines of a differential pair differ in length. Severity: note. Object: the pair's positive net.
 
-Two nets that differ only in their polarity ending (`_P`/`_N`, `+`/`-`, `DP`/`DM`), between the same two parts, whose track lengths differ by more than 3.8 mm. Loose on purpose (three times TI's 50 mil for USB 2.0 high speed); a project's own skew rule is KiCad's to check.
+A pair the tool recognises (the nets' names or a part's pins say a differential interface: [routing.md](routing.md), `diff_pairs`; `describe-kicad-board` lists them), between the same two parts, whose track lengths differ by more than 3.8 mm. A route's verdict gives the same number per pair (`diff_pairs.pairs[].track_skew_mm`), and a default route does not couple a pair to a larger difference than this unless the pair had more before. Two nets whose names merely end like a pair's (a display's `C1P`/`C1N`, a crystal's) are not judged. Loose on purpose (three times TI's 50 mil for USB 2.0 high speed); a project's own skew rule is KiCad's to check.
 
 *Why:* A length difference turns part of the differential signal into common mode, which radiates, and at high rates closes the eye. *Do:* Match the lengths near the mismatched end (the router's length_matching), or accept it for a slow pair.
 

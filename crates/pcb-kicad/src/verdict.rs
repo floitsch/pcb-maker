@@ -5501,6 +5501,14 @@ fn pairs_line(facts: &KiCadRunFacts, already: &[String]) -> Option<String> {
     {
         return None;
     }
+    // The default's pass after the route says it all in its own line.
+    if let Some(pairs) = facts
+        .diff_pairs
+        .as_ref()
+        .filter(|pairs| !pairs.summary.is_empty())
+    {
+        return Some(format!("{PAIRS_LINE}{}", pairs.summary));
+    }
     if let Some(pairs) = facts.diff_pairs.as_ref().filter(|pairs| pairs.on) {
         if pairs.found == 0 {
             return None;
@@ -5525,7 +5533,7 @@ fn pairs_line(facts: &KiCadRunFacts, already: &[String]) -> Option<String> {
     let partner = crate::project_rules::diff_pair_of(&facts.pairs_by_name[0])
         .map_or(String::new(), |(partner, ..)| format!(" and {partner}"));
     Some(format!(
-        "{PAIRS_LINE}{count} on the board by net name ({}{partner}{}), each routed as two ordinary nets (diff_pairs is off): \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones",
+        "{PAIRS_LINE}{count} on the board by net name ({}{partner}{}), each routed as two ordinary nets: the default couples only pairs whose names or pins say a differential interface (USB, Ethernet, LVDS, ...; a display's C1P and C1N are none) and did not couple these; if they are pairs, \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones",
         facts.pairs_by_name[0],
         if count > 1 { ", ..." } else { "" }
     ))
@@ -7366,7 +7374,10 @@ pub fn route_facts(
             .and_then(|config| config.project_rules);
     }
     if let Some(pairs) = &mut facts.diff_pairs {
-        pairs.pairs.retain(|pair| pair.unmatched_end.is_some());
+        // The default's recognised pairs stay, each with its outcome.
+        pairs
+            .pairs
+            .retain(|pair| pair.unmatched_end.is_some() || !pair.outcome.is_empty());
     }
     facts.vias_in_pads = result.vias_in_pads.clone();
     facts.open_nets = result
@@ -7524,7 +7535,7 @@ mod tests {
         facts.pairs_by_name = vec!["/DDMI_D0_P".into(), "/USB_DP".into()];
         assert_eq!(
             line(&facts).unwrap(),
-            "differential pairs: 2 on the board by net name (/DDMI_D0_P and /DDMI_D0_N, ...), each routed as two ordinary nets (diff_pairs is off): \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones"
+            "differential pairs: 2 on the board by net name (/DDMI_D0_P and /DDMI_D0_N, ...), each routed as two ordinary nets: the default couples only pairs whose names or pins say a differential interface (USB, Ethernet, LVDS, ...; a display's C1P and C1N are none) and did not couple these; if they are pairs, \"diff_pairs\": true in the router config routes them coupled where their pads allow, and this line then counts the coupled ones"
         );
         facts.diff_pairs = Some(crate::KiCadDiffPairs {
             on: true,

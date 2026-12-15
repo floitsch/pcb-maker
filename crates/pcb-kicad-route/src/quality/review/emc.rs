@@ -40,30 +40,21 @@ pub(super) fn fast_net(net: &str, pairs: &[(String, String)]) -> Option<&'static
         .then_some("pair")
 }
 
-/// The differential pairs by name: two nets that differ only in the
-/// polarity their names end with (`_P`/`_N`, `+`/`-`, `DP`/`DM`, `DP`/`DN`).
+/// The differential pairs: those the tool recognises without being told
+/// (`pair_recognition`: the nets' names or a part's pins say a
+/// differential interface), which a default route couples and whose
+/// skew its verdict reports (`diff_pairs.pairs[].track_skew_mm`). Two
+/// nets whose names merely end like a pair's (a display's `C1P` and
+/// `C1N`, a crystal's) are none.
 pub(super) fn pairs_of(context: &Context) -> Vec<(String, String)> {
-    const ENDS: [(&str, &str); 5] = [
-        ("_P", "_N"),
-        ("+", "-"),
-        ("DP", "DM"),
-        ("DP", "DN"),
-        ("_DP", "_DM"),
-    ];
-    let mut pairs = Vec::new();
-    for net in context.net_pads.keys() {
-        for (positive, negative) in ENDS {
-            if let Some(base) = net.strip_suffix(positive) {
-                let partner = format!("{base}{negative}");
-                if context.net_pads.contains_key(&partner)
-                    && !pairs.iter().any(|(known, _)| known == net)
-                {
-                    pairs.push((net.clone(), partner));
-                }
-            }
-        }
-    }
-    pairs
+    crate::pair_recognition::recognised_pairs(context.pcb)
+        .into_iter()
+        .filter(|pair| {
+            context.net_pads.contains_key(&pair.positive)
+                && context.net_pads.contains_key(&pair.negative)
+        })
+        .map(|pair| (pair.positive, pair.negative))
+        .collect()
 }
 
 /// A layer is a reference plane when its zones' stored fill covers this
