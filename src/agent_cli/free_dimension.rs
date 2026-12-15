@@ -144,7 +144,7 @@ fn write_value(path: &Path, value: &serde_json::Value) -> Result<(), String> {
 
 /// Rewrites the path `from` to `to` in every JSON file under `path` (a
 /// file or a directory), leaving files without it untouched.
-fn rewrite_json_files(path: &Path, from: &str, to: &str) -> Result<(), String> {
+pub(super) fn rewrite_json_files(path: &Path, from: &str, to: &str) -> Result<(), String> {
     if path.is_dir() {
         let entries = fs::read_dir(path)
             .map_err(|error| format!("failed to read {}: {error}", path.display()))?;

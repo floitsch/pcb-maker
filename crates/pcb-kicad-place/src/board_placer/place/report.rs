@@ -223,26 +223,43 @@ fn sized_outline(
     let outline = constraints.outline.as_ref()?;
     let settled = outline.settled.as_ref()?;
     let size = settled.size_mm;
-    let factor = crate::placement_constraints::default_area_factor(pcb);
-    let layers = if factor < 2.0 {
+    let designers = crate::placement_constraints::default_area_factor(pcb);
+    let layers = if designers < 2.0 {
         "more than two copper layers"
     } else {
         "two copper layers"
     };
+    let (factor, what) = match outline.compact_factor {
+        Some(compact) => (
+            compact,
+            format!(
+                "the compact size, tried first; the median of designers' boards on {layers} is {designers}"
+            ),
+        ),
+        None => (
+            designers,
+            format!("the median of designers' boards on {layers}"),
+        ),
+    };
     let mut summary = format!(
-        "outline {:.1} x {:.1} mm, sized from the parts: {factor} times their {:.0} mm2 with spacing (the median of designers' boards on {layers}) gives {:.1} x {:.1} mm",
+        "outline {:.1} x {:.1} mm, sized from the parts: {factor} times their {:.0} mm2 with spacing ({what}) gives {:.1} x {:.1} mm",
         size[0], size[1], settled.part_area_mm2, settled.area_size_mm[0], settled.area_size_mm[1],
     );
     if !settled.why.is_empty() {
         summary.push_str(&format!("; raised because {}", settled.why.join("; ")));
     }
     summary.push_str(&format!(
-        "; the front is {:.0} % full, the back {:.0} % (parts with spacing over the usable area; placing gets hard above {:.0} %); the room's estimate of the smallest outline is {:.1} x {:.1} mm: nearer to it the parts have less room between them for tracks, below it they find no place; a place check and a layout of this project get this size at every seed; \"outline\": {{\"width\": {}, \"height\": {}}} in constraints.json pins it for later runs, and is where to give another size",
+        "; the front is {:.0} % full, the back {:.0} % (parts with spacing over the usable area; placing gets hard above {:.0} %); the room's estimate of the smallest outline is {:.1} x {:.1} mm: nearer to it the parts have less room between them for tracks, below it they find no place; {}; \"outline\": {{\"width\": {}, \"height\": {}}} in constraints.json pins it for later runs, and is where to give another size",
         100.0 * room.utilization[0],
         100.0 * room.utilization[1],
         100.0 * room.target_utilization,
         room.smallest_outline_mm[0],
         room.smallest_outline_mm[1],
+        if outline.compact_factor.is_some() {
+            "a place check and a layout of this project try this size first at every seed, and go on at the designers' size where parts find no place on it or the layout does not end complete (sized_outline.compact_attempt then says what it left)"
+        } else {
+            "a place check and a layout of this project get this size at every seed"
+        },
         size[0],
         size[1],
     ));
@@ -253,6 +270,8 @@ fn sized_outline(
         area_factor: (size[0] * size[1] / settled.part_area_mm2.max(1.0e-9) * 100.0).round()
             / 100.0,
         utilization: room.utilization,
+        compact: outline.compact_factor.is_some(),
+        compact_attempt: None,
         raised_for: settled.why.clone(),
         smallest_outline_mm: room.smallest_outline_mm,
         pin: serde_json::json!({"outline": {"width": size[0], "height": size[1]}}),

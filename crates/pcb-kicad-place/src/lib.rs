@@ -54,12 +54,16 @@ pub mod placement_room;
 pub mod silk_fields;
 pub mod sub_boards;
 
-pub use board_placer::KiCadSizedOutline;
+pub use board_placer::{
+    COMPACT_AREA_FACTOR, KiCadCompactAttempt, KiCadCompactOutline, KiCadSizedOutline,
+    compact_outline,
+};
 pub use board_placer::{
     KiCadBoardPlacerConfig, KiCadBoardPlacerResult, KiCadClosedPad, KiCadExitMove, KiCadPadExits,
     KiCadPadExitsCensus, KiCadPadExitsReport, KiCadPanelCellClass, KiCadPanelCopiesReport,
     KiCadPanelCopy, KiCadPlacedFootprint, KiCadPlacerTuning, footprint_pads_in_pin_rows,
-    pad_exits_kicad_board, pad_exits_override, place_kicad_board, place_kicad_board_fitting,
+    pad_exits_kicad_board, pad_exits_override, place_kicad_board, place_kicad_board_compact_first,
+    place_kicad_board_fitting,
 };
 pub use labels::KiCadLabelReport;
 pub use modules::describe_modules;

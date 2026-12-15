@@ -141,15 +141,18 @@ pub use quality::review::{
 pub use quality::{KiCadDecoupling, KiCadQualityReport, score_kicad_board};
 
 // A board placed (pcb-kicad-place).
-pub use board_placer::KiCadSizedOutline;
 pub use board_placer::{
     BodyNearReseat, KiCadAutoRearRetry, KiCadAutoRearRetryStatus, KiCadBoardPlacerConfig,
     KiCadBoardPlacerResult, KiCadClosedPad, KiCadExitMove, KiCadPadExits, KiCadPadExitsCensus,
     KiCadPadExitsReport, KiCadPanelCellClass, KiCadPanelCopiesReport, KiCadPanelCopy,
     KiCadPlacedFootprint, KiCadPlacerTuning, KiCadRearPlacementRecovery,
     KiCadRearRoutingCandidates, KiCadSides, check_sub_board_assignments, front_kicad_footprints,
-    pad_exits_kicad_board, pad_exits_override, place_kicad_board, place_kicad_board_fitting,
-    propose_body_near_reseat,
+    pad_exits_kicad_board, pad_exits_override, place_kicad_board, place_kicad_board_compact_first,
+    place_kicad_board_fitting, propose_body_near_reseat,
+};
+pub use board_placer::{
+    COMPACT_AREA_FACTOR, KiCadCompactAttempt, KiCadCompactOutline, KiCadSizedOutline,
+    compact_outline,
 };
 pub use board_placer::{
     KiCadDecouplingAtIc, KiCadDecouplingSeat, decoupling_at_ic_line, decoupling_at_ics,

@@ -586,6 +586,13 @@ pub fn finish(state: &str, work_seconds: Option<f64>) {
     });
 }
 
+/// The run goes on in another process that writes the status of the same
+/// output (the layout on the designers' size after the compact attempt):
+/// this one's file is left as it is and written no more.
+pub fn hand_over() {
+    with(|status| status.state = "handed over".to_string());
+}
+
 /// The run entered `phase`: the file is written, and the log gets the
 /// run's line (`layout: checks and report, work 1071 of 1500 s`).
 pub fn announce_phase(phase_name: &str, work_seconds: Option<f64>) {
