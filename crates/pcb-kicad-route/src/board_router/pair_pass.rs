@@ -148,11 +148,11 @@ fn measured(pcb: &Expr, positive: &str, negative: &str) -> Option<(f64, f64, f64
 /// and than the review allows. A coupled link with a long way round to it
 /// is no pair.
 fn not_worth(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<String> {
-    let Some((_, share, skew)) = measured(after, &pair.positive, &pair.negative) else {
+    let Some((_, share, _)) = measured(after, &pair.positive, &pair.negative) else {
         return Some("its coupled route left a net without track".to_string());
     };
-    let (share_before, skew_before) = measured(before, &pair.positive, &pair.negative)
-        .map_or((0.0, None), |(_, share, skew)| (share, Some(skew)));
+    let share_before =
+        measured(before, &pair.positive, &pair.negative).map_or(0.0, |(_, share, _)| share);
     if share < share_before + GAIN {
         return Some(format!(
             "its coupled route had {:.0} % of a net's track beside the other, as routed it has {:.0} % (the pair's pads at one end are apart, or a third part is on it); kept as routed",
@@ -160,15 +160,22 @@ fn not_worth(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<Strin
             share_before * 100.0
         ));
     }
-    if skew > SKEW_LIMIT.max(skew_before.unwrap_or(0.0)) {
-        return Some(format!(
+    skew_worse(before, after, pair)
+}
+
+/// Why a coupled pair's lengths are too far apart, if so: further than
+/// before and than the review allows (`SKEW_LIMIT`).
+fn skew_worse(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<String> {
+    let (_, _, skew) = measured(after, &pair.positive, &pair.negative)?;
+    let skew_before = measured(before, &pair.positive, &pair.negative).map(|(.., skew)| skew);
+    (skew > SKEW_LIMIT.max(skew_before.unwrap_or(0.0))).then(|| {
+        format!(
             "its coupled route left the nets {skew:.1} mm apart in length{}; kept as routed",
             skew_before.map_or(String::new(), |before| format!(
                 " (routed singly: {before:.1} mm)"
             ))
-        ));
-    }
-    None
+        )
+    })
 }
 
 /// The shares of the recognised pairs' track that runs side by side,
@@ -562,7 +569,16 @@ pub fn couple_pairs_after_route(
                     } else if shares(&written, &pairs) < shares(&pcb, &pairs) {
                         Err("the pairs ran less side by side in all than they did".to_string())
                     } else {
-                        Ok(())
+                        // No coupled pair with its lengths further apart.
+                        pairs
+                            .iter()
+                            .filter(|pair| coupled_in(&result, pair))
+                            .find_map(|pair| {
+                                skew_worse(&pcb, &written, pair).map(|why| {
+                                    format!("{} and {}: {why}", pair.positive, pair.negative)
+                                })
+                            })
+                            .map_or(Ok(()), Err)
                     }
                 });
                 match verdict {
