@@ -257,7 +257,13 @@ pub fn repair_kicad_local_pour(
         .filter(|(reference, number)| !reference.is_empty() && !number.is_empty())
         .ok_or_else(|| crate::input_error("expected a pad as REF:PAD"))?;
     let started = Instant::now();
-    let expired = || started.elapsed() >= DEADLINE;
+    let expired = || {
+        pcb_router::router::wall_passed(
+            Some(started + DEADLINE),
+            "repair",
+            "a local pour repair's checks",
+        )
+    };
     in_repair_copy(source, output, |stage| {
         let filename = format!("{board_id}.kicad_pcb");
         let board = stage.join(&filename);

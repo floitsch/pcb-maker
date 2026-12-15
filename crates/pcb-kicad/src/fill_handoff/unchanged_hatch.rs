@@ -306,11 +306,8 @@ fn attempt(
     } else {
         STANDALONE_CHECKS
     };
-    let expired = || {
-        budget
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
-    };
+    let expired =
+        || pcb_router::router::wall_passed(budget.deadline, "repair", "a hatch repair's checks");
     if budget.max_checks < required || expired() {
         return Err(
             "the repair budget does not cover the native searches and two-mode verification".into(),

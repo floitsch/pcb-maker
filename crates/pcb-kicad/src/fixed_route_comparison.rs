@@ -258,7 +258,7 @@ impl FixedRouteIncumbent {
         let estimated_wall = Instant::now() + Duration::from_secs_f64(4.0 * required);
         let deadline =
             wall_deadline.map_or(estimated_wall, |deadline| deadline.min(estimated_wall));
-        if Instant::now() >= deadline {
+        if pcb_router::router::wall_passed(Some(deadline), "kicad", "comparing a retry") {
             return Err("the retry wall-clock guard expired before native comparison".into());
         }
         let stage = fs_util::temporary_next_to(candidate);
@@ -291,7 +291,7 @@ impl FixedRouteIncumbent {
                 return Err(format!("the {label} changed before its native checks"));
             }
             for (mode, refill) in [("stored", false), ("refilled", true)] {
-                if Instant::now() >= deadline {
+                if pcb_router::router::wall_passed(Some(deadline), "kicad", "comparing a retry") {
                     return Err(
                         "the retry wall-clock guard expired during native comparison".into(),
                     );
@@ -299,7 +299,9 @@ impl FixedRouteIncumbent {
                 let report = report_directory.join(format!("{label}-{mode}.json"));
                 result.native_checks += 1;
                 result.verification_work_seconds += state.check_work_seconds;
-                let expired = || Instant::now() >= deadline;
+                let expired = || {
+                    pcb_router::router::wall_passed(Some(deadline), "kicad", "comparing a retry")
+                };
                 let checked = if check_teardrops && refill && !state.teardrops.is_empty() {
                     // KiCad must reproduce the complete set from the current
                     // copper and settings before it can be treated as fill.

@@ -75,10 +75,14 @@ pub fn publish_routed_fill(
         return None;
     }
     let charge = check_seconds(check_inputs(&pcb));
-    let estimated_wall =
-        Instant::now() + pcb_router::router::safety_cap(Duration::from_secs_f64(8.0 * charge));
-    let deadline = wall_deadline.map_or(estimated_wall, |deadline| deadline.min(estimated_wall));
-    if work_remaining < 2.0 * charge || Instant::now() >= deadline {
+    // A safety stop for a check that hangs (none with the wall guard
+    // off); when it or the route's deadline passes, the board is written
+    // without its fills: a noted cut.
+    let limit =
+        pcb_router::router::safety_limit(Duration::from_secs_f64(8.0 * charge), wall_deadline);
+    let passed =
+        || pcb_router::router::wall_passed(limit, "kicad", "publishing the routed board's fills");
+    if work_remaining < 2.0 * charge || passed() {
         let mut fill = FillPublication::skipped(
             "the route budget did not cover refill and stored-board verification",
         );
@@ -118,7 +122,7 @@ pub fn publish_routed_fill(
         format!("{:x}", Sha256::digest(text.as_bytes())),
         layout::FillRefillEvidence::CompletedRoute(&expected),
         false,
-        || Instant::now() >= deadline,
+        passed,
     );
     let work = fill.native_checks_charged as f64 * charge;
     Some((fill, work))

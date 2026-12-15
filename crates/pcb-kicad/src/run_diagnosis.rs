@@ -1914,7 +1914,13 @@ pub fn inspect_routing_run(inspection: &KiCadRunInspection) -> Result<KiCadRunDi
             &result.pcb,
             drc,
             &selected,
-            || Instant::now() >= deadline,
+            || {
+                pcb_router::router::wall_passed(
+                    Some(deadline),
+                    "kicad",
+                    "locating a zone's open pads for the diagnosis",
+                )
+            },
         )
     } else {
         Ok(Vec::new())

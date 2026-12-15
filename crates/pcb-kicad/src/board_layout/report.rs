@@ -470,8 +470,13 @@ fn verify_terminal_launch_saved_board(
     let text = fs::read_to_string(&board).map_err(|error| error.to_string())?;
     let pcb = parse(&text)?;
     let refill = native_report::read_kicad_report(&trial.join("drc-after-launch.json"))?;
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let expired = || ctx.wall_passed() || std::time::Instant::now() >= end;
+    // A safety stop for a check that hangs (stretched, none with the
+    // wall guard off): a noted cut when it passes.
+    let end = core::router::safety_limit(std::time::Duration::from_secs(60), None);
+    let expired = || {
+        ctx.wall_passed()
+            || core::router::wall_passed(end, "kicad", "verifying a terminal launch's board")
+    };
     if !has_fillable_zones(&pcb) {
         ledger.work += ledger.checks.add(1);
         let stored = native_report::check_kept_route_input(

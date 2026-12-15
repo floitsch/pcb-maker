@@ -410,9 +410,13 @@ pub(super) fn propose(
     let mut routes = vec![NetRoute::default(); board.nets.len()];
     let from = blocker.via.at;
     for to in sites(&blocker) {
-        if Instant::now() >= deadline
-            || report.variants_searched >= MAX_MODEL_SEARCHES
+        if report.variants_searched >= MAX_MODEL_SEARCHES
             || work.exhausted()
+            || pcb_router::router::wall_passed(
+                Some(deadline),
+                "repair",
+                "a pad via's search of sites",
+            )
         {
             break;
         }
