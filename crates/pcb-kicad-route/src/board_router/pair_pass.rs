@@ -22,6 +22,8 @@ use serde_json::Value;
 const LEAST_WORK: f64 = 4.0;
 /// The least work the board is routed again with.
 const WHOLE_LEAST_WORK: f64 = 30.0;
+/// The most work of the probe.
+const PROBE_MOST_WORK: f64 = 30.0;
 /// The share of each net's track beside the other from which a pair
 /// counts as coupled, and as partly coupled.
 const COUPLED_SHARE: f64 = 0.5;
@@ -460,28 +462,88 @@ pub fn couple_pairs_after_route(
             .flat_map(|report| &report.pairs)
             .any(|found| found.positive == ids(pair)[0] && found.links_coupled > 0)
     };
-    // First the whole board again, the pairs negotiated with every other
+    // First a probe: the recognised pairs' copper off a copy, the pairs
+    // routed coupled between the other tracks, no KiCad check. It says
+    // which pairs can couple on this board at all (a pair without two
+    // parts that hold its pads side by side cannot), and which do so
+    // between the tracks that are there.
+    let mut coupling: Vec<&RecognisedPair> = Vec::new();
+    let mut any_link = false;
+    let mut probe_complete = false;
+    if blocked.is_none() {
+        let left = (budget / 4.0).clamp(LEAST_WORK, PROBE_MOST_WORK);
+        let nets: BTreeSet<&str> = pairs
+            .iter()
+            .flat_map(|pair| [pair.positive.as_str(), pair.negative.as_str()])
+            .collect();
+        eprintln!(
+            "differential pairs: {} recognised, trying them coupled on the routed board ({left:.0} s of work at most)",
+            pairs.len()
+        );
+        staged(directory, &stage, board_id, Some(&nets))?;
+        let probe = route_kicad_board(
+            &stage,
+            board_id,
+            &trial,
+            &pass_config(config, all_ids.clone(), left, false),
+        );
+        let _ = fs::remove_dir_all(&stage);
+        let probed = fs::read_to_string(trial.join(format!("{board_id}.kicad_pcb")))
+            .ok()
+            .and_then(|text| parse(&text).ok());
+        let _ = fs::remove_dir_all(&trial);
+        let probe = probe?;
+        pass.work_seconds += probe.work_seconds;
+        for found in probe.diff_pairs.iter().flat_map(|report| &report.pairs) {
+            probe_entries.insert(found.positive.clone(), found.clone());
+        }
+        // The pairs worth committing: coupled by the pair router, and a
+        // pair by the board's geometry too.
+        any_link = probe_entries.values().any(|found| found.links > 0);
+        probe_complete = probe.unconnected_terminals == 0;
+        coupling = pairs
+            .iter()
+            .filter(|pair| {
+                if !coupled_in(&probe, pair) {
+                    return false;
+                }
+                let why = match &probed {
+                    Some(probed) => not_worth(&pcb, probed, pair),
+                    None => Some("the probe wrote no board".to_string()),
+                };
+                match why {
+                    Some(why) => {
+                        unworthy.insert(ids(pair)[0].clone(), why);
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .collect();
+    }
+    // Then the whole board again, the pairs negotiated with every other
     // net: where the board has room for that it couples the most. Not
     // with length patterns on the board (they name the tracks they tune).
     let patterns = pcb
         .children()
         .iter()
         .any(|item| item.head() == Some("generated"));
-    if let (None, Some(before), false) = (blocked, &before, patterns)
-        && budget >= WHOLE_LEAST_WORK
-        && route_work.is_none_or(|work| work <= budget - 2.0 * LEAST_WORK)
+    let left = budget - pass.work_seconds;
+    if let (None, Some(before), false, true) = (blocked, &before, patterns, any_link)
+        && left >= WHOLE_LEAST_WORK
+        && route_work.is_none_or(|work| work <= left - 2.0 * LEAST_WORK)
     {
         eprintln!(
             "differential pairs: {} recognised, routing the board again with them coupled ({:.0} s of work at most); the routed board stays unless this one is no worse",
             pairs.len(),
-            budget - 2.0 * LEAST_WORK
+            left - 2.0 * LEAST_WORK
         );
         staged(directory, &stage, board_id, None)?;
         let result = route_kicad_board(
             &stage,
             board_id,
             &trial,
-            &pass_config(config, all_ids.clone(), budget - 2.0 * LEAST_WORK, true),
+            &pass_config(config, all_ids.clone(), left - 2.0 * LEAST_WORK, true),
         );
         let _ = fs::remove_dir_all(&stage);
         match result {
@@ -506,6 +568,9 @@ pub fn couple_pairs_after_route(
                 match verdict {
                     Ok(()) => {
                         adopt(&trial, directory, board_id)?;
+                        // The reasons are this route's from here on.
+                        unworthy.clear();
+                        probe_entries.clear();
                         for found in result.diff_pairs.iter().flat_map(|report| &report.pairs) {
                             probe_entries.insert(found.positive.clone(), found.clone());
                         }
@@ -523,58 +588,11 @@ pub fn couple_pairs_after_route(
             );
         }
     }
-    // Else the pairs alone, on the board as routed.
+    // Else the pairs that coupled in the probe, between the tracks that
+    // are there: only they lose their copper, and KiCad checks the result.
     let left = budget - pass.work_seconds;
-    if let (None, None, Some(before), true) = (blocked, &adopted, &before, left >= LEAST_WORK) {
-        // The probe: every recognised pair, no KiCad check. It says which
-        // pairs couple on this board.
-        let nets: BTreeSet<&str> = pairs
-            .iter()
-            .flat_map(|pair| [pair.positive.as_str(), pair.negative.as_str()])
-            .collect();
-        eprintln!(
-            "differential pairs: {} recognised, trying them coupled on the routed board ({left:.0} s of work at most)",
-            pairs.len()
-        );
-        staged(directory, &stage, board_id, Some(&nets))?;
-        let probe = route_kicad_board(
-            &stage,
-            board_id,
-            &trial,
-            &pass_config(config, all_ids.clone(), left / 2.0, false),
-        );
-        let _ = fs::remove_dir_all(&stage);
-        let probed = fs::read_to_string(trial.join(format!("{board_id}.kicad_pcb")))
-            .ok()
-            .and_then(|text| parse(&text).ok());
-        let _ = fs::remove_dir_all(&trial);
-        let probe = probe?;
-        pass.work_seconds += probe.work_seconds;
-        for found in probe.diff_pairs.iter().flat_map(|report| &report.pairs) {
-            probe_entries.insert(found.positive.clone(), found.clone());
-        }
-        // The pairs worth committing: coupled by the pair router, and a
-        // pair by the board's geometry too.
-        let coupling: Vec<&RecognisedPair> = pairs
-            .iter()
-            .filter(|pair| {
-                if !coupled_in(&probe, pair) {
-                    return false;
-                }
-                let why = match &probed {
-                    Some(probed) => not_worth(&pcb, probed, pair),
-                    None => Some("the probe wrote no board".to_string()),
-                };
-                match why {
-                    Some(why) => {
-                        unworthy.insert(ids(pair)[0].clone(), why);
-                        false
-                    }
-                    None => true,
-                }
-            })
-            .collect();
-        if !coupling.is_empty() && probe.unconnected_terminals == 0 {
+    if let (None, None, Some(before)) = (blocked, &adopted, &before) {
+        if !coupling.is_empty() && probe_complete && left >= LEAST_WORK {
             // The commit: only the pairs that coupled lose their copper;
             // KiCad checks the result.
             let nets: BTreeSet<&str> = coupling
@@ -589,7 +607,7 @@ pub fn couple_pairs_after_route(
                 &pass_config(
                     config,
                     coupling.iter().map(|pair| ids(pair)).collect(),
-                    left / 2.0,
+                    left,
                     true,
                 ),
             );
@@ -619,6 +637,8 @@ pub fn couple_pairs_after_route(
                 Err(error) => rejected = Some(format!("the coupled route failed: {error}")),
             }
             let _ = fs::remove_dir_all(&trial);
+        } else if !coupling.is_empty() && probe_complete {
+            rejected = Some("no work was left to commit the coupled pairs".to_string());
         } else if !coupling.is_empty() {
             rejected = Some(
                 "with the pairs coupled, other connections of theirs found no path on the routed board"

@@ -1057,16 +1057,20 @@ recognised pairs are tried on it:
    rule alone is not enough: on 219 designers' boards 258 of the pairs it
    finds are displays' charge-pump capacitor nets (`C1P`, `C1N`).
    `describe-kicad-board` lists the recognised pairs (`diff_pairs`).
-2. **The board again** (`WHOLE_LEAST_WORK`): with 30 s of work or more left,
+2. **The probe.** A copy of the routed board loses the recognised pairs'
+   copper and the pair router routes them coupled with every other track
+   kept, with no KiCad check (at most 30 s of work, usually a few). It
+   says which pairs have two parts that hold their pads side by side (a
+   link) and which couple between the tracks that are there. Without a
+   link on any pair nothing more is tried.
+3. **The board again** (`WHOLE_LEAST_WORK`): with 30 s of work or more left,
    and where the caller knows the route's work no more than that, a copy
    of the routed board without its tracks is routed from nothing with the
-   recognised pairs as negotiated links (`pair_filter`).
-3. **The pairs alone**, where that was not kept: a probe takes the
-   recognised pairs' copper off a copy and routes them coupled with every
-   other track kept (no KiCad check); the pairs it couples go into a
-   second such route that KiCad checks, the others keeping the copper they
-   had.
-4. **The judgement** (`no_worse`, `not_worth`). A route of 2 or 3 replaces
+   recognised pairs as negotiated links (`pair_filter`) and checked by
+   KiCad. Where that is not kept, **the commit**: the pairs the probe
+   coupled lose their copper and are routed coupled between the other
+   tracks, the others keeping the copper they had; KiCad checks it.
+4. **The judgement** (`no_worse`, `not_worth`). A candidate of 3 replaces
    the board only where KiCad reports no more unconnected items and no
    more errors of any type than on the board it had, and the pairs gain
    by the copper: a pair's coupled route must run at least 25 points more
