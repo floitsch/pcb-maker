@@ -454,7 +454,6 @@ pub fn lower_for_route(
     config: &KiCadBoardRouterConfig,
     connect: bool,
 ) -> Result<(core::Board, f64), String> {
-    let started = std::time::Instant::now();
     let prepared = if config.prepared_row_escape_pads.is_empty() {
         None
     } else {
@@ -474,11 +473,7 @@ pub fn lower_for_route(
             }
         }
     };
-    let escape_work = if config.prepared_row_escape_pads.is_empty() {
-        0.0
-    } else {
-        started.elapsed().as_secs_f64() * core::router::reference_time_scale()
-    };
+    let escape_work = super::super::row_escapes::planned_work(config);
     let mut board = match prepared {
         Some(board) => board,
         None => lower(pcb, config, connect)?.board,

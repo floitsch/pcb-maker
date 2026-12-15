@@ -62,7 +62,13 @@ fn publish_fills(
         fs_util::file_sha256(board)?,
         layout::FillRefillEvidence::CompletedRoute(refilled),
         false,
-        || Instant::now() >= deadline,
+        || {
+            pcb_router::router::wall_passed(
+                Some(deadline),
+                "kicad",
+                "publishing a feed's stored fill",
+            )
+        },
     );
     if publication.status == "saved" {
         fs::rename(&old_report, report_path).map_err(|error| error.to_string())?;

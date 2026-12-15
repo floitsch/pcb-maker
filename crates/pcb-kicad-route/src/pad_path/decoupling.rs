@@ -276,7 +276,9 @@ pub(super) fn shorten(
             &file,
             &refilled,
             &stored_path,
-            Instant::now() + Duration::from_secs(60),
+            // A safety stop, stretched as the others are; the publisher
+            // notes it as a cut when it passes.
+            Instant::now() + pcb_router::router::safety_cap(Duration::from_secs(60)),
         )?;
         report.trial_checks += fill.native_checks;
         let saved = fill.status == "saved";

@@ -375,7 +375,13 @@ pub(super) fn propose(
     });
     let codes = net_codes(source);
     for (chain, shift) in variants.take(MAX_SEARCHES) {
-        if Instant::now() >= deadline || candidates.len() >= MAX_PROPOSALS {
+        if candidates.len() >= MAX_PROPOSALS
+            || pcb_router::router::wall_passed(
+                Some(deadline),
+                "repair",
+                "a relocation's search of variants",
+            )
+        {
             break;
         }
         let Some(mut candidate) = moved(source, chain, shift) else {

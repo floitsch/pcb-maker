@@ -43,11 +43,18 @@ impl LayoutContext<'_> {
         self.started.elapsed().as_secs_f64()
     }
 
-    /// Whether the wall clock has passed the layout's deadline.
+    /// Whether the wall clock has passed the layout's deadline: a noted
+    /// cut (`layout`), since every caller then skips or drops a step
+    /// (a repair, the fill's publication, a reuse trial) that a faster
+    /// machine runs. Until 2026-12-15 only the steps behind
+    /// `WallStop::allows` said so, and a deadline that passed after the
+    /// last of them changed the board in silence.
     pub(super) fn wall_passed(&self) -> bool {
-        self.router_config
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+        core::router::wall_passed(
+            self.router_config.deadline,
+            "layout",
+            "a step after the routes skipped past the deadline",
+        )
     }
 
     /// Every router of the layout stops where the layout's work ends: its

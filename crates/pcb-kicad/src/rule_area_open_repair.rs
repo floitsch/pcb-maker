@@ -102,7 +102,13 @@ impl NativeRepair<'_> {
         }
         let mut check = || {
             let deadline = Instant::now() + Duration::from_secs(20);
-            let expired = || Instant::now() >= deadline;
+            let expired = || {
+                pcb_router::router::wall_passed(
+                    Some(deadline),
+                    "kicad",
+                    "a rule area repair's connectivity proof",
+                )
+            };
             let version = before["kicad_version"]
                 .as_str()
                 .ok_or("missing native KiCad version")?;

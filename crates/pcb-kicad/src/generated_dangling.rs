@@ -234,7 +234,8 @@ pub fn repair_kicad_generated_dangling(
         .map_err(crate::input_error)?;
     let started = Instant::now();
     let deadline = started + Duration::from_secs(150);
-    let expired = || Instant::now() >= deadline;
+    let expired =
+        || pcb_router::router::wall_passed(Some(deadline), "repair", "a dangling repair's checks");
     in_repair_copy(source, output, |stage| {
         let pcb_path = stage.join(&filename);
         let original = read(&pcb_path)?;

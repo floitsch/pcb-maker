@@ -717,7 +717,13 @@ fn repair_relocation(
         let deadline = budget
             .deadline
             .map_or(deadline, |other| other.min(deadline));
-        let expired = || Instant::now() >= deadline;
+        let expired = || {
+            pcb_router::router::wall_passed(
+                Some(deadline),
+                "repair",
+                "a relocation's native verification",
+            )
+        };
         let work = temporary_next_to(stage);
         let width_source = temporary_next_to(stage);
         let check = |board: &Path, name: &str, refill| {

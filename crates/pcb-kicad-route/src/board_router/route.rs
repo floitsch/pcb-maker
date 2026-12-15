@@ -116,7 +116,6 @@ pub fn route_kicad_board(
                     "prepared_row_escape_pads needs a copper-free placement or --strip",
                 ));
             }
-            let started = std::time::Instant::now();
             let planned = crate::open_repair::plan_row_escapes(
                 &pcb,
                 config,
@@ -133,8 +132,7 @@ pub fn route_kicad_board(
                 );
                 items.push(segment);
             }
-            prepared_escape_work =
-                started.elapsed().as_secs_f64() * core::router::reference_time_scale();
+            prepared_escape_work = super::row_escapes::planned_work(config);
         }
         fs::write(&board, format!("{}\n", encode(&pcb)))
             .map_err(|error| format!("failed to write {}: {error}", board.display()))?;

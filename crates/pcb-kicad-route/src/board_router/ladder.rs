@@ -1817,9 +1817,12 @@ impl<'a> Ladder<'a> {
         // at once as fit half the memory available (the first router
         // tells its size). The outcome is the one of probing one rung
         // after the other: the fewest unfinished nets lead, a tie goes to
-        // the earlier rung, and a complete rung ends the probing. Route
-        // mode charges all admitted probes' work, including those in the
-        // same wave as a complete rung.
+        // the earlier rung, and a complete rung ends the probing. A probe
+        // that ran in the wave of a complete rung after it, or that would
+        // not have been admitted after the probes before it, is dropped
+        // uncharged (until 2026-12-10 route mode charged it, and the
+        // work left for the ladder followed the wave's size: the threads
+        // and the memory free).
         let mut first: Option<(R::Probe, f64)> = None;
         // The first router's lattice maps (its memory report).
         let mut router_mb_estimate: Option<f64> = None;
@@ -1846,22 +1849,18 @@ impl<'a> Ladder<'a> {
                 if leader.is_none() {
                     admitted = 1;
                 } else {
-                    let left = self.bound_left().unwrap_or(0.0) - self.check_charge;
-                    // Search checks the limit between batches. Allow the
-                    // same tolerance as the overall work ledger for these
-                    // small overruns in otherwise routine probes.
-                    let share_left = budget * (1.0 + LADDER_WORK_TOLERANCE) - probe_search;
-                    let by_share = share_left / expected_search.max(f64::EPSILON);
-                    let by_bound = left / (expected_search + expected_overhead).max(f64::EPSILON);
-                    admitted = admitted.min(by_share.min(by_bound).max(0.0) as usize);
-                    if admitted == 0 {
-                        let reason = format!(
-                            "further rung probes did not run: another probe is estimated to need {expected_search:.1} s of search, with {:.1} s left in the search share and {left:.1} s left under the work bound after reserving the check",
-                            (budget - probe_search).max(0.0),
-                        );
-                        eprintln!("ladder: {reason}");
-                        self.skipped.push(reason);
-                        break;
+                    match self.route_probes_admitted(
+                        budget,
+                        probe_search,
+                        expected_search,
+                        expected_overhead,
+                    ) {
+                        Ok(count) => admitted = admitted.min(count),
+                        Err(reason) => {
+                            eprintln!("ladder: {reason}");
+                            self.skipped.push(reason);
+                            break;
+                        }
                     }
                 }
             }
@@ -1992,7 +1991,9 @@ impl<'a> Ladder<'a> {
                         .collect()
                 });
             let mut out_of_work = false;
-            for (outcome, (wave_mode, board, attempt)) in probed.into_iter().zip(wave) {
+            for (position, (outcome, (wave_mode, board, attempt))) in
+                probed.into_iter().zip(wave).enumerate()
+            {
                 // Layout mode counts as if the probes ran one at a time,
                 // omitting any probes its deadline would have prevented.
                 if route_probe_budget.is_none()
@@ -2001,6 +2002,31 @@ impl<'a> Ladder<'a> {
                 {
                     out_of_work = true;
                     break;
+                }
+                // Route mode counts the same way: a probe that ran beside
+                // an earlier one counts only if it would have started
+                // after it, by the test that starts a wave. Otherwise it
+                // and the wave's later ones are dropped uncharged, so that
+                // how many ran side by side (the threads, the memory free)
+                // changes neither the work charged nor the leader.
+                if let Some(budget) = route_probe_budget
+                    && position > 0
+                {
+                    if self.past_deadline() || self.work_left() < probe_seconds * 2.0 + 120.0 {
+                        out_of_work = true;
+                        break;
+                    }
+                    if let Err(reason) = self.route_probes_admitted(
+                        budget,
+                        probe_search,
+                        expected_search,
+                        expected_overhead,
+                    ) {
+                        eprintln!("ladder: {reason}");
+                        self.skipped.push(reason);
+                        out_of_work = true;
+                        break;
+                    }
                 }
                 let name = format!("the probe of rung {}", self.rung_name(*wave_mode));
                 let Some((mode, unfinished, mut router, seconds)) = self.survived(&name, outcome)
@@ -2037,10 +2063,9 @@ impl<'a> Ladder<'a> {
                     runner.speak(&mut router, attempt);
                     leader = Some((unfinished, mode, router, board.clone(), attempt.clone()));
                 }
-                // Layout mode counts through the first complete rung.
-                if route_probe_budget.is_none()
-                    && leader.as_ref().is_some_and(|(best, ..)| *best == 0)
-                {
+                // A complete rung ends the probing: the wave's later
+                // probes do not count.
+                if leader.as_ref().is_some_and(|(best, ..)| *best == 0) {
                     break;
                 }
             }
@@ -2076,6 +2101,34 @@ impl<'a> Ladder<'a> {
             )?;
         }
         Ok(())
+    }
+
+    /// Route mode: how many more rung probes the search share and the
+    /// work bound admit after the probes charged so far (`probe_search` of
+    /// search; the next is expected to take `expected_search` and
+    /// `expected_overhead` of pour and lattice work), or the reason for
+    /// the report when none.
+    fn route_probes_admitted(
+        &self,
+        budget: f64,
+        probe_search: f64,
+        expected_search: f64,
+        expected_overhead: f64,
+    ) -> Result<usize, String> {
+        let left = self.bound_left().unwrap_or(0.0) - self.check_charge;
+        // Search checks the limit between batches. Allow the same
+        // tolerance as the overall work ledger for these small overruns
+        // in otherwise routine probes.
+        let share_left = budget * (1.0 + LADDER_WORK_TOLERANCE) - probe_search;
+        let by_share = share_left / expected_search.max(f64::EPSILON);
+        let by_bound = left / (expected_search + expected_overhead).max(f64::EPSILON);
+        match by_share.min(by_bound).max(0.0) as usize {
+            0 => Err(format!(
+                "further rung probes did not run: another probe is estimated to need {expected_search:.1} s of search, with {:.1} s left in the search share and {left:.1} s left under the work bound after reserving the check",
+                (budget - probe_search).max(0.0),
+            )),
+            count => Ok(count),
+        }
     }
 
     /// A probe's name in its line: the pours as connected or as tracks
