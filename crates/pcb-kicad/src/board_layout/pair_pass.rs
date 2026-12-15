@@ -7,7 +7,7 @@ use super::setup::{LayoutContext, WorkLedger};
 use super::*;
 
 /// The most work the pass may use, in seconds.
-const MOST_WORK: f64 = 120.0;
+const MOST_WORK: f64 = 400.0;
 
 pub(super) fn recover(
     ctx: &LayoutContext,
@@ -30,6 +30,7 @@ pub(super) fn recover(
         &ctx.router_config,
         routed,
         available.min(MOST_WORK),
+        None,
     )?;
     if let Some(pass) = pass {
         ledger.work += ledger.checks.add(pass.native_checks);

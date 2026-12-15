@@ -20,6 +20,8 @@ use serde_json::Value;
 
 /// The least work a pass is started with, in seconds.
 const LEAST_WORK: f64 = 4.0;
+/// The least work the board is routed again with.
+const WHOLE_LEAST_WORK: f64 = 30.0;
 /// The share of each net's track beside the other from which a pair
 /// counts as coupled in the summary.
 const COUPLED_SHARE: f64 = 0.5;
@@ -218,8 +220,13 @@ fn errors_of(report: &Value) -> (usize, BTreeMap<String, usize>) {
 }
 
 /// A copy of the project in `from` without its reports and without the
-/// tracks and vias of `nets`.
-fn staged(from: &Path, to: &Path, board_id: &str, nets: &BTreeSet<&str>) -> Result<(), String> {
+/// tracks and vias of `nets` (`None`: of every net).
+fn staged(
+    from: &Path,
+    to: &Path,
+    board_id: &str,
+    nets: Option<&BTreeSet<&str>>,
+) -> Result<(), String> {
     copy_directory_tree(from, to)?;
     native_report::remove_stale_board_run_reports(to)?;
     for name in [
@@ -237,7 +244,7 @@ fn staged(from: &Path, to: &Path, board_id: &str, nets: &BTreeSet<&str>) -> Resu
     if let Expr::List(items) = &mut pcb {
         items.retain(|item| {
             !(matches!(item.head(), Some("segment" | "arc" | "via"))
-                && node_net(item).is_some_and(|net| nets.contains(net)))
+                && nets.is_none_or(|nets| node_net(item).is_some_and(|net| nets.contains(net))))
         });
     }
     fs::write(&board, format!("{}\n", encode(&pcb)))
@@ -311,10 +318,72 @@ fn summary(pairs: &[KiCadDiffPair], note: &str) -> String {
     )
 }
 
+/// Whether KiCad finds the route in `trial` no worse than the board had
+/// (`before`: its report): no more unconnected items and no more errors of
+/// any type. Returns the board written.
+fn no_worse(
+    before: &Value,
+    trial: &Path,
+    board_id: &str,
+    result: &KiCadBoardRouterResult,
+) -> Result<Expr, String> {
+    let after = native_report::read_kicad_report(&trial.join("drc.json")).ok();
+    let (Some(_), Some(after)) = (&result.native, &after) else {
+        return Err("KiCad's check of it gave no report".to_string());
+    };
+    let (opens_before, errors_before) = errors_of(before);
+    let (opens_after, errors_after) = errors_of(after);
+    if opens_after > opens_before {
+        return Err(format!(
+            "it left {opens_after} unconnected items where the board had {opens_before}"
+        ));
+    }
+    let worse: Vec<String> = errors_after
+        .iter()
+        .filter(|(kind, count)| **count > errors_before.get(*kind).copied().unwrap_or(0))
+        .map(|(kind, count)| {
+            format!(
+                "{kind} {} -> {count}",
+                errors_before.get(kind).copied().unwrap_or(0)
+            )
+        })
+        .collect();
+    if !worse.is_empty() {
+        return Err(format!(
+            "KiCad found more errors on it ({})",
+            worse.join(", ")
+        ));
+    }
+    fs::read_to_string(trial.join(format!("{board_id}.kicad_pcb")))
+        .ok()
+        .and_then(|text| parse(&text).ok())
+        .ok_or_else(|| "it wrote no board".to_string())
+}
+
+/// The board, its lock table and KiCad's reports of `trial` replace the
+/// routed ones; everything else in the directory stays.
+fn adopt(trial: &Path, directory: &Path, board_id: &str) -> Result<(), String> {
+    for name in [
+        format!("{board_id}.kicad_pcb"),
+        format!("{board_id}.kicad_prl"),
+        "drc.json".to_string(),
+        "erc.json".to_string(),
+        "verification.json".to_string(),
+    ] {
+        let from = trial.join(&name);
+        if from.is_file() {
+            fs::copy(&from, directory.join(&name))
+                .map_err(|error| format!("failed to adopt {}: {error}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Couples the recognised pairs of the routed board in `directory` where
 /// that makes nothing worse, and says in `routed.diff_pairs` what became
-/// of each. `budget` is the work it may use, in seconds; `checked` says
-/// whether the board has KiCad's report (`drc.json`). Returns `None`
+/// of each. `budget` is the work it may use, in seconds; `route_work` what
+/// the board's route from nothing took, where the caller knows (the board
+/// is not routed again with less than that). Returns `None`
 /// where the board has no recognised pair or the settings decide the
 /// pairs: nothing is written then.
 pub fn couple_pairs_after_route(
@@ -323,6 +392,7 @@ pub fn couple_pairs_after_route(
     config: &KiCadBoardRouterConfig,
     routed: &mut KiCadBoardRouterResult,
     budget: f64,
+    route_work: Option<f64>,
 ) -> Result<Option<KiCadPairPass>, String> {
     let board = directory.join(format!("{board_id}.kicad_pcb"));
     let text = fs::read_to_string(&board)
@@ -360,12 +430,83 @@ pub fn couple_pairs_after_route(
     let mut probe_entries: BTreeMap<String, KiCadDiffPair> = BTreeMap::new();
     // Pairs the probe coupled that are no pair by the board's geometry.
     let mut unworthy: BTreeMap<String, String> = BTreeMap::new();
-    let mut commit: Option<(KiCadBoardRouterResult, PathBuf)> = None;
-    let mut committed: Vec<RecognisedPair> = Vec::new();
     let mut rejected = None;
+    let mut whole_rejected = None;
+    let mut adopted: Option<(KiCadBoardRouterResult, bool)> = None;
     let stage = temporary_next_to(directory);
     let trial = temporary_next_to(&stage);
-    if blocked.is_none() {
+    let all_ids: Vec<[String; 2]> = pairs.iter().map(ids).collect();
+    let coupled_in = |result: &KiCadBoardRouterResult, pair: &RecognisedPair| {
+        result
+            .diff_pairs
+            .iter()
+            .flat_map(|report| &report.pairs)
+            .any(|found| found.positive == ids(pair)[0] && found.links_coupled > 0)
+    };
+    // First the whole board again, the pairs negotiated with every other
+    // net: where the board has room for that it couples the most. Not
+    // with length patterns on the board (they name the tracks they tune).
+    let patterns = pcb
+        .children()
+        .iter()
+        .any(|item| item.head() == Some("generated"));
+    if let (None, Some(before), false) = (blocked, &before, patterns)
+        && budget >= WHOLE_LEAST_WORK
+        && route_work.is_none_or(|work| work <= budget - 2.0 * LEAST_WORK)
+    {
+        eprintln!(
+            "differential pairs: {} recognised, routing the board again with them coupled ({:.0} s of work at most); the routed board stays unless this one is no worse",
+            pairs.len(),
+            budget - 2.0 * LEAST_WORK
+        );
+        staged(directory, &stage, board_id, None)?;
+        let result = route_kicad_board(
+            &stage,
+            board_id,
+            &trial,
+            &pass_config(config, all_ids.clone(), budget - 2.0 * LEAST_WORK, true),
+        );
+        let _ = fs::remove_dir_all(&stage);
+        match result {
+            Ok(result) => {
+                pass.work_seconds += result.work_seconds;
+                pass.native_checks += result.kicad_checks_charged.max(1);
+                let verdict = no_worse(before, &trial, board_id, &result).and_then(|written| {
+                    let worth = pairs
+                        .iter()
+                        .filter(|pair| {
+                            coupled_in(&result, pair) && not_worth(&pcb, &written, pair).is_none()
+                        })
+                        .count();
+                    if worth == 0 {
+                        Err("no pair came out coupled over half its length".to_string())
+                    } else {
+                        Ok(())
+                    }
+                });
+                match verdict {
+                    Ok(()) => {
+                        adopt(&trial, directory, board_id)?;
+                        for found in result.diff_pairs.iter().flat_map(|report| &report.pairs) {
+                            probe_entries.insert(found.positive.clone(), found.clone());
+                        }
+                        adopted = Some((result, true));
+                    }
+                    Err(reason) => whole_rejected = Some(reason),
+                }
+            }
+            Err(error) => whole_rejected = Some(format!("the route failed: {error}")),
+        }
+        let _ = fs::remove_dir_all(&trial);
+        if let Some(reason) = &whole_rejected {
+            eprintln!(
+                "differential pairs: the board routed again with the pairs coupled was not kept ({reason})"
+            );
+        }
+    }
+    // Else the pairs alone, on the board as routed.
+    let left = budget - pass.work_seconds;
+    if let (None, None, Some(before), true) = (blocked, &adopted, &before, left >= LEAST_WORK) {
         // The probe: every recognised pair, no KiCad check. It says which
         // pairs couple on this board.
         let nets: BTreeSet<&str> = pairs
@@ -373,15 +514,15 @@ pub fn couple_pairs_after_route(
             .flat_map(|pair| [pair.positive.as_str(), pair.negative.as_str()])
             .collect();
         eprintln!(
-            "differential pairs: {} recognised, trying them coupled on the routed board ({budget:.0} s of work at most)",
+            "differential pairs: {} recognised, trying them coupled on the routed board ({left:.0} s of work at most)",
             pairs.len()
         );
-        staged(directory, &stage, board_id, &nets)?;
+        staged(directory, &stage, board_id, Some(&nets))?;
         let probe = route_kicad_board(
             &stage,
             board_id,
             &trial,
-            &pass_config(config, pairs.iter().map(ids).collect(), budget / 2.0, false),
+            &pass_config(config, all_ids.clone(), left / 2.0, false),
         );
         let _ = fs::remove_dir_all(&stage);
         let probed = fs::read_to_string(trial.join(format!("{board_id}.kicad_pcb")))
@@ -398,11 +539,7 @@ pub fn couple_pairs_after_route(
         let coupling: Vec<&RecognisedPair> = pairs
             .iter()
             .filter(|pair| {
-                let id = ids(pair)[0].clone();
-                if !probe_entries
-                    .get(&id)
-                    .is_some_and(|found| found.links_coupled > 0)
-                {
+                if !coupled_in(&probe, pair) {
                     return false;
                 }
                 let why = match &probed {
@@ -411,7 +548,7 @@ pub fn couple_pairs_after_route(
                 };
                 match why {
                     Some(why) => {
-                        unworthy.insert(id, why);
+                        unworthy.insert(ids(pair)[0].clone(), why);
                         false
                     }
                     None => true,
@@ -425,8 +562,7 @@ pub fn couple_pairs_after_route(
                 .iter()
                 .flat_map(|pair| [pair.positive.as_str(), pair.negative.as_str()])
                 .collect();
-            staged(directory, &stage, board_id, &nets)?;
-            committed = coupling.iter().map(|pair| (*pair).clone()).collect();
+            staged(directory, &stage, board_id, Some(&nets))?;
             let result = route_kicad_board(
                 &stage,
                 board_id,
@@ -434,7 +570,7 @@ pub fn couple_pairs_after_route(
                 &pass_config(
                     config,
                     coupling.iter().map(|pair| ids(pair)).collect(),
-                    budget / 2.0,
+                    left / 2.0,
                     true,
                 ),
             );
@@ -443,13 +579,27 @@ pub fn couple_pairs_after_route(
                 Ok(result) => {
                     pass.work_seconds += result.work_seconds;
                     pass.native_checks += result.kicad_checks_charged.max(1);
-                    commit = Some((result, trial.clone()));
+                    let verdict = no_worse(before, &trial, board_id, &result).and_then(|written| {
+                        if !coupling.iter().any(|pair| coupled_in(&result, pair)) {
+                            return Err("no pair coupled once the other pairs kept their copper"
+                                .to_string());
+                        }
+                        coupling
+                            .iter()
+                            .find_map(|pair| not_worth(&pcb, &written, pair))
+                            .map_or(Ok(()), Err)
+                    });
+                    match verdict {
+                        Ok(()) => {
+                            adopt(&trial, directory, board_id)?;
+                            adopted = Some((result, false));
+                        }
+                        Err(reason) => rejected = Some(reason),
+                    }
                 }
-                Err(error) => {
-                    let _ = fs::remove_dir_all(&trial);
-                    rejected = Some(format!("the coupled route failed: {error}"));
-                }
+                Err(error) => rejected = Some(format!("the coupled route failed: {error}")),
             }
+            let _ = fs::remove_dir_all(&trial);
         } else if !coupling.is_empty() {
             rejected = Some(
                 "with the pairs coupled, other connections of theirs found no path on the routed board"
@@ -457,80 +607,8 @@ pub fn couple_pairs_after_route(
             );
         }
     }
-    // The judgement: nothing worse than the board had.
-    let mut adopted: Option<KiCadBoardRouterResult> = None;
-    if let (Some((result, trial)), Some(before)) = (commit, &before) {
-        let after = native_report::read_kicad_report(&trial.join("drc.json")).ok();
-        let coupled_links = result
-            .diff_pairs
-            .as_ref()
-            .map_or(0, |report| report.links_coupled);
-        let verdict = match (&result.native, &after) {
-            (Some(_), Some(after)) => {
-                let (opens_before, errors_before) = errors_of(before);
-                let (opens_after, errors_after) = errors_of(after);
-                let worse: Vec<String> = errors_after
-                    .iter()
-                    .filter(|(kind, count)| {
-                        **count > errors_before.get(*kind).copied().unwrap_or(0)
-                    })
-                    .map(|(kind, count)| {
-                        format!(
-                            "{kind} {} -> {count}",
-                            errors_before.get(kind).copied().unwrap_or(0)
-                        )
-                    })
-                    .collect();
-                if opens_after > opens_before {
-                    Err(format!(
-                        "the coupled route left {opens_after} unconnected items where the board had {opens_before}"
-                    ))
-                } else if !worse.is_empty() {
-                    Err(format!(
-                        "KiCad found more errors on the coupled route ({})",
-                        worse.join(", ")
-                    ))
-                } else if coupled_links == 0 {
-                    Err("no pair coupled once the other pairs kept their copper".to_string())
-                } else {
-                    let written = fs::read_to_string(trial.join(format!("{board_id}.kicad_pcb")))
-                        .ok()
-                        .and_then(|text| parse(&text).ok());
-                    match written {
-                        Some(written) => committed
-                            .iter()
-                            .find_map(|pair| not_worth(&pcb, &written, pair))
-                            .map_or(Ok(()), Err),
-                        None => Err("the coupled route wrote no board".to_string()),
-                    }
-                }
-            }
-            _ => Err("KiCad's check of the coupled route gave no report".to_string()),
-        };
-        match verdict {
-            Ok(()) => {
-                // The board, its lock table and KiCad's reports replace
-                // the routed ones; everything else in the directory stays.
-                for name in [
-                    format!("{board_id}.kicad_pcb"),
-                    format!("{board_id}.kicad_prl"),
-                    "drc.json".to_string(),
-                    "erc.json".to_string(),
-                    "verification.json".to_string(),
-                ] {
-                    let from = trial.join(&name);
-                    if from.is_file() {
-                        fs::copy(&from, directory.join(&name)).map_err(|error| {
-                            format!("failed to adopt {}: {error}", from.display())
-                        })?;
-                    }
-                }
-                adopted = Some(result);
-            }
-            Err(reason) => rejected = Some(reason),
-        }
-        let _ = fs::remove_dir_all(&trial);
-    }
+    let whole = adopted.as_ref().is_some_and(|(_, whole)| *whole);
+    let adopted = adopted.map(|(result, _)| result);
     // The report: each recognised pair as the board kept has it.
     let kept_text;
     let kept_pcb = if adopted.is_some() {
@@ -615,9 +693,24 @@ pub fn couple_pairs_after_route(
         .count();
     report.fallen_back = report.found - report.coupled - report.partly_coupled;
     report.impedance = IMPEDANCE.to_string();
-    report.summary = summary(&report.pairs, "");
+    let note = match (&whole_rejected, whole) {
+        (_, true) => "; the board was routed again with the pairs coupled".to_string(),
+        (Some(reason), false) => {
+            format!("; the board routed again with the pairs coupled was not kept ({reason})")
+        }
+        (None, false) => String::new(),
+    };
+    report.summary = summary(&report.pairs, &note);
     eprintln!("differential pairs: {}", report.summary);
-    if let Some(result) = adopted {
+    if let (Some(result), true) = (&adopted, whole) {
+        // The whole board is this route's: its numbers are the board's.
+        let mut result = result.clone();
+        result.work_seconds = routed.work_seconds;
+        result.native_verification_seconds += routed.native_verification_seconds;
+        result.diff_pairs = None;
+        *routed = result;
+        pass.adopted = true;
+    } else if let Some(result) = adopted {
         pass.adopted = true;
         routed.native = result.native;
         routed.saved_copper = result.saved_copper;

@@ -119,11 +119,14 @@ pub struct KiCadBoardRouterConfig {
     /// stubs and what the coupled runs leave open are ordinary routing. Route
     /// mode defaults by need: on where the project's custom rules ask for
     /// pairs (a `diff_pair_gap` or `diff_pair_uncoupled` constraint that
-    /// holds for a net KiCad pairs), else off; `PCB_ROUTER_DIFF_PAIRS=1` (or
-    /// `0`) decides where the settings name none. An explicit value always
+    /// holds for a net KiCad pairs); `PCB_ROUTER_DIFF_PAIRS=1` (or `0`)
+    /// decides where the settings name none. An explicit value always
     /// wins, and an explicit true also plans pairs in a layout
-    /// (docs/router.md, "The layout's own routes"); a layout's routes
-    /// otherwise keep them off.
+    /// (docs/router.md, "The layout's own routes"). Unset and with no
+    /// rule asking, the route itself plans none and the recognised pairs
+    /// are coupled after it, in a route and a layout alike, where the
+    /// board gets no worse (docs/router.md, "The default: a pass after the
+    /// route"); false leaves them as routed.
     #[serde(default)]
     pub diff_pairs: Option<bool>,
     /// Skip coupled routing and inferred series rows for these pairs of

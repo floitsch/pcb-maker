@@ -994,9 +994,12 @@ too big.
 ## Differential pairs
 
 `board_router/diff_pairs/`. `diff_pairs` (or `PCB_ROUTER_DIFF_PAIRS`)
-turns pairs on or off; unset, route mode turns them on where a custom rule
-with `diff_pair_gap` or `diff_pair_uncoupled` surely holds for a pair
-(`diff_pairs_choice`), and a layout keeps them off. The class's pair width
+turns pairs on or off for the whole route; unset, route mode turns them on
+where a custom rule with `diff_pair_gap` or `diff_pair_uncoupled` surely
+holds for a pair (`diff_pairs_choice`), and otherwise a route and a layout
+couple the recognised pairs after routing, keeping the board they had
+unless the coupled one is no worse ("The default: a pass after the route"
+below). The class's pair width
 and gap never turn them on: KiCad checks the class gap only as a minimum and
 most projects carry its defaults. Always on cost the expansion tier 556 to
 576 unconnected; on the seven rule boards pairs took errors from 601 to 186,
@@ -1033,6 +1036,58 @@ omits their coupled links, and the placer skips inferred rows through
 the excluded pair. `diff_pairs.excluded_pairs` lists the exact names
 and any authored electrical rules resolved for them. KiCad still checks
 the routing against those rules.
+
+### The default: a pass after the route
+
+`pair_recognition.rs`, `board_router/pair_pass.rs`
+(docs/experiments/pairs-default.md has the measurements). Coupled links
+negotiated with every other net cost connections (above, and on three of
+fifteen boards of the 2026-12-15 survey), so nothing is planned in the
+route itself by default. After the route (route mode: after the ladder; a
+layout: before its fill is saved) the board is the incumbent and the
+recognised pairs are tried on it:
+
+1. **Recognition** (`recognised_pairs`). Two nets with complementary names
+   (KiCad's rule, USB's `DP`/`DM`, a net KiCad named after a pin) whose name
+   says a differential interface in a word (`USB`, `ETH`, `TMDS`, `LVDS`,
+   `CSI`, `PCIE`, `CAN`, `TX`, `CLK`, ..., or `D`/`DATA` alone), or two nets
+   on a part's complementary pins where the pins say it: a connector's, pins
+   with a word of their own, or two parts saying the same of the same nets.
+   A supply, crystal, sense, speaker, microphone or LED name is never one. KiCad's name
+   rule alone is not enough: on 219 designers' boards 258 of the pairs it
+   finds are displays' charge-pump capacitor nets (`C1P`, `C1N`).
+   `describe-kicad-board` lists the recognised pairs (`diff_pairs`).
+2. **The board again** (`WHOLE_LEAST_WORK`): with 30 s of work or more left,
+   and where the caller knows the route's work no more than that, a copy
+   of the routed board without its tracks is routed from nothing with the
+   recognised pairs as negotiated links (`pair_filter`).
+3. **The pairs alone**, where that was not kept: a probe takes the
+   recognised pairs' copper off a copy and routes them coupled with every
+   other track kept (no KiCad check); the pairs it couples go into a
+   second such route that KiCad checks, the others keeping the copper they
+   had.
+4. **The judgement** (`no_worse`, `not_worth`). A route of 2 or 3 replaces
+   the board only where KiCad reports no more unconnected items and no
+   more errors of any type than on the board it had, and the pairs are
+   pairs by the copper: at least half of each net's track beside the
+   other, and the two track lengths no further apart than before or than
+   3.8 mm (the review's `emc.pair-skew` limit). Else the board stays as
+   routed: a board that completes without pairs completes with the default.
+
+The work is the route's own budget (what the ladder left, half the budget
+at most; a layout: what its budget has left, 400 s at most); with none
+left nothing is tried and the pairs' `why` says so. A board without a
+recognised pair is not touched and its report says nothing new.
+
+`diff_pairs` in board-router.json and the verdict then has `default`
+`recognised`, per pair `interface`, `recognised_by`, `outcome` (`coupled`,
+`partly coupled`, `single-ended`), `coupled_share`, `track_skew_mm`, the
+width, gap and their source, and `why` for a pair left single-ended;
+`summary` is the verdict's one line and `impedance` says that it is not
+controlled (the width and gap are the project's rule or class values, else
+the net's width and clearance; there is no stackup solver). The review's
+`emc.pair-skew` and `emc.pair-crossed-ends` judge the same recognised
+pairs.
 
 ### Pair points and links
 
@@ -1310,10 +1365,11 @@ others' by then.
 
 ### The layout's own routes
 
-A layout plans pairs only with `diff_pairs` set: every routing stage then
-lowers with the links, and the written board runs `finish_pairs` and
-`finish_lengths`. On jetson the planned first route left 60 open where the
-unplanned one left 2, which is why it is not the default. The verdict's
+A layout plans pairs in its own routes only with `diff_pairs` set: every
+routing stage then lowers with the links, and the written board runs
+`finish_pairs` and `finish_lengths`. On jetson the planned first route left
+60 open where the unplanned one left 2, which is why the default couples
+after the layout's routes instead ("The default: a pass after the route"). The verdict's
 `diff_pairs` reports found, coupled and fallen-back pairs, links,
 crossovers, skews and each pair's reason (`pairs` in `board-router.json`);
 `PCB_ROUTER_PAIRS_WHY` and `PCB_ROUTER_LINK_TRACE` print more.

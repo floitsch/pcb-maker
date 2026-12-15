@@ -7364,7 +7364,10 @@ pub fn route_facts(
             .and_then(|config| config.project_rules);
     }
     if let Some(pairs) = &mut facts.diff_pairs {
-        pairs.pairs.retain(|pair| pair.unmatched_end.is_some());
+        // The default's recognised pairs stay, each with its outcome.
+        pairs
+            .pairs
+            .retain(|pair| pair.unmatched_end.is_some() || !pair.outcome.is_empty());
     }
     facts.vias_in_pads = result.vias_in_pads.clone();
     facts.open_nets = result
