@@ -479,7 +479,6 @@ pub fn couple_pairs_after_route(
     // between the tracks that are there.
     let mut coupling: Vec<&RecognisedPair> = Vec::new();
     let mut any_link = false;
-    let mut probe_complete = false;
     if blocked.is_none() {
         let left = (budget / 4.0).clamp(LEAST_WORK, PROBE_MOST_WORK);
         let nets: BTreeSet<&str> = pairs
@@ -510,7 +509,6 @@ pub fn couple_pairs_after_route(
         // The pairs worth committing: coupled by the pair router, and a
         // pair by the board's geometry too.
         any_link = probe_entries.values().any(|found| found.links > 0);
-        probe_complete = probe.unconnected_terminals == 0;
         coupling = pairs
             .iter()
             .filter(|pair| {
@@ -611,7 +609,7 @@ pub fn couple_pairs_after_route(
     // are there: only they lose their copper, and KiCad checks the result.
     let left = budget - pass.work_seconds;
     if let (None, None, Some(before)) = (blocked, &adopted, &before) {
-        if !coupling.is_empty() && probe_complete && left >= LEAST_WORK {
+        if !coupling.is_empty() && left >= LEAST_WORK {
             // The commit: only the pairs that coupled lose their copper;
             // KiCad checks the result.
             let nets: BTreeSet<&str> = coupling
@@ -656,13 +654,8 @@ pub fn couple_pairs_after_route(
                 Err(error) => rejected = Some(format!("the coupled route failed: {error}")),
             }
             let _ = fs::remove_dir_all(&trial);
-        } else if !coupling.is_empty() && probe_complete {
-            rejected = Some("no work was left to commit the coupled pairs".to_string());
         } else if !coupling.is_empty() {
-            rejected = Some(
-                "with the pairs coupled, other connections of theirs found no path on the routed board"
-                    .to_string(),
-            );
+            rejected = Some("no work was left to commit the coupled pairs".to_string());
         }
     }
     let whole = adopted.as_ref().is_some_and(|(_, whole)| *whole);
