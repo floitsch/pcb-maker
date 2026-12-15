@@ -3089,6 +3089,18 @@ fn routes_side_by_side_serialise_through_the_memory_ledger() {
         log.matches("memory ledger: waiting to reserve ").count() >= 2,
         "{log}"
     );
+    // The first line of a wait says when it ends and how to run without
+    // the ledger (since 2026-12-10).
+    assert!(
+        log.contains(
+            "it starts when the memory is there and ends with exit 4 after 600 s without it"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("PCB_MAKER_LEDGER=off runs without the ledger"),
+        "{log}"
+    );
     assert_eq!(log.matches("after waiting").count(), 2, "{log}");
     assert_eq!(ledger.live().unwrap(), vec![]);
     fs::remove_dir_all(root).unwrap();

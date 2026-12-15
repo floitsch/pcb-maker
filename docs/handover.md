@@ -1,4 +1,4 @@
-# Hand-over (state as of 2026-12-10; measured by layout sweep v59, the nightly of 2026-12-10 on main 8ded3bf)
+# Hand-over (state as of 2026-12-15; measured by layout sweep v62, the nightly of 2026-12-15 on main 6a7e9f8)
 
 Read this first. It says what the tool does today, which benchmarks
 count, what is known to be wrong, how to work on the code and what still
@@ -77,23 +77,22 @@ The line below and the next paragraph are rewritten by the nightly;
 [benchmarks.md](benchmarks.md) has the table of the last 14 nights.
 
 <!-- nightly-state:begin -->
-**Nightly** 2026-12-10 (main 8ded3bf66d1a, `build/nightly/2026-12-10/summary.md`): fingerprints changed: jetson-nano-baseboard, Sisu_SSE-9, Castor_and_Pollux__mainboard; expansion 28/46 (strict 29), 506 open; short 10/12 (strict 10), 4 open; sweep 74/109 (strict 75), 1088 open; designer 73/109 (strict 74), 2669 open at 0.542; gap placement 48%, routing 52%.
+**Nightly** 2026-12-15 (main 6a7e9f8a3b1d, `build/nightly/2026-12-15/summary.md`): fingerprints identical; expansion 28/46 (strict 29), 506 open; short 10/12 (strict 10), 3 open; sweep 74/109 (strict 75), 1088 open; designer 74/109 (strict 75), 2653 open at 0.603; gap placement 52%, routing 48%.
 <!-- nightly-state:end -->
 
-**Layout sweep v59** (the nightly of 2026-12-10, main 8ded3bf, written
+**Layout sweep v62** (the nightly of 2026-12-15, main 6a7e9f8, written
 by the nightly): **75 of 109 pass the strict rule** (74 the per-type
-rule), 1088 unconnected in all, strict errors 19, no row cut or killed,
-1 without a result; medians against the designer's board: vias x0.67,
-length x0.93, open 0.000 (mean 0.041), bends x0.88, stair-steps +23.5,
-crossings +0.5. Against the nightly of 2026-12-09: better 11, same 89,
-worse 8, strict passes 72 -> 75 (gained framework_mobo_lefthalf, laptop
-power, DSP-ADAU1452, poly_corne_split42_right; lost reCamera_S101_v1.1).
-The matched designer tier on the same binary (budget scale 0.542): 74
-strict passes (73 per type); over the 100 target boards placement 48 %,
-routing 52 % of the open connections (placement 58 %, routing 42 %
-without MegaDrive). `build/nightly/2026-12-10/`; table, gap split, the
-costliest placements and the losers in
-[benchmarks.md](benchmarks.md#layout-sweep-v59-2026-12-10).
+rule), 1088 unconnected in all, strict errors 20, no row cut or killed,
+1 without a result; medians against the designer's board: vias x0.65,
+length x0.93, open 0.000 (mean 0.041), bends x1.00, stair-steps +35,
+crossings +0.5. Against the nightly of 2026-12-14: better 0, same 108,
+worse 0, strict passes 75 -> 75. The matched designer tier on the same
+binary (budget scale 0.603): 75 strict passes (74 per type); over the
+100 target boards placement 52 %, routing 48 % of the open connections
+(placement 61 %, routing 39 % without MegaDrive).
+`build/nightly/2026-12-15/`; table, gap split, the costliest placements
+and the losers in
+[benchmarks.md](benchmarks.md#layout-sweep-v62-2026-12-15).
 
 The strict rule became rule 5 on 2026-11-11: a track or via against a
 footprint's own copper graphic that walls in a pad of its net counts as
@@ -465,7 +464,14 @@ rows need running again.
 
 Routes, layouts and KiCad's checks reserve their memory in the machine's
 ledger (`$XDG_RUNTIME_DIR/pcb-maker-ledger.json`; `pcb-maker ledger`
-lists it) before they allocate, and wait for room. run.py declares each
+lists it) before they allocate, and wait for room. Since 2026-12-10 a
+run starts when its expected peak and 2 GB are free (the memory available
+less what the admitted runs have reserved and not yet used; the capacity
+is MemTotal less 6 GB), not by the headroom samples' medians, which had
+boards of 1.2 GB wait an hour with 26 GB available; a binary's wait at
+its start is said at once and bounded, so `PCB_MAKER_LEDGER_SHORT=1` is
+no longer the way to get a direct run started
+([benchmarks.md](benchmarks.md#memory-ledger)). run.py declares each
 board's expected peak from `benchmarks/agent-tasks/estimates.json`
 (`--dry-run` prints each declaration and its source). An `--expected-gb`
 given by hand overrides every board's: give it only from a measured peak,
@@ -641,10 +647,10 @@ User-facing (`pcb-maker --help` lists them):
 - `PCB_MAKER_KICAD_USER_LIBS`: anything but `0`: kicad-cli's DRC and ERC run with the user's KiCad configuration (global libraries) instead of empty library tables.
 - `PCB_MAKER_MEMORY_MB`: a resident memory limit in megabytes beside the router setting `memory_mb` and the limits the process reads itself (RLIMIT_AS, the cgroup's): the ladder runs as many routers side by side as fit the tightest.
 - `PCB_MAKER_LEDGER`: the machine's memory ledger, where routes, layouts and KiCad's checks reserve their memory before they allocate and wait for room (default `$XDG_RUNTIME_DIR/pcb-maker-ledger.json`, else `/tmp/pcb-maker-ledger.json`, on Windows in the user's temporary directory; `off`: none; `pcb-maker ledger` lists it). Reservations do not change results.
-- `PCB_MAKER_LEDGER_MARGIN_MB`: the least memory the ledger keeps free of reservations (default 6144): all reservations together take at most MemTotal less the memory outside the ledger (the median of the headroom samples beside it, else 25 % of MemTotal; since 2026-10-27), and never more than MemTotal less this margin.
+- `PCB_MAKER_LEDGER_MARGIN_MB`: the least memory the ledger keeps free of reservations (default 6144): all reservations together take at most MemTotal less this margin; a run starts when it fits that and the memory available, less what the admitted runs have reserved and not yet used, covers it and 2 GB (since 2026-12-10; docs/agents/machine.md).
 - `PCB_MAKER_LEDGER_TOTAL_MB`: what the ledger's reservations may take together, in place of the capacity from the machine's memory (tests).
 - `PCB_MAKER_LEDGER_INSIDE`: `<pid> <started>`: the reservation in the memory ledger this process runs inside (run.py sets it for the binaries of a board whose memory it holds; since 2026-10-27): the process reserves only what it needs beyond it.
-- `PCB_MAKER_LEDGER_SHORT`: `1`: the command's requests of at most 2 GB of its own beside one KiCad check are short: they go once the capacity has their room and the memory available less the reservations' growth covers them, never behind the ledger's order or a drain; `0`: none are (default: every command that reserves but a route and a layout; docs/benchmarks.md, "Memory ledger").
+- `PCB_MAKER_LEDGER_SHORT`: `1`: the command's requests of at most 2 GB of its own beside one KiCad check are short: they go once the capacity has their room and the memory available less the reservations' growth covers them, never behind the ledger's order or a drain; `0`: none are (default: every command that reserves but a route and a layout; docs/benchmarks.md, "Memory ledger"). Not needed to start a run since 2026-12-10: a route or a layout waits behind the order for 60 s at most.
 
 Switches and experiment hooks (change the result):
 

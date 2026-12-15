@@ -329,7 +329,7 @@ const ENVIRONMENT_HELP: &[(&str, &str)] = &[
     ),
     (
         "PCB_MAKER_LEDGER_MARGIN_MB",
-        "the least memory the ledger keeps free of reservations: its capacity is MemTotal\nless the memory outside it (the headroom samples' median, else 25 % of\nMemTotal), at most MemTotal less this margin; default 6144.",
+        "the least memory the ledger keeps free of reservations: its capacity is MemTotal\nless this margin (a run also starts only when the memory available covers it);\ndefault 6144.",
     ),
     (
         "PCB_MAKER_LEDGER_TOTAL_MB",
@@ -341,7 +341,7 @@ const ENVIRONMENT_HELP: &[(&str, &str)] = &[
     ),
     (
         "PCB_MAKER_LEDGER_SHORT",
-        "1: this command's requests of up to 2 GB beside a KiCad check are short (they\ngo once the memory is there, never behind a drain); 0: none are; default:\nevery armed command but a route or a layout.",
+        "1: this command's requests of up to 2 GB beside a KiCad check are short (they\ngo once the memory is there, never behind a drain); 0: none are; default:\nevery armed command but a route or a layout. Not needed to start a run: a\nroute or a layout waits behind the order for 60 s at most.",
     ),
 ];
 

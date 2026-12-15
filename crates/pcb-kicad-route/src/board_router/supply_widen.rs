@@ -4,6 +4,8 @@
 //! widths"): the nets route at their class's width as every other net, and
 //! what the router emitted for them is then widened piece by piece where
 //! the wider track keeps every clearance, so the width costs no connection.
+//! A piece of a net on a power path with no room on one side takes its
+//! least width on the other.
 
 use super::*;
 use pcb_router as core;
@@ -62,9 +64,15 @@ struct Piece {
     width: f64,
     /// The widths it may take, widest first (the net's `steps` from the
     /// first one its pads, corridors and spokes admit), and the one it
-    /// has: past the last it keeps its class's width.
-    steps: Vec<f64>,
+    /// has: past the last it keeps its class's width. Each with the side
+    /// it grows to: 0 both, 1 and -1 the left and the right of its
+    /// direction alone (`shifts`).
+    steps: Vec<(f64, f64)>,
     step: usize,
+    /// Its ends on the emitted track's centre line, and the left normal
+    /// of its direction.
+    ends: [core::Point; 2],
+    normal: core::Point,
     /// What it keeps beyond its clearance on each side at a step wider
     /// than the net's least: over another net's pour that connects pads,
     /// the room that pour needs to pass beside it (`pour_passage`).
@@ -81,7 +89,7 @@ impl Piece {
     /// The width it is checked at: its step's, with the margin, and with
     /// the pour's passage on both sides above the least width.
     fn checked_width(&self) -> f64 {
-        let Some(&width) = self.steps.get(self.step) else {
+        let Some(&(width, _)) = self.steps.get(self.step) else {
             return self.width;
         };
         let passage = if width > self.least + 1.0e-9 {
@@ -91,6 +99,38 @@ impl Piece {
         };
         width + 2.0 * (MARGIN_MM + passage)
     }
+
+    /// Its ends at its step: the centre line's, or moved to the side it
+    /// grows to by half of what it is checked wider than the emitted
+    /// track, so that its other edge stays the emitted track's.
+    fn placed(&self) -> [core::Point; 2] {
+        let side = self.steps.get(self.step).map_or(0.0, |step| step.1);
+        let by = side * (self.checked_width() - self.width) / 2.0;
+        self.ends
+            .map(|end| [end[0] + by * self.normal[0], end[1] + by * self.normal[1]])
+    }
+
+    /// Sets `segment` to its step: the width it is checked at, its place.
+    fn apply(&self, segment: &mut core::Segment) {
+        segment.width = self.checked_width();
+        [segment.start, segment.end] = self.placed();
+    }
+}
+
+/// The steps of a piece from the net's widths: each width growing to both
+/// sides, then (`one_sided`: a net on a power path) the least growing to
+/// one side alone, left and right. The router lays a track at its
+/// clearance from what it passes, pad or track; a piece that has that on
+/// one side only takes the least width on the other
+/// (docs/experiments/power-paths.md, "Thin remainders").
+fn shifts(steps: &[f64], one_sided: bool) -> Vec<(f64, f64)> {
+    let mut all: Vec<(f64, f64)> = steps.iter().map(|&width| (width, 0.0)).collect();
+    if let Some(&least) = steps.last()
+        && one_sided
+    {
+        all.extend([(least, 1.0), (least, -1.0)]);
+    }
+    all
 }
 
 /// What a track wider than its net's least supply width keeps free on
@@ -122,7 +162,9 @@ fn pour_passage(board: &core::Board, net: usize, layer: usize, point: core::Poin
 /// Widens the tracks of the supply nets (`rules.supply_widths` of the
 /// project's report) in `routes` to their supply width, in pieces of
 /// `PIECE_MM`, wherever the final model check (`check_copper`) finds
-/// nothing new: a piece of a finding goes back to its class's width. Left
+/// nothing new: a piece of a finding takes its next step (`shifts`: the
+/// narrower widths, then the least to one side alone) and past the last
+/// goes back to its class's width on the emitted line. Left
 /// at the class's width without a try: a piece that ends in a pad of the
 /// net narrower than the supply width, lies at a corridor out of a pad its
 /// footprint's copper walls in or within the thermal spokes' reach of a
@@ -262,12 +304,20 @@ pub fn widen_supplies(
                 let (start, end) = (at(step), at(step + 1));
                 // The first of the net's widths that the pads at the
                 // piece's ends, the corridors and the spokes admit.
-                let first = steps.iter().position(|&wide| {
+                let admits = |wide: f64| {
                     !pads.iter().any(|(pad, side)| {
                         *side < wide - 1.0e-9 && (pad.contains(start) || pad.contains(end))
                     }) && !in_corridor(wide, segment.layer, start, end)
                         && !at_spokes(wide, segment.layer, start, end)
-                });
+                };
+                let first = steps.iter().position(|&wide| admits(wide));
+                // A net on a power path may grow to one side. The least
+                // width then reaches as far there as a track of twice the
+                // growth would: the pads, the corridors and the spokes
+                // admit that or it is not tried.
+                let one_sided =
+                    supply.power_path() && first.is_some() && admits(2.0 * least - class_width);
+                let piece_length = (length / count as f64).max(1.0e-12);
                 widened.length_mm += length / count as f64;
                 widened.kept_mm += if first.is_some() {
                     0.0
@@ -275,13 +325,19 @@ pub fn widen_supplies(
                     length / count as f64
                 };
                 any = true;
+                let along = [
+                    (end[0] - start[0]) / piece_length,
+                    (end[1] - start[1]) / piece_length,
+                ];
                 let piece = Piece {
                     net,
                     index: segments.len(),
                     origin,
                     width: segment.width,
-                    steps: steps[first.unwrap_or(steps.len())..].to_vec(),
+                    steps: shifts(&steps[first.unwrap_or(steps.len())..], one_sided),
                     step: 0,
+                    ends: [start, end],
+                    normal: [along[1], -along[0]],
                     passage: pour_passage(
                         board,
                         net,
@@ -357,42 +413,69 @@ pub fn widen_supplies(
                     } else {
                         at.steps.len()
                     };
-                    routes[at.net].segments[at.index].width = at.checked_width();
+                    at.apply(&mut routes[at.net].segments[at.index]);
                     stepped.insert(piece);
                 }
             }
         }
     }
     for piece in pieces.iter().filter(|piece| piece.wide()) {
-        routes[piece.net].segments[piece.index].width = piece.steps[piece.step];
+        routes[piece.net].segments[piece.index].width = piece.steps[piece.step].0;
     }
-    // The pieces of one emitted segment that ended at one width are one
-    // segment again.
+    // The pieces of one emitted segment that ended at one width and on
+    // one line are one segment again; one that grew to one side is joined
+    // to the centre line at its ends by a link at the class's width, which
+    // lies within the piece's and its neighbour's copper.
     let mut nets: Vec<usize> = pieces.iter().map(|piece| piece.net).collect();
     nets.dedup();
     for net in nets {
-        let origin: HashMap<usize, usize> = pieces
+        let of: HashMap<usize, &Piece> = pieces
             .iter()
             .filter(|piece| piece.net == net)
-            .map(|piece| (piece.index, piece.origin))
+            .map(|piece| (piece.index, piece))
             .collect();
-        let mut merged: Vec<core::Segment> = Vec::with_capacity(routes[net].segments.len());
+        // Each merged segment with its ends on the centre line.
+        let mut merged: Vec<(core::Segment, [core::Point; 2], f64)> =
+            Vec::with_capacity(routes[net].segments.len());
         let mut last: Option<usize> = None;
         for (index, segment) in routes[net].segments.iter().enumerate() {
-            let from = origin.get(&index).copied();
+            let piece = of.get(&index);
+            let from = piece.map(|piece| piece.origin);
+            let ends = piece.map_or([segment.start, segment.end], |piece| piece.ends);
             match merged.last_mut() {
-                Some(previous)
+                Some((previous, centre, _))
                     if from.is_some()
                         && from == last
-                        && (previous.width - segment.width).abs() < 1.0e-9 =>
+                        && (previous.width - segment.width).abs() < 1.0e-9
+                        && distance_squared(previous.end, segment.start) < 1.0e-18 =>
                 {
                     previous.end = segment.end;
+                    centre[1] = ends[1];
                 }
-                _ => merged.push(segment.clone()),
+                _ => merged.push((
+                    segment.clone(),
+                    ends,
+                    piece.map_or(segment.width, |piece| piece.width),
+                )),
             }
             last = from;
         }
-        routes[net].segments = merged;
+        let mut segments: Vec<core::Segment> = Vec::with_capacity(merged.len());
+        for (segment, centre, class_width) in merged {
+            let link = |from: core::Point, to: core::Point| {
+                (distance_squared(from, to) > 1.0e-18).then_some(core::Segment {
+                    layer: segment.layer,
+                    start: from,
+                    end: to,
+                    width: class_width,
+                })
+            };
+            segments.extend(link(centre[0], segment.start));
+            let after = link(segment.end, centre[1]);
+            segments.push(segment);
+            segments.extend(after);
+        }
+        routes[net].segments = segments;
     }
     widened.wide_mm = pieces
         .iter()
@@ -409,11 +492,16 @@ mod tests {
     /// A +5V track of 16 mm at 0.2 mm between two pads of 1 mm, a signal
     /// track 0.45 mm beside it from x = 9 to 11, and what `more` adds.
     fn widened(more: &str) -> (Vec<core::Segment>, Widened) {
-        widened_to(0.4, more)
+        widened_as(0.4, "name", more)
     }
 
     /// `widened` with +5V on a power path, as wide as `width` at most.
     fn widened_to(width: f64, more: &str) -> (Vec<core::Segment>, Widened) {
+        widened_as(width, "name, inductor or fuse", more)
+    }
+
+    /// `widened` with +5V as wide as `width` at most, a supply by `why`.
+    fn widened_as(width: f64, why: &str, more: &str) -> (Vec<core::Segment>, Widened) {
         let pcb = parse(&format!(
             r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
               (gr_rect (start 0 0) (end 20 10) (layer "Edge.Cuts"))
@@ -439,7 +527,7 @@ mod tests {
                     width_mm: width,
                     least_mm: 0.4,
                     class_width_mm: 0.2,
-                    why: "name".into(),
+                    why: why.into(),
                     pads: 2,
                     median_pad_mm: 1.0,
                 }],
@@ -489,6 +577,52 @@ mod tests {
     }
 
     #[test]
+    fn a_power_path_with_room_on_one_side_takes_its_least_width_there() {
+        // Beside the signal track the wider track would come 0.15 mm
+        // from it under a clearance of 0.2, so it grows to the other side
+        // alone (its near edge where the track's at 0.2 mm was, 0.01 mm
+        // of margin), joined to the centre line at both ends by a link at
+        // the class's width.
+        let (segments, report) = widened_to(0.4, "");
+        let seen: Vec<(f64, f64, f64, f64)> = segments
+            .iter()
+            .map(|segment| {
+                (
+                    segment.start[0],
+                    segment.end[0],
+                    segment.width,
+                    (segment.end[1] * 1000.0).round() / 1000.0,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (2.0, 8.0, 0.4, 5.0),
+                (8.0, 8.0, 0.2, 4.89),
+                (8.0, 12.0, 0.4, 4.89),
+                (12.0, 12.0, 0.2, 5.0),
+                (12.0, 18.0, 0.4, 5.0)
+            ]
+        );
+        assert!((report.wide_mm - 16.0).abs() < 1.0e-9);
+        // Copper on both sides: the class's width between them, on the
+        // routed line.
+        let (segments, report) = widened_to(
+            0.4,
+            r#"(footprint "i" (at 10 4.55) (pad "1" smd rect (at 0 0) (size 2 0.2) (layers "F.Cu") (net "SIG3")))"#,
+        );
+        let narrow: f64 = segments
+            .iter()
+            .filter(|segment| segment.width < 0.3)
+            .map(|segment| (segment.end[0] - segment.start[0]).abs())
+            .sum();
+        assert!((narrow - 4.0).abs() < 1.0e-9, "{segments:?}");
+        assert!((report.wide_mm - 12.0).abs() < 1.0e-9);
+        assert!(segments.iter().all(|segment| segment.start[1] == 5.0));
+    }
+
+    #[test]
     fn a_power_path_takes_the_widest_step_that_has_room() {
         // Pads of 1 mm, a signal track 0.45 mm beside the centre line from
         // x = 9 to 11: 0.8 mm in the open, 0.4 mm where 0.8 mm would come
@@ -499,11 +633,18 @@ mod tests {
             .iter()
             .map(|segment| (segment.start[0], segment.end[0], segment.width))
             .collect();
+        // Beside the track the least width, grown to the other side.
         assert_eq!(
             seen,
-            vec![(2.0, 8.0, 0.8), (8.0, 12.0, 0.2), (12.0, 18.0, 0.8)]
+            vec![
+                (2.0, 8.0, 0.8),
+                (8.0, 8.0, 0.2),
+                (8.0, 12.0, 0.4),
+                (12.0, 12.0, 0.2),
+                (12.0, 18.0, 0.8)
+            ]
         );
-        assert!((report.wide_mm - 12.0).abs() < 1.0e-9);
+        assert!((report.wide_mm - 16.0).abs() < 1.0e-9);
         // A pad of 0.6 mm at the far end: the last piece takes 0.4 mm.
         let (segments, _) = widened_to(
             0.8,

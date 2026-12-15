@@ -20,6 +20,26 @@ pub(crate) fn resident_mb_of(pid: u32) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// The resident size of process `pid`'s children together, in megabytes
+/// (Linux, from /proc/<pid>/task/*/children; 0 when it is gone, when the
+/// kernel does not list children, or off Linux).
+pub(crate) fn children_resident_mb(pid: u32) -> f64 {
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return 0.0;
+    };
+    tasks
+        .filter_map(Result::ok)
+        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|children| {
+            children
+                .split_whitespace()
+                .filter_map(|child| child.parse::<u32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .map(resident_mb_of)
+        .sum()
+}
+
 /// The machine's available memory (MemAvailable), in megabytes (Linux;
 /// elsewhere None).
 pub(crate) fn memory_available_mb() -> Option<f64> {

@@ -84,7 +84,7 @@ WINDOW = 3
 QUANTILE = 0.9
 # The overshoot of a kind (since 2026-10-27): the quantile of measured peak
 # less declared over the newest WINDOW sources' rows, added to a board's
-# floor of available memory (harness_common.measured_floor_mb).
+# floor of available memory (harness_common.start_floor_mb).
 OVERSHOOT_QUANTILE = 0.95
 
 
@@ -341,7 +341,7 @@ def overshoot(by_kind, window=WINDOW):
     """Per kind the overshoot of the newest `window` sources' rows (peak
     less what the estimates declared before the source; `by_kind`: kind ->
     label -> {"date", "over"}): their OVERSHOOT_QUANTILE (`p95_mb`, at
-    least 0; harness_common.measured_floor_mb adds it to a board's floor),
+    least 0; harness_common.start_floor_mb adds it to a board's floor),
     how many rows and how many exceeded what was declared, and the
     sources' values."""
     found = {}

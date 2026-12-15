@@ -20,5 +20,5 @@ expansion tier), measured every night on main. Their current numbers are in
 | `tscircuit` | the tscircuit autorouter on DSN exports, for comparison |
 
 `harness_common.py` holds what the runners share (the memory ledger's
-admission among it); `ledger_headroom.py` prints the measured memory floor
-run.py uses.
+admission among it); `ledger_headroom.py` prints the headroom samples
+beside the ledger (a record) and run.py's memory floor.

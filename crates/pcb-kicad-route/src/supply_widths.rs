@@ -20,12 +20,16 @@
 //! the signal width (docs/experiments/power-copper.md).
 //!
 //! A supply's current goes on through the parts in series with it
-//! (`carried`, docs/experiments/power-paths.md): a sense resistor, a diode
-//! from its anode, a transistor's channel from drain to source, and the
-//! inductors, ferrites and fuses above. A net such parts join to a supply,
-//! a ground or a net on a power path is on one too where the current has
-//! somewhere to go: a second such part onward, or a connector or power pin
-//! on the net and no signal pin of an IC.
+//! (`carried`, docs/experiments/power-paths.md): a sense resistor (of two
+//! pads, or between the largest pads of a four-terminal one), a diode from
+//! its anode, a transistor's channel from drain to source, a relay's
+//! contacts, a cell of a battery, and the inductors, ferrites and fuses
+//! above; a resistor of 0 Ω and a jumper are passed. A net such parts join
+//! to a supply, a ground or a net on a power path is on one too where the
+//! current has somewhere to go: a second such part onward, or a connector
+//! or power pin on the net and no signal pin of an IC. The supply such a
+//! path starts from carries its current and is on a power path too
+//! (`feeds`); a ground is not.
 
 use super::*;
 use crate::quality::{ground, rail_name};
@@ -55,6 +59,9 @@ pub(crate) struct NetFacts {
     /// Whether series parts carry a supply's current to the net and on
     /// from it (`carried`).
     pub carried: bool,
+    /// Whether the net is a source of a carried net's current: the supply
+    /// a path starts from (`carried`'s second set).
+    pub feeds: bool,
 }
 
 impl NetFacts {
@@ -139,6 +146,15 @@ fn pin_name(pad: &Expr) -> String {
 struct SeriesParts {
     /// Per net the nets a series part joins it to, with the part.
     links: BTreeMap<String, BTreeSet<(String, String)>>,
+    /// Per net the nets a part of no resistance joins it to (a resistor of
+    /// 0 Ω, a jumper of two pads), with the part: the current passes, the
+    /// part says nothing of it.
+    joins: BTreeMap<String, BTreeSet<(String, String)>>,
+    /// Nets at a relay's contact.
+    contacts: BTreeSet<String>,
+    /// Relays whose coil the pads do not name: the reference and its pads'
+    /// nets (`finish` tells the coil by the diode across it).
+    relays: Vec<(String, BTreeSet<String>)>,
     /// Two-pad diodes: anode's net, cathode's net, the part.
     diodes: Vec<(String, String, String)>,
     /// Nets at a sense resistor.
@@ -158,6 +174,50 @@ impl SeriesParts {
                     .entry(from.to_string())
                     .or_default()
                     .insert((to.to_string(), part.to_string()));
+            }
+        }
+    }
+
+    fn join(&mut self, a: &str, b: &str, part: &str) {
+        if a != b {
+            for (from, to) in [(a, b), (b, a)] {
+                self.joins
+                    .entry(from.to_string())
+                    .or_default()
+                    .insert((to.to_string(), part.to_string()));
+            }
+        }
+    }
+
+    /// A relay's contacts on `nets`: each net is at a contact and passes
+    /// its current to the others.
+    fn contact(&mut self, nets: &BTreeSet<String>, part: &str) {
+        for a in nets {
+            self.contacts.insert(a.clone());
+            for b in nets {
+                self.link(a, b, part);
+            }
+        }
+    }
+
+    /// Tells the coils of the relays whose pads do not name them: the two
+    /// nets of a relay that one diode joins (its flyback diode). The other
+    /// nets are its contacts; a relay without such a diode is not read.
+    fn finish(&mut self) {
+        for (reference, nets) in std::mem::take(&mut self.relays) {
+            let coil: BTreeSet<&String> = self
+                .diodes
+                .iter()
+                .filter(|(anode, cathode, _)| nets.contains(anode) && nets.contains(cathode))
+                .flat_map(|(anode, cathode, _)| [anode, cathode])
+                .collect();
+            if coil.len() == 2 {
+                let contacts: BTreeSet<String> = nets
+                    .iter()
+                    .filter(|net| !coil.contains(net))
+                    .cloned()
+                    .collect();
+                self.contact(&contacts, &reference);
             }
         }
     }
@@ -190,28 +250,92 @@ impl SeriesParts {
         }
         let numbers: BTreeSet<&str> = pads.iter().map(|(number, _, _)| *number).collect();
         let nets: BTreeSet<&str> = pads.iter().map(|(_, net, _)| *net).collect();
+        let resistance = || {
+            footprint
+                .children()
+                .iter()
+                .find(|child| {
+                    (child.head() == Some("property")
+                        && child.children().get(1).and_then(Expr::atom) == Some("Value"))
+                        || (child.head() == Some("fp_text")
+                            && child.children().get(1).and_then(Expr::atom) == Some("value"))
+                })
+                .and_then(|child| child.children().get(2))
+                .and_then(Expr::atom)
+                .and_then(ohms)
+        };
+        let sense = |value: Option<f64>| value.is_some_and(|ohms| ohms > 0.0 && ohms <= SENSE_OHMS);
+        // A sense resistor of four terminals (a Kelvin shunt): the current
+        // passes between its largest pads, the smaller ones are taps.
+        if letters == "R" && numbers.len() > 2 && nets.len() > 2 && sense(resistance()) {
+            let area = |pad: &Expr| {
+                let side = |index: usize| {
+                    pad.child("size")
+                        .and_then(|size| size.children().get(index))
+                        .and_then(Expr::atom)
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .unwrap_or(0.0)
+                };
+                side(1) * side(2)
+            };
+            let largest = pads.iter().map(|(_, _, pad)| area(pad)).fold(0.0, f64::max);
+            let force: BTreeSet<&str> = pads
+                .iter()
+                .filter(|(_, _, pad)| area(pad) >= largest * 0.99)
+                .map(|(_, net, _)| *net)
+                .collect();
+            let taps = pads.iter().any(|(_, _, pad)| area(pad) < largest * 0.99);
+            if force.len() == 2 && taps && largest > 0.0 {
+                let (a, b) = (force.first().unwrap(), force.last().unwrap());
+                self.link(a, b, &reference);
+                self.sense.insert(a.to_string());
+                self.sense.insert(b.to_string());
+            }
+        }
+        // A relay: its coil by the pads' names (`A1`, `A2`, a name with
+        // `COIL`), else by its flyback diode (`finish`); the other pads are
+        // its contacts.
+        if matches!(letters, "K" | "RL" | "RLY") && nets.len() > 2 {
+            let coil = |number: &str, pad: &Expr| {
+                let name = pin_name(pad);
+                matches!(number.to_ascii_uppercase().as_str(), "A1" | "A2")
+                    || matches!(name.as_str(), "A1" | "A2")
+                    || name.contains("COIL")
+            };
+            let named: BTreeSet<&str> = pads
+                .iter()
+                .filter(|(number, _, pad)| coil(number, pad))
+                .map(|(_, net, _)| *net)
+                .collect();
+            if named.is_empty() {
+                self.relays.push((
+                    reference.clone(),
+                    nets.iter().map(|net| net.to_string()).collect(),
+                ));
+            } else {
+                let contacts: BTreeSet<String> = nets
+                    .iter()
+                    .filter(|net| !named.contains(*net))
+                    .map(|net| net.to_string())
+                    .collect();
+                self.contact(&contacts, &reference);
+            }
+        }
         if numbers.len() == 2 && nets.len() == 2 {
             let (a, b) = (nets.first().unwrap(), nets.last().unwrap());
             match letters {
-                "L" | "FB" | "F" => self.link(a, b, &reference),
+                // A cell of a pack passes the pack's current as a fuse
+                // does.
+                "L" | "FB" | "F" | "BT" => self.link(a, b, &reference),
+                "JP" | "SJ" => self.join(a, b, &reference),
                 "R" => {
-                    let value = footprint
-                        .children()
-                        .iter()
-                        .find(|child| {
-                            (child.head() == Some("property")
-                                && child.children().get(1).and_then(Expr::atom) == Some("Value"))
-                                || (child.head() == Some("fp_text")
-                                    && child.children().get(1).and_then(Expr::atom)
-                                        == Some("value"))
-                        })
-                        .and_then(|child| child.children().get(2))
-                        .and_then(Expr::atom)
-                        .and_then(ohms);
-                    if value.is_some_and(|ohms| ohms > 0.0 && ohms <= SENSE_OHMS) {
+                    let value = resistance();
+                    if sense(value) {
                         self.link(a, b, &reference);
                         self.sense.insert(a.to_string());
                         self.sense.insert(b.to_string());
+                    } else if value == Some(0.0) {
+                        self.join(a, b, &reference);
                     }
                 }
                 "D" => {
@@ -268,15 +392,20 @@ impl SeriesParts {
     /// The nets that are no source themselves (`source`: a ground, a
     /// supply, a net with a power output or at an inductor, ferrite or
     /// fuse) to which series parts carry a source's current and from which
-    /// it goes on. Upstream of such a net, through series parts and nets
-    /// that are no sources, is a source; downstream an end other than that
-    /// source: a source, or a net with a connector's or a power pin, the
-    /// net itself being one with such a pin and no signal pin, or having
-    /// two series parts. A diode is passed from its anode to its cathode
-    /// downstream and the other way upstream, so a clamp to a rail or from
-    /// a ground carries nothing. A net at a sense resistor needs the
-    /// source alone.
-    fn carried(&self, source: &dyn Fn(&str) -> bool) -> BTreeSet<String> {
+    /// it goes on, and the sources that current comes from. Upstream of
+    /// such a net, through series parts and nets that are no sources, is a
+    /// source; downstream an end other than that source: a source, or a
+    /// net with a connector's or a power pin, the net itself being one
+    /// with such a pin and no signal pin, or having two series parts. A
+    /// diode is passed from its anode to its cathode downstream and the
+    /// other way upstream, so a clamp to a rail or from a ground carries
+    /// nothing. A net at a sense resistor needs the source alone; a net at
+    /// a relay's contact a connector's or a power pin of its own and no
+    /// signal pin, or the source. A part of no resistance (`joins`) is
+    /// passed and counts as a second series part, not as the first: a net
+    /// that has nothing else is on a path where the net behind the part
+    /// is.
+    fn carried(&self, source: &dyn Fn(&str) -> bool) -> (BTreeSet<String>, BTreeSet<String>) {
         // Per net the diodes it is the anode of (the cathode's net) and
         // the cathode of (the anode's net).
         let mut down: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -300,10 +429,9 @@ impl SeriesParts {
             let mut seen: BTreeSet<&str> = BTreeSet::from([net]);
             let mut open = vec![net];
             while let Some(at) = open.pop() {
-                let linked = self
-                    .links
-                    .get(at)
+                let linked = [&self.links, &self.joins]
                     .into_iter()
+                    .flat_map(|links| links.get(at))
                     .flatten()
                     .map(|(other, _)| other.as_str());
                 for other in linked.chain(diodes.get(at).into_iter().flatten().copied()) {
@@ -322,6 +450,7 @@ impl SeriesParts {
         let mut nets: BTreeSet<&str> = self.links.keys().map(String::as_str).collect();
         nets.extend(diode_parts.keys().copied());
         let mut carried = BTreeSet::new();
+        let mut feeds = BTreeSet::new();
         for net in nets {
             if source(net) {
                 continue;
@@ -330,30 +459,51 @@ impl SeriesParts {
                 .into_iter()
                 .filter(|end| source(end))
                 .collect();
+            let own = self.ends.contains(net);
+            let end = own && !self.signals.contains(net);
             if from.is_empty() {
+                if end && self.contacts.contains(net) {
+                    carried.insert(net.to_string());
+                }
                 continue;
             }
             let mut to = reach(net, &down);
-            let own = self.ends.contains(net);
             if own {
                 to.insert(net.to_string());
             }
-            let mut parts: BTreeSet<&str> = self
-                .links
-                .get(net)
+            let mut parts: BTreeSet<&str> = [&self.links, &self.joins]
                 .into_iter()
+                .flat_map(|links| links.get(net))
                 .flatten()
                 .map(|(_, part)| part.as_str())
                 .collect();
             parts.extend(diode_parts.get(net).into_iter().flatten().copied());
-            let onward = (own && !self.signals.contains(net)) || parts.len() >= 2;
+            let onward = end || parts.len() >= 2;
             // An end other than the source the current comes from.
             let through = to.iter().any(|end| from.len() > 1 || !from.contains(end));
-            if self.sense.contains(net) || (through && onward) {
+            if through && onward {
+                feeds.extend(from);
+            }
+            if self.sense.contains(net) || self.contacts.contains(net) || (through && onward) {
                 carried.insert(net.to_string());
             }
         }
-        carried
+        // Behind a part of no resistance a path is the same path: a net
+        // with no signal pin, or with a series part of its own.
+        let mut open: Vec<String> = carried.iter().cloned().collect();
+        while let Some(at) = open.pop() {
+            for (other, _) in self.joins.get(&at).into_iter().flatten() {
+                let more = self.links.contains_key(other)
+                    || self.joins.get(other).is_some_and(|joins| joins.len() > 1);
+                if !source(other)
+                    && (more || !self.signals.contains(other))
+                    && carried.insert(other.clone())
+                {
+                    open.push(other.clone());
+                }
+            }
+        }
+        (carried, feeds)
     }
 }
 
@@ -428,7 +578,8 @@ pub(crate) fn net_facts(pcb: &Expr) -> BTreeMap<String, NetFacts> {
     for entry in facts.values_mut() {
         entry.sides.sort_by(f64::total_cmp);
     }
-    let carried = parts.carried(&|net| {
+    parts.finish();
+    let (carried, feeds) = parts.carried(&|net| {
         facts
             .get(net)
             .is_some_and(|facts| supply(net, facts).is_some() || power_path(net, facts).is_some())
@@ -436,6 +587,11 @@ pub(crate) fn net_facts(pcb: &Expr) -> BTreeMap<String, NetFacts> {
     for net in carried {
         if let Some(entry) = facts.get_mut(&net) {
             entry.carried = true;
+        }
+    }
+    for net in feeds {
+        if let Some(entry) = facts.get_mut(&net) {
+            entry.feeds = true;
         }
     }
     facts
@@ -457,7 +613,8 @@ pub struct KiCadSupplyWidth {
     /// of its own names it).
     pub class_width_mm: f64,
     /// Why it is a supply: `ground`, `name`, `power pins`, `power output
-    /// pin`, `inductor or fuse`, `series path`, joined by commas.
+    /// pin`, `inductor or fuse`, `series path`, `feeds a power path`,
+    /// joined by commas.
     pub why: String,
     pub pads: usize,
     /// The narrower side of the net's median pad: the width's bound.
@@ -499,7 +656,7 @@ impl KiCadSupplyWidth {
     /// Whether the net is on a power path (`power_path`), not only a
     /// supply by its name or its power-input pins.
     pub fn power_path(&self) -> bool {
-        [POWER_OUTPUT, SERIES_PART, CARRIED]
+        [POWER_OUTPUT, SERIES_PART, CARRIED, FEEDS]
             .iter()
             .any(|mark| self.why.contains(mark))
     }
@@ -508,6 +665,7 @@ impl KiCadSupplyWidth {
 const POWER_OUTPUT: &str = "power output pin";
 const SERIES_PART: &str = "inductor or fuse";
 const CARRIED: &str = "series path";
+const FEEDS: &str = "feeds a power path";
 
 /// A supply's width over its class's.
 pub(crate) const SUPPLY_FACTOR: f64 = 2.0;
@@ -538,8 +696,11 @@ pub(crate) fn supply(net: &str, facts: &NetFacts) -> Option<&'static str> {
 }
 
 /// Why `net` is on a power path, if its parts say so: a power-output pin,
-/// an inductor, ferrite or fuse in series, or series parts that carry a
-/// supply's current through it (`NetFacts::carried`); never a ground.
+/// an inductor, ferrite or fuse in series, series parts that carry a
+/// supply's current through it (`NetFacts::carried`), or being the supply
+/// such a path's current comes from (`NetFacts::feeds`); never a ground
+/// (the designers pour the grounds and draw their tracks at the signal
+/// width, docs/experiments/power-paths.md).
 pub(crate) fn power_path(net: &str, facts: &NetFacts) -> Option<&'static str> {
     if ground(net) {
         return None;
@@ -548,7 +709,10 @@ pub(crate) fn power_path(net: &str, facts: &NetFacts) -> Option<&'static str> {
         (true, true) => Some("power output pin, inductor or fuse"),
         (true, false) => Some(POWER_OUTPUT),
         (false, true) => Some(SERIES_PART),
-        (false, false) => facts.carried.then_some(CARRIED),
+        (false, false) => facts
+            .carried
+            .then_some(CARRIED)
+            .or(facts.feeds.then_some(FEEDS)),
     }
 }
 
@@ -653,6 +817,35 @@ mod tests {
                 .or_default() += (start[0] - end[0]).hypot(start[1] - end[1]);
         }
         widths
+    }
+
+    /// The nets at a transistor's gate (a pin named `G` of a `Q`).
+    fn gate_nets(pcb: &Expr) -> BTreeSet<String> {
+        let names = NetNames::of(pcb);
+        let mut gates = BTreeSet::new();
+        for footprint in pcb
+            .children()
+            .iter()
+            .filter(|item| item.head() == Some("footprint"))
+        {
+            if !footprint_reference(footprint)
+                .is_some_and(|reference| reference_letters(&reference) == "Q")
+            {
+                continue;
+            }
+            for pad in footprint
+                .children()
+                .iter()
+                .filter(|child| child.head() == Some("pad"))
+            {
+                if let Some(net) = node_net(pad).filter(|net| names.routable(net))
+                    && pin_name(pad) == "G"
+                {
+                    gates.insert(names.normalize(net).to_string());
+                }
+            }
+        }
+        gates
     }
 
     /// The width at half the length of `widths`, millimetres, and the
@@ -959,11 +1152,12 @@ mod tests {
         for net in ["SENSE", "OUT", "VALVE", "PROT"] {
             assert_eq!(why(net), Some("series path"), "{net}");
         }
-        for net in [
-            "LEVEL", "DATA", "STRAP", "PULL", "LAMP", "RAW", "G1", "GND", "+12V",
-        ] {
+        for net in ["LEVEL", "DATA", "STRAP", "PULL", "LAMP", "RAW", "G1", "GND"] {
             assert_eq!(why(net), None, "{net}");
         }
+        // The supply the paths start from carries their current; the
+        // ground the low side returns to stays a ground.
+        assert_eq!(why("+12V"), Some("feeds a power path"));
         let width = KiCadSupplyWidth {
             net: "OUT".into(),
             width_mm: 1.0,
@@ -974,6 +1168,140 @@ mod tests {
             median_pad_mm: 1.0,
         };
         assert!(width.power_path());
+    }
+
+    #[test]
+    fn shunts_relays_cells_and_links_are_series_parts() {
+        let pad = |number: &str, net: &str, size: &str, more: &str| {
+            format!(
+                r#"(pad "{number}" smd rect (at 0 0) (size {size}) (layers "F.Cu") (net "{net}") {more})"#
+            )
+        };
+        let part = |reference: &str, value: &str, pads: &[String]| {
+            format!(
+                r#"(footprint "x" (property "Reference" "{reference}") (property "Value" "{value}") {})"#,
+                pads.concat()
+            )
+        };
+        let two = |reference: &str, value: &str, a: &str, b: &str| {
+            part(
+                reference,
+                value,
+                &[pad("1", a, "1 1", ""), pad("2", b, "1 1", "")],
+            )
+        };
+        let fet = |reference: &str, gate: &str, drain: &str, source: &str| {
+            part(
+                reference,
+                "FET",
+                &[
+                    pad("1", gate, "1 1", r#"(pinfunction "G")"#),
+                    pad("2", source, "1 1", r#"(pinfunction "S")"#),
+                    pad("3", drain, "1 1", r#"(pinfunction "D")"#),
+                ],
+            )
+        };
+        let board = [
+            // A shunt of four terminals between the input and a switch:
+            // the current between its two large pads, taps on the small.
+            part(
+                "R1",
+                "10mΩ SHUNT",
+                &[
+                    pad("1", "VBUS", "2.3 2", ""),
+                    pad("2", "TAP+", "1.4 0.8", ""),
+                    pad("3", "TAP-", "1.4 0.8", ""),
+                    pad("4", "SHUNTED", "2.3 2", ""),
+                ],
+            ),
+            fet("Q1", "G1", "SHUNTED", "SWITCHED"),
+            // A relay with its coil named, dry contacts at a connector;
+            // one whose coil the flyback diode tells, switching a supply.
+            part(
+                "K1",
+                "SRD-05VDC",
+                &[
+                    pad("A1", "+5V", "2 2", ""),
+                    pad("A2", "COIL1", "2 2", ""),
+                    pad("COM", "DRY1", "2 2", ""),
+                    pad("NO", "DRY2", "2 2", ""),
+                ],
+            ),
+            part(
+                "K2",
+                "G5LE",
+                &[
+                    pad("1", "+5V", "2 2", ""),
+                    pad("2", "COIL2", "2 2", ""),
+                    pad("3", "VBUS", "2 2", ""),
+                    pad("4", "HEATER", "2 2", ""),
+                ],
+            ),
+            two("D1", "1N4148", "+5V", "COIL2"),
+            // One without anything that tells its coil is not read.
+            part(
+                "K3",
+                "G5LE",
+                &[
+                    pad("1", "+5V", "2 2", ""),
+                    pad("2", "COIL3", "2 2", ""),
+                    pad("3", "ANY1", "2 2", ""),
+                    pad("4", "ANY2", "2 2", ""),
+                ],
+            ),
+            // Two cells in series.
+            two("BT1", "Cell", "PACK", "MID"),
+            two("BT2", "Cell", "MID", "GND"),
+            // A link of no ohms and a jumper in a path: the supply, the
+            // link, a switch, a jumper, the output.
+            two("R2", "0R", "+5V", "LINKED"),
+            fet("Q2", "G2", "LINKED", "BEHIND"),
+            two("JP1", "Jumper", "BEHIND", "OUT"),
+            // A link to a strap alone is nothing.
+            two("R3", "0", "+5V", "STRAP"),
+            part(
+                "U1",
+                "MCU",
+                &[
+                    pad("1", "STRAP", "0.3 1", r#"(pintype "input")"#),
+                    pad("2", "+5V", "0.3 1", r#"(pintype "power_in")"#),
+                    pad("3", "VBUS", "0.3 1", r#"(pintype "power_in")"#),
+                ],
+            ),
+            part(
+                "J1",
+                "Conn",
+                &[
+                    pad("1", "SWITCHED", "1 1", ""),
+                    pad("2", "DRY1", "1 1", ""),
+                    pad("3", "DRY2", "1 1", ""),
+                    pad("4", "HEATER", "1 1", ""),
+                    pad("5", "OUT", "1 1", ""),
+                    pad("6", "ANY1", "1 1", ""),
+                    pad("7", "STRAP", "1 1", ""),
+                ],
+            ),
+        ]
+        .concat();
+        let pcb = parse(&format!(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {board})"#
+        ))
+        .unwrap();
+        let facts = net_facts(&pcb);
+        let why = |net: &str| power_path(net, &facts[net]);
+        for net in [
+            "SHUNTED", "SWITCHED", "DRY1", "DRY2", "HEATER", "MID", "PACK", "LINKED", "BEHIND",
+            "OUT",
+        ] {
+            assert_eq!(why(net), Some("series path"), "{net}");
+        }
+        for net in [
+            "TAP+", "TAP-", "COIL1", "COIL2", "COIL3", "ANY1", "ANY2", "STRAP", "G1",
+        ] {
+            assert_eq!(why(net), None, "{net}");
+        }
+        assert_eq!(why("VBUS"), Some("feeds a power path"));
+        assert_eq!(why("+5V"), Some("feeds a power path"));
     }
 
     /// The census behind the rule (docs/experiments/supply-widths.md): a
@@ -1008,6 +1336,7 @@ mod tests {
             };
             let report = config.project_rules.clone().unwrap_or_default();
             let widths = track_widths(&pcb);
+            let gates = gate_nets(&pcb);
             let mut all: BTreeMap<i64, f64> = BTreeMap::new();
             for net in widths.values() {
                 for (width, length) in net {
@@ -1061,6 +1390,8 @@ mod tests {
                         "designer_length_mm": length,
                         "supply_width_mm": chosen.map(|width| width.width_mm),
                         "supply": supply(&net, &facts),
+                        "feeds": facts.feeds,
+                        "gate": gates.contains(&net),
                         "power_path": power_path(&net, &facts),
                     })
                     .to_string(),

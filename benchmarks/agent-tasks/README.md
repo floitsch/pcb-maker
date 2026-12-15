@@ -194,8 +194,9 @@ holds what. run.py admits each board by the same ledger with its expected
 peak from `estimates.json`; a row the ledger ended (exit 4) runs once more
 (`ledger_retry`). `--ledger-drain-after`, `--ledger-drain-max` and
 `--ledger-priority` order the waiting boards, `--min-free-gb` sets a floor
-beside the ledger (by default measured: `python3
-benchmarks/ledger_headroom.py`), and `--lock` takes `build/quick-tier.lock`
+beside the ledger (by default 2 GB and the tier's overshoot: a board
+starts when its expected peak and that are free), and `--lock` takes
+`build/quick-tier.lock`
 for a wall or CPU measurement that must not share the machine. Details:
 [docs/benchmarks.md](../../docs/benchmarks.md).
 

@@ -146,8 +146,10 @@ def test_the_stages_run_with_their_settings(two_nights):
     for stage in report.STAGES:
         words = argv(two_nights, "2026-10-23", stage)["argv"]
         assert "--lock" not in words
-        # run.py's measured floor (since 2026-10-27), not a fixed one.
-        assert "--min-free-gb" not in words
+        # The nightly's own floor of 8 GB (since 2026-12-10, when run.py's
+        # default became 2 GB and the tier's overshoot; from 2026-10-27
+        # until then run.py's measured floor).
+        assert words[words.index("--min-free-gb") + 1] == "8"
         assert words[words.index("--ledger-priority") + 1] == "nightly"
         assert words[words.index("--binary") + 1].endswith("pcb-maker-nightly-2026-10-23-222222222222")
 

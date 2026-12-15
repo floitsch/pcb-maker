@@ -150,7 +150,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_MAKER_LEDGER_MARGIN_MB",
         Kind::User,
-        "the least memory the ledger keeps free of reservations (default 6144): all reservations together take at most MemTotal less the memory outside the ledger (the median of the headroom samples beside it, else 25 % of MemTotal; since 2026-10-27), and never more than MemTotal less this margin.",
+        "the least memory the ledger keeps free of reservations (default 6144): all reservations together take at most MemTotal less this margin; a run starts when it fits that and the memory available, less what the admitted runs have reserved and not yet used, covers it and 2 GB (since 2026-12-10; docs/agents/machine.md).",
     ),
     (
         "PCB_MAKER_LEDGER_TOTAL_MB",
@@ -165,7 +165,7 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
     (
         "PCB_MAKER_LEDGER_SHORT",
         Kind::User,
-        "`1`: the command's requests of at most 2 GB of its own beside one KiCad check are short: they go once the capacity has their room and the memory available less the reservations' growth covers them, never behind the ledger's order or a drain; `0`: none are (default: every command that reserves but a route and a layout; docs/benchmarks.md, \"Memory ledger\").",
+        "`1`: the command's requests of at most 2 GB of its own beside one KiCad check are short: they go once the capacity has their room and the memory available less the reservations' growth covers them, never behind the ledger's order or a drain; `0`: none are (default: every command that reserves but a route and a layout; docs/benchmarks.md, \"Memory ledger\"). Not needed to start a run since 2026-12-10: a route or a layout waits behind the order for 60 s at most.",
     ),
     (
         "PCB_KICAD_NO_POST_ROUTE_REPAIRS",

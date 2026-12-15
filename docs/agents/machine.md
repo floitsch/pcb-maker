@@ -85,39 +85,68 @@ that loads a board runs inside a reservation:
 that runs kicad-cli (`export-kicad-fab`, `fab-kicad-board`,
 `import-kicad-netlist`) reserves it at its first check, and `pcb-maker
 ledger` marks a reservation's check `[KiCad's check: 2253 MB, reserved]`
-or `running`. A run waits while the reservations of every run on the
-machine and its request exceed the ledger's capacity: the machine's
-memory less what runs outside the ledger (the median of the headroom
-samples run.py records beside the ledger; without an hour of them 25 %
-of the machine's memory), at most the machine's memory less 6 GB
-(`PCB_MAKER_LEDGER_MARGIN_MB`); `pcb-maker ledger` says what it is made
-of. A new request also keeps the harnesses' floor of available memory
-beside it (the memory available less what the other runs still grow by,
-less the request: 2 GB for a short command, the measured floor, about
-9 GB, else 10 GB, for a route or a layout), unless no other run holds
-memory. It says so on stderr (`memory ledger:
-waiting to reserve ...`); routers that would run side by side run fewer
-at a time instead, which does not change the result. Waiting is in
-order: a run that holds nothing yet does not pass the
-request that has waited longest, only takes what still leaves it its room
-(`behind an older request` on stderr; docs/benchmarks.md, "Memory ledger"), and once that request has waited 10 minutes, only what
-leaves it the room it waits for (`the ledger drains for it`), as long as
-the ledger could start it (otherwise `not drained for: ...`, and the
-ledger drains for the next waiter it could start); after 2 hours of its
-wait strictly. A request larger than the ledger's
-capacity runs only alone; one that has waited 2 hours for the ledger to
-empty ends with exit 4 and a verdict saying so. A short command never waits behind that order
-or a drain: `drc-kicad-board`, `inspect-routing-run
---native-check` and `place-kicad-board` (which reserves only for KiCad's
-check) hold their memory for seconds, and a request of theirs of at most
-2 GB beside one KiCad check goes as soon as the machine's memory is there
-(the ledger's capacity has its room and the memory available, less what
-the other runs still grow by, covers it); `pcb-maker ledger` marks it
-`[short]`. A route and a layout hold theirs for minutes and wait in
-order. `PCB_MAKER_LEDGER_SHORT=1` makes a command's requests short, `0`
-makes them wait in order. The reservation is
-also a limit of the process's own: a run that grows past it is given more
-while the ledger has room; otherwise it runs on and
+or `running`. Once a run has waited for a kicad-cli it reserves what its
+checks take (1.25 times the largest so far and 128 MB, at least 512 MB)
+in place of the 2.2 GB.
+
+**When a run starts.** A run starts when both hold, or when no other
+run holds memory:
+
+- the reservations of every run on the machine and its request fit the
+  ledger's capacity, the machine's memory less 6 GB
+  (`PCB_MAKER_LEDGER_MARGIN_MB`);
+- the memory available now, less what the admitted runs have reserved
+  and not yet used, covers the request and 2 GB kept free.
+
+Nothing else is held back for other programs: what they use is gone
+from the memory available, and no allowance for what they might take is
+added. On a machine of 16 GB with 9 GB available, three layouts of
+800 MB start at once. `pcb-maker ledger` shows the capacity, the
+reservations and the second figure.
+
+**When a run waits.** It says so at once on stderr and in `status.json`
+(`waiting`), with what it waits for, when the wait ends and how to run
+without the ledger:
+
+```
+memory ledger: waiting to reserve 778 MB for a router of 6 MB of maps at 0.1 mm: 35800 MB of 58065 MB reserved by 10 other runs; the memory available less what the other runs have reserved and not yet used is 0.1 GB, short of the 758 MB it would take of it and the 2.0 GB kept free (it starts when the memory is there and ends with exit 4 after 600 s without it; pcb-maker ledger lists the runs; PCB_MAKER_LEDGER=off runs without the ledger; waited 0 s)
+```
+
+The wait of a run that has not started is bounded:
+
+- **The memory is not there**: it looks again every 2 s and starts when
+  it is; after 600 s it ends with exit 4 and a verdict whose error names
+  what held the memory. Nothing was started, so nothing is lost: rerun
+  when fewer runs share the machine. It does not start regardless,
+  because running into memory that is not there ends with the kernel
+  killing a process, perhaps another program's.
+- **The memory is there, but an older request waits** (`behind an older
+  request`: another run that asked first and does not fit yet, usually a
+  benchmark harness's large board; docs/benchmarks.md, "Memory ledger"):
+  it lets that one go first for at most 60 s, then goes ahead and says
+  so (`warning: the memory was there and it went ahead of an older
+  request after 60 s`). `drc-kicad-board`, `inspect-routing-run
+  --native-check` and `place-kicad-board` hold their memory for seconds
+  and do not wait behind an older request at all (`pcb-maker ledger`
+  marks them `[short]`).
+
+`PCB_MAKER_LEDGER=off` runs without the ledger: the run neither waits
+nor is seen by the others. Use it for a single run on a machine whose
+memory you know; with several runs side by side it gives up what keeps
+them from exhausting the machine together. `PCB_MAKER_LEDGER_SHORT` is
+not needed to get a run started (since 2026-12-10; it remains for the
+harness and tests: `1` makes a route's or a layout's requests skip the
+order at once, `0` makes a short command's wait in it).
+
+Routers that would run side by side run fewer at a time when the ledger
+has no room for all, which does not change the result.
+
+**While a run runs.** The reservation is also a limit of the process's
+own. A run that needs more (a finer lattice, a KiCad check) asks first
+and goes on when the capacity has the room and the memory available
+leaves 2 GB after it; it waits for that without a bound, since ending
+it would lose its work. A run that grows past its reservation is given
+more while the ledger has room; otherwise it runs on and
 waits in the ledger for the room (`memory ledger: the process grew to
 ... it runs on and waits for the room` on stderr; its request counts as
 old as its admission, so newer requests leave it its room), and ends
@@ -125,7 +154,9 @@ with exit 4 and a verdict whose error names the reservation (rerun when
 fewer runs share the machine), rather than being killed by the kernel,
 only when the machine's memory available falls below 2 GB, or after
 600 s without room when the memory available less what the other runs
-still grow by does. A harness that reserved for the process and handed
+have reserved and not yet used does. A request larger than the ledger's
+capacity runs only alone.
+A harness that reserved for the process and handed
 it the reservation (run.py) sets the least of the process's own
 (`granted_mb`). A run's reservation
 goes with the process, also when it panics or is killed (the ledger drops
