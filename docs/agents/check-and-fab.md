@@ -4,6 +4,8 @@ Answers: how `drc-kicad-board` checks any board with KiCad (and saves verified z
 
 Entry point and cookbook: [../agents.md](../agents.md).
 
+The design review (`review-kicad-board`, and the `review` lines a release prints before its verdict) is in [review.md](review.md): it informs and never blocks a release.
+
 ## Check a board with KiCad
 
 ```sh

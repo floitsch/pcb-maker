@@ -103,6 +103,7 @@ pub use board_router::{
     read_route_reuse, route_kicad_board_reusing, route_reuse_trial_budget,
 };
 pub use cost::{KiCadCost, KiCadFabQuote};
+pub use design_review::{review_kicad_project, review_result};
 pub use fill_handoff::{add_kicad_parallel_feed, shorten_kicad_decoupling_path};
 pub use necks::{
     NeckRepair, RoundContactBridge, SupplementalNeckRepair, repair_kicad_necks,
@@ -132,6 +133,10 @@ pub use pin_swap::{
 pub use project_rules::{
     KiCadLayerGeometryRule, KiCadProjectMinimums, KiCadRuleOverride, preflight_overrides,
     resolve_project_rules, router_config_over_project,
+};
+pub use quality::review::{
+    KiCadReview, KiCadReviewAccept, KiCadReviewFinding, KiCadReviewProfile, KiCadReviewSettings,
+    KiCadReviewSeverity, REVIEW_FILE, REVIEW_FINDINGS_FILE, REVIEW_GROUPS, REVIEW_RULES,
 };
 pub use quality::{KiCadDecoupling, KiCadQualityReport, score_kicad_board};
 
@@ -168,6 +173,7 @@ pub mod board_layout;
 mod class_view;
 pub mod congestion_rank;
 mod describe;
+mod design_review;
 mod fab_export;
 mod fab_release;
 mod fill_handoff;

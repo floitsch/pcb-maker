@@ -977,6 +977,13 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         ));
         verdict.fixed_route_comparison = Some(comparison);
     }
+    print_review(
+        Some(Path::new(&positional[0])),
+        output,
+        board_id,
+        output,
+        &mut verdict.outputs,
+    );
     write_verdict(output, Some(&report), &verdict).map_err(Failure::Internal)?;
     announce(&verdict, &output.join("verdict.json"));
     Ok(verdict.status)
@@ -2131,6 +2138,13 @@ fn layout(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
                 .insert(verdict.next_actions.len() - observations.len(), action);
         }
     }
+    print_review(
+        Some(Path::new(&positional[0])),
+        &output.join("result"),
+        &positional[1],
+        output,
+        &mut verdict.outputs,
+    );
     write_verdict(output, Some(&report), &verdict).map_err(Failure::Internal)?;
     announce(&verdict, &output.join("verdict.json"));
     Ok(verdict.status)
@@ -2932,6 +2946,13 @@ fn fab(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
         );
     }
     let report = output.join("fab-manifest.json");
+    print_review(
+        input_project.as_deref(),
+        Path::new(source),
+        board_id,
+        output,
+        &mut verdict.outputs,
+    );
     write_verdict(output, None, &verdict).map_err(Failure::Internal)?;
     // The release in the verdict too: what an agent reads first.
     let path = output.join("verdict.json");
@@ -2957,6 +2978,98 @@ fn fab(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     .map_err(|error| Failure::Internal(format!("failed to write {}: {error}", path.display())))?;
     announce(&verdict, &path);
     Ok(status)
+}
+
+const REVIEW_USAGE: &str = "usage: pcb-maker review-kicad-board <project-dir> <board-id> [<findings.json>] [--product personal|commercial] [--accepted <review.json>] [--json]";
+
+/// `review-kicad-board`: the design review of a board
+/// (`pcb_kicad::review_kicad_project`). The findings inform: the command
+/// exits 0 whatever it finds, 2 for a board or a `review.json` it cannot
+/// read.
+fn review(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
+    let json = arguments.iter().any(|argument| argument == "--json");
+    let arguments = arguments
+        .into_iter()
+        .filter(|argument| argument != "--json")
+        .collect();
+    let (positional, values) = split_flags(arguments, &["--product", "--accepted"], REVIEW_USAGE)?;
+    positional_count(&positional, 2..=3, REVIEW_USAGE)?;
+    let (source, board_id) = (&positional[0], &positional[1]);
+    check_project(source, board_id)?;
+    let product = match values.get("--product") {
+        None => None,
+        Some(name) => Some(pcb_kicad::KiCadReviewProfile::parse(name).ok_or_else(|| {
+            Failure::Usage(format!(
+                "unknown --product {name}: personal or commercial; {REVIEW_USAGE}"
+            ))
+        })?),
+    };
+    let accepted = values.get("--accepted").map(PathBuf::from);
+    if let Some(file) = &accepted {
+        check_file(&path_text(file))?;
+    }
+    let review =
+        pcb_kicad::review_kicad_project(Path::new(source), board_id, accepted.as_deref(), product)
+            .map_err(classify)?;
+    let text = serde_json::to_string_pretty(&review)
+        .map_err(|error| Failure::Internal(error.to_string()))?;
+    if let Some(file) = positional.get(2) {
+        let file = Path::new(file);
+        if let Some(parent) = file
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).map_err(|error| {
+                Failure::Usage(format!("failed to create {}: {error}", parent.display()))
+            })?;
+        }
+        pcb_kicad::write_atomically(file, text.as_bytes()).map_err(Failure::Internal)?;
+    }
+    if json {
+        println!("{text}");
+    } else {
+        for line in review.text() {
+            println!("{line}");
+        }
+    }
+    Ok(KiCadRunStatus::Complete)
+}
+
+/// The design review of a run's result, before its verdict line: a few
+/// lines on stdout and the full list in `<findings_directory>/review-findings.json`
+/// (the path goes into the verdict's `outputs` as `review`). The
+/// project's `review.json` is the input project's; it is copied beside
+/// the result so that a later review or release of the result reads the
+/// same accepted findings. A review never changes the verdict.
+fn print_review(
+    source: Option<&Path>,
+    result: &Path,
+    board_id: &str,
+    findings_directory: &Path,
+    outputs: &mut BTreeMap<String, String>,
+) {
+    if !result.join(format!("{board_id}.kicad_pcb")).is_file() {
+        return;
+    }
+    if let Some(source) = source {
+        let (from, to) = (
+            source.join(pcb_kicad::REVIEW_FILE),
+            result.join(pcb_kicad::REVIEW_FILE),
+        );
+        if from.is_file() && !to.exists() && !same_directory(source, result) {
+            let _ = fs::copy(&from, &to);
+        }
+    }
+    // Absolute, as the verdict's other paths are.
+    let findings = PathBuf::from(path_text(
+        &findings_directory.join(pcb_kicad::REVIEW_FINDINGS_FILE),
+    ));
+    for line in pcb_kicad::review_result(result, board_id, source, &findings) {
+        println!("{line}");
+    }
+    if findings.is_file() {
+        outputs.insert("review".to_string(), path_text(&findings));
+    }
 }
 
 /// The commands that only read a project and write files: the arguments
@@ -3559,9 +3672,10 @@ fn repair_necks(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
 
 /// The commands that read a routed project (`<dir> <board-id>` first): a
 /// layout's `result/`, or a route's output directory.
-const RESULT_COMMANDS: [&str; 7] = [
+const RESULT_COMMANDS: [&str; 8] = [
     "drc-kicad-board",
     "score-kicad-board",
+    "review-kicad-board",
     "fab-kicad-board",
     "repair-kicad-opens",
     "repair-kicad-dangling",
@@ -3646,6 +3760,7 @@ pub fn run(command: &str, arguments: Vec<String>) -> Option<Result<KiCadRunStatu
         "shorten-kicad-pad-path" => shorten_pad_path(&arguments),
         "add-kicad-parallel-feed" => add_parallel_feed(&arguments),
         "fab-kicad-board" => fab(arguments),
+        "review-kicad-board" => review(arguments),
         "describe-kicad-board"
         | "score-kicad-board"
         | "export-kicad-fab"
@@ -3954,6 +4069,42 @@ the layout's placement share of its budget: 600 of the default 1500; 60 gives a 
 <out-dir> receives the placed board, placement.html and board-placer.json: every constraint kept or
 missed, unplaced, illegal, hints, utilization, and verdict.";
 
+const REVIEW_HELP: &str = "\
+usage: pcb-maker review-kicad-board <project-dir> <board-id> [<findings.json>] [--product personal|commercial] [--accepted <review.json>] [--json]
+
+  <project-dir>    the KiCad project directory holding <board-id>.kicad_pcb: a designer's board,
+                   a placed board, a layout's result.
+  <board-id>       the board's file stem.
+  <findings.json>  also write the review as JSON to this file.
+  --product P      personal (default) or commercial; over the product of review.json. commercial
+                   adds the rules of volume assembly and test (fiducials, probe access, a second
+                   assembly side for a few parts) and rates missing protection higher.
+  --accepted FILE  the review.json to read; default: <project-dir>/review.json when it exists.
+  --json           print the JSON instead of the text.
+
+Reviews the board for questionable design choices that KiCad's DRC does not report: power
+(decoupling far from an IC, thin power paths, USB-C CC pins, mains clearance), signal integrity and
+EMC (a fast signal over a gap in its reference plane, crystals, antennas, pair skew, ESD protection),
+manufacturing (open vias in pads, solid through-hole pads in pours, features finer than standard
+service), mechanical (connectors and mounting holes), test (debug pins that reach nothing) and
+documentation (no revision on the board). docs/agents/review.md lists every rule.
+
+Each finding has a rule id, a severity (likely-problem, worth-a-look, note), what and where, why it
+matters, what to do, and the entry that accepts it. Findings inform: they never make a board
+incomplete and never block a release. layout-kicad-board, route-kicad-board and fab-kicad-board run
+the same review on their result, print its counts and gravest findings before the verdict line and
+write <out-dir>/review-findings.json.
+
+To accept a finding, paste its accept entry with a reason into <project-dir>/review.json:
+  {\"version\": 1, \"product\": \"personal\",
+   \"off\": [\"doc.no-revision\"],
+   \"accept\": [{\"rule\": \"power.decoupling-far\", \"object\": \"U3 +3V3\", \"reason\": \"C7 sits under the part on the back\"}]}
+An entry without object accepts every finding of its rule; off switches a rule off. Accepted
+findings are counted, not listed; an entry that matches nothing any more is reported as stale.
+
+Exits 0 when the review was made (whatever it found), 2 on usage or input errors (a review.json
+with an unknown key or rule, or an accepted entry without a reason), 4 on internal errors.";
+
 const FAB_HELP: &str = "\
 Releases a board to a fab, gated by KiCad's DRC: exports only when no copper error and no
 unconnected item remains.
@@ -3996,7 +4147,7 @@ verdict line names what was let through, fab_release.released is true), 2 usage 
 
 /// The commands for agents: name, one line, and the detailed help (when
 /// there is more to say than the usage line).
-pub const AGENT_COMMANDS: [(&str, &str, &str); 22] = [
+pub const AGENT_COMMANDS: [(&str, &str, &str); 23] = [
     (
         "layout-kicad-schematic",
         "imports a schematic with a supplied mechanical brief and runs ordinary layout",
@@ -4088,6 +4239,11 @@ a verified stored-fill handoff.\nExit 0 means KiCad reported fewer opens with no
         "fab-kicad-board",
         "a DRC-gated fab release: Gerbers, drill, placement, BOM, netlists, STEP, manifest and zip",
         FAB_HELP,
+    ),
+    (
+        "review-kicad-board",
+        "lists questionable design choices of a board: findings to fix or accept, never a verdict",
+        REVIEW_HELP,
     ),
     (
         "drc-kicad-board",

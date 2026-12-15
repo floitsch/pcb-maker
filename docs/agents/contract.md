@@ -53,6 +53,7 @@ argument. Positional arguments keep their order for a stable command.
 | `drc-kicad-board <project-dir> <board-id> <report.json>` | stable | `--no-refill`, `--input <project-dir>`; experimental: `--stitch-zone-island`, `--save-filled`, `--localize-zone-widths` |
 | `fab-kicad-board <project-dir> <board-id> <out-dir>` | stable | `--profile kicad or jlcpcb`, `--input <project-dir>`, `--allow-findings`, `--layers`, `--no-step` |
 | `score-kicad-board <project-dir> <board-id>` | stable as a command; its JSON is experimental | `--stored`, `--reference <dir>` |
+| `review-kicad-board <project-dir> <board-id> [<findings.json>]` | experimental: the command, its JSON, the rule ids and the `review` lines a layout, a route and a release print ([review.md](review.md)) | `--product personal or commercial`, `--accepted <review.json>`, `--json` |
 | `strip-kicad-tracks <source> <output>` | stable | `--keep-nets` |
 | `strip-kicad-copper <source> <output> [report.json]` | stable | |
 | `inspect-routing-run <run-dir>` | experimental | `--net`, `--terminal`, `--reference`, `--native-check`, `--near-paths`, `--summary`, `--output`, `--escape-placement`, `--near-constraints` |
@@ -71,6 +72,7 @@ argument. Positional arguments keep their order for a stable command.
 | `<out-dir>/status.json` (a layout; `<out-dir>.status.json` beside a route's output while it runs) | stable: `schema_version`, `state` (`running`, `done`, `failed`), `phase`, `step`, `waiting`, `work_seconds`, `work_budget_seconds`, `started`, `updated`, `pid`; the rest experimental |
 | `board-layout.json`, `board-router.json`, `placed/board-placer.json` | experimental: the run's full reports, for diagnosis ([troubleshooting.md](troubleshooting.md)) |
 | `<run-dir>/workflow.json` (`layout-kicad-schematic`) | experimental |
+| `<out-dir>/review-findings.json` (a layout, a route, a release), and `review.json` in a project (version 1: `product`, `off`, `accept`) | experimental ([review.md](review.md)) |
 | `fab-manifest.json`, the release directory's layout (`gerbers/`, `assembly/`, `netlist/`, the zip, the STEP model) | experimental |
 | the JSON `import-kicad-netlist`, `describe-kicad-board` and `score-kicad-board` print | experimental, but for the import's `missing` and `copper_layers` and, per entry of `describe`'s `footprints`, `reference`, `at`, `side` and `uuid`: stable |
 
@@ -122,6 +124,10 @@ its miss a report and no reason for `incomplete`; a version 1 file
 without the key means what it meant, every `near` entry binding. The
 starter template writes its decoupling entries with the key, so a
 template of this release is refused by an older binary (an unknown key).
+
+`review.json` ([review.md](review.md)) holds the accepted findings of
+the design review, not constraints: `constraints.json` version 1 has no
+key for them and is read as before.
 
 ## Settings files (`layout.json`, the router config, the placer config)
 

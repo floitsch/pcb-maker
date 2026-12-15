@@ -43,6 +43,7 @@ mod long_chains;
 pub(crate) use long_chains::LINE as LONG_CHAIN_LINE;
 mod pair_order;
 pub(crate) use pair_order::LINE as PAIR_ORDER_LINE;
+pub(crate) use pair_order::crossed_pairs;
 mod mask_opening;
 mod outlines;
 mod parity;

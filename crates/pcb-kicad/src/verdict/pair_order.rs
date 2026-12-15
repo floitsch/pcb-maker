@@ -98,7 +98,7 @@ fn side(part: &Part, first: &str, second: &str) -> Option<f64> {
 /// pads' order at one part is opposite to that at the other: both ends
 /// have the first line on the same side of their way out. In the order
 /// of the chains.
-pub(super) fn crossed_pairs(board: &Expr) -> Vec<CrossedPair> {
+pub(crate) fn crossed_pairs(board: &Expr) -> Vec<CrossedPair> {
     let parts = parts(board);
     let pads: BTreeMap<String, Vec<(String, String)>> = parts
         .iter()

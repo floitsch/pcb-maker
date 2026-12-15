@@ -81,6 +81,17 @@ Written in Rust, MIT. It is a research project at its first release
   price; `fab-kicad-board` writes Gerbers, drill files, placement, BOM,
   netlists, a STEP model and a manifest, and refuses while KiCad finds
   copper errors or unconnected items.
+- **Design review.** `review-kicad-board` lists the questionable design
+  choices it can tell from a board, a designer's or its own: a
+  decoupling capacitor far from its IC, a fast signal over a gap in its
+  reference plane, USB-C CC pins on one resistor, a debug port that
+  reaches nothing. Each finding says why and what to do, and can be
+  accepted with a reason so that it is not reported again; a board is
+  `personal` or `commercial`, and only a product is asked for fiducials
+  and test access
+  ([docs/agents/review.md](docs/agents/review.md); which advice is
+  checked and which is left out as cargo cult:
+  [docs/design-review.md](docs/design-review.md)).
 
 ## Results
 

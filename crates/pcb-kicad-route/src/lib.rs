@@ -96,6 +96,11 @@ pub use project_rules::{
     KiCadLayerGeometryRule, KiCadProjectMinimums, KiCadRuleOverride, preflight_overrides,
     resolve_project_rules, router_config_over_project,
 };
+pub use quality::review::{
+    KiCadReview, KiCadReviewAccept, KiCadReviewExtra, KiCadReviewFinding, KiCadReviewProfile,
+    KiCadReviewSettings, KiCadReviewSeverity, PAIR_ORDER_RULE, REVIEW_FILE, REVIEW_FINDINGS_FILE,
+    REVIEW_GROUPS, REVIEW_RULES, THIN_TRACK_RULE, review_kicad_board,
+};
 pub use quality::{KiCadDecoupling, KiCadQualityReport, score_kicad_board};
 pub use supply_widths::KiCadSupplyWidth;
 

@@ -240,6 +240,11 @@ held skeleton; `constraints.rs` holds the hard and soft constraints;
   footprints (or takes them from a board, board_footprints.rs), and
   writes the board, `constraints.json` (key_matrix.rs and
   constraints_template.rs for the starters) and `layout.json`.
+- `review-kicad-board` (pcb-kicad-route quality/review.rs and its
+  rules in quality/review/, pcb-kicad design_review.rs for the two rules
+  that need the project's rules; docs/design-review.md): the design
+  review, also run by `agent_cli::print_review` before a layout's, a
+  route's and a release's verdict.
 - `describe-kicad-board` (describe.rs), `fab-kicad-board`
   (fab_release.rs), `drc-kicad-board` (verdict.rs, native_report.rs),
   `inspect-routing-run` (run_diagnosis.rs), `score-kicad-board`

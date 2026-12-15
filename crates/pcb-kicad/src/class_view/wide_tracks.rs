@@ -465,7 +465,7 @@ pub(crate) fn supply_track_widths(
 /// Track under its least supply width this long on a net on a power path
 /// is named in the verdict (`power_widths_action`): more than a pad's
 /// entry.
-const THIN_MM: f64 = 1.0;
+pub(crate) const THIN_MM: f64 = 1.0;
 
 /// How the verdict's line on the power paths left thin starts, after the
 /// count.
