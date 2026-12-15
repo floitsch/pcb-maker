@@ -163,6 +163,11 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
         "`<pid> <started>`: the reservation in the memory ledger this process runs inside (run.py sets it for the binaries of a board whose memory it holds; since 2026-10-27): the process reserves only what it needs beyond it.",
     ),
     (
+        "PCB_MAKER_COMPACT_ATTEMPT",
+        Kind::Switch,
+        "set by `layout-kicad-board` itself, not a setting: the record (JSON) of the attempt on the compact size of an outline the tool sizes, for the layout on the designers' size it starts after it (src/agent_cli/compact_outline.rs); that layout takes the budget the attempt left and reports the attempt as `sized_outline.compact_attempt`.",
+    ),
+    (
         "PCB_MAKER_LEDGER_SHORT",
         Kind::User,
         "`1`: the command's requests of at most 2 GB of its own beside one KiCad check are short: they go once the capacity has their room and the memory available less the reservations' growth covers them, never behind the ledger's order or a drain; `0`: none are (default: every command that reserves but a route and a layout; docs/benchmarks.md, \"Memory ledger\"). Not needed to start a run since 2026-12-10: a route or a layout waits behind the order for 60 s at most.",
