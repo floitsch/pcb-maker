@@ -23,8 +23,12 @@ const LEAST_WORK: f64 = 4.0;
 /// The least work the board is routed again with.
 const WHOLE_LEAST_WORK: f64 = 30.0;
 /// The share of each net's track beside the other from which a pair
-/// counts as coupled in the summary.
+/// counts as coupled, and as partly coupled.
 const COUPLED_SHARE: f64 = 0.5;
+const PARTLY_SHARE: f64 = 0.2;
+/// What a coupled route must add to that share to replace the pair's
+/// route.
+const GAIN: f64 = 0.25;
 /// The track lengths' difference a coupled pair may have where it had
 /// less before: the review's `emc.pair-skew` limit.
 const SKEW_LIMIT: f64 = 3.8;
@@ -136,19 +140,22 @@ fn measured(pcb: &Expr, positive: &str, negative: &str) -> Option<(f64, f64, f64
     ))
 }
 
-/// Why the coupled route of a pair is not worth having, if so: less than
-/// half of a net's track beside the other, or the nets further apart in
-/// length than before and than the review allows. A coupled link with a
-/// long way round to it is no pair.
+/// Why the coupled route of a pair is not worth having, if so: it runs
+/// little more of the nets' track side by side than the board had
+/// (`GAIN`), or it leaves the nets further apart in length than before
+/// and than the review allows. A coupled link with a long way round to it
+/// is no pair.
 fn not_worth(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<String> {
     let Some((_, share, skew)) = measured(after, &pair.positive, &pair.negative) else {
         return Some("its coupled route left a net without track".to_string());
     };
-    let skew_before = measured(before, &pair.positive, &pair.negative).map(|(.., skew)| skew);
-    if share < COUPLED_SHARE {
+    let (share_before, skew_before) = measured(before, &pair.positive, &pair.negative)
+        .map_or((0.0, None), |(_, share, skew)| (share, Some(skew)));
+    if share < share_before + GAIN {
         return Some(format!(
-            "its coupled route had only {:.0} % of a net's track beside the other (the pair's pads at one end are apart, or a third part is on it); kept as routed",
-            share * 100.0
+            "its coupled route had {:.0} % of a net's track beside the other, as routed it has {:.0} % (the pair's pads at one end are apart, or a third part is on it); kept as routed",
+            share * 100.0,
+            share_before * 100.0
         ));
     }
     if skew > SKEW_LIMIT.max(skew_before.unwrap_or(0.0)) {
@@ -160,6 +167,16 @@ fn not_worth(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<Strin
         ));
     }
     None
+}
+
+/// The shares of the recognised pairs' track that runs side by side,
+/// summed: what a board routed again must not lose.
+fn shares(pcb: &Expr, pairs: &[RecognisedPair]) -> f64 {
+    pairs
+        .iter()
+        .filter_map(|pair| measured(pcb, &pair.positive, &pair.negative))
+        .map(|(_, share, _)| share)
+        .sum()
 }
 
 /// The recognised pairs a default route couples after routing: none where
@@ -309,8 +326,8 @@ fn summary(pairs: &[KiCadDiffPair], note: &str) -> String {
         .fold(0.0, f64::max);
     let why = pairs
         .iter()
-        .find(|pair| pair.outcome == "single-ended")
-        .and_then(|pair| pair.why.first())
+        .filter(|pair| pair.outcome != "coupled")
+        .find_map(|pair| pair.why.first())
         .map_or(String::new(), |why| format!("; first reason: {why}"));
     format!(
         "{} recognised{first}: {coupled} coupled, {partly} partly, {single} routed single-ended{why}; largest skew {skew:.2} mm; impedance not controlled{note} (verdict.json diff_pairs.pairs has each pair's share, skew and reason; \"diff_pairs\": false in the router config leaves them as routed)",
@@ -479,7 +496,9 @@ pub fn couple_pairs_after_route(
                         })
                         .count();
                     if worth == 0 {
-                        Err("no pair came out coupled over half its length".to_string())
+                        Err("no pair came out running more side by side than it did".to_string())
+                    } else if shares(&written, &pairs) < shares(&pcb, &pairs) {
+                        Err("the pairs ran less side by side in all than they did".to_string())
                     } else {
                         Ok(())
                     }
@@ -633,9 +652,12 @@ pub fn couple_pairs_after_route(
             .get(&id)
             .is_some_and(|found| found.links_coupled > 0);
         let share = entry.coupled_share.unwrap_or(0.0);
-        entry.outcome = if coupled_now && share >= COUPLED_SHARE {
+        // The outcome is the copper's, whoever routed it: two nets from
+        // neighbouring pins to neighbouring pins often run side by side
+        // as ordinary nets.
+        entry.outcome = if share >= COUPLED_SHARE {
             "coupled"
-        } else if coupled_now {
+        } else if share >= PARTLY_SHARE {
             "partly coupled"
         } else {
             "single-ended"

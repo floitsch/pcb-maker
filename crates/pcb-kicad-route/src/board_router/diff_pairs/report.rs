@@ -275,9 +275,10 @@ pub struct KiCadDiffPair {
     pub interface: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub recognised_by: String,
-    /// What became of it (`pair_pass`): "coupled" (at least half of each
-    /// net's track runs beside the other), "partly coupled", or
-    /// "single-ended" (routed as two ordinary nets; `why` says why).
+    /// What became of it, by the copper (`pair_pass`): "coupled" (at
+    /// least half of each net's track runs beside the other), "partly
+    /// coupled" (a fifth), or "single-ended". `why` says why the pair
+    /// router's coupled route was not taken, where it was not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outcome: String,
     /// The share of each net's track that runs beside the other net (the

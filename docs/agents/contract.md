@@ -99,7 +99,7 @@ stable ones are those an agent needs to decide what to do next:
 | `room`: `target_utilization`, `missing_mm2`, `smallest_outline_mm`, `limits`; `room.fitted_outline`: `kept_edges`, `held_off_edge`, `shape_lost`, `tried`, `work_seconds` | experimental |
 | `sized_outline` (`size_mm`, `pin`, `summary`) | stable; its other fields experimental |
 | `alternate_placement_seed` (the seed a `next:` line advises) | experimental |
-| `diff_pairs.summary` and, per recognised pair in `diff_pairs.pairs[]`, `positive`, `negative`, `interface`, `recognised_by`, `outcome` (`coupled`, `partly coupled`, `single-ended`), `coupled_share`, `track_skew_mm`, `why`; `diff_pairs.impedance` (what a default run says of the pairs it recognised: [routing.md](routing.md), `diff_pairs`) | experimental (new on 2026-12-15; meant to become stable once a release has carried them) |
+| `diff_pairs.summary` and, per recognised pair in `diff_pairs.pairs[]`, `positive`, `negative`, `interface`, `recognised_by`, `outcome` (`coupled`, `partly coupled`, `single-ended`, by the copper), `coupled_share`, `track_skew_mm`, `why`; `diff_pairs.impedance` (what a default run says of the pairs it recognised: [routing.md](routing.md), `diff_pairs`) | experimental (new on 2026-12-15; meant to become stable once a release has carried them) |
 | every other field (about a hundred: `new_findings`, `preexisting_*`, `footprint_findings`, `input_findings`, `walled_pads`, `repairs`, `route_reuse`, `diff_pairs`, `lengths`, `pours`, `supply_widths`, `decoupling_at_pins`, `panel_copies`, `sub_boards`, `race`, the work rates, ...) | experimental |
 
 A field that does not apply is absent or `null`; treat both alike.

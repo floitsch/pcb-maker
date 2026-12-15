@@ -332,17 +332,23 @@ Entry point and cookbook: [../agents.md](../agents.md).
     again with the pairs as coupled runs, else the pairs alone between
     the tracks that are there) and keeps the coupled board only where
     KiCad finds it no worse (no more unconnected items, no more errors)
-    and the pairs really run side by side. A pair that does not couple
+    and the pairs run clearly more side by side than before without
+    their lengths drifting apart. A pair that does not couple
     stays as it was routed: you never switch pairs off to get a complete
     board. The run prints one line (`differential pairs: 2 recognised
     (USB: /USB_D+ and /USB_D-, ...): 1 coupled, 0 partly, 1 routed
     single-ended; first reason: ...; largest skew 0.40 mm; impedance not
     controlled`) and the verdict's `diff_pairs` has, per pair, `outcome`
-    (`coupled`: at least half of each net's track runs beside the other;
-    `partly coupled`; `single-ended`), `coupled_share`, `track_skew_mm`
+    (by the copper: `coupled` where at least half of each net's track
+    runs beside the other, `partly coupled` from a fifth, else
+    `single-ended`), `coupled_share`, `track_skew_mm`
     (the two track lengths apart; the review's `emc.pair-skew` judges the
-    same number), `width_mm`, `gap_mm` with their `source`, and `why` for
-    a pair left single-ended (`default` is `recognised` then).
+    same number), `width_mm`, `gap_mm` with their `source`, and `why`
+    where the coupled route was not taken (`default` is `recognised`
+    then). The commonest reason is the placement: a pair couples between
+    two parts whose pads of the pair lie side by side, so keep a pair's
+    series resistors or capacitors side by side (a row of the two in
+    constraints.json) and near one end.
     **Width and gap** are the project's: a custom rule's, else the net
     class's differential pair width and gap, else the net's track width
     and clearance. The impedance is not controlled (`diff_pairs.impedance`

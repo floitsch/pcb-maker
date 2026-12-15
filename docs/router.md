@@ -1068,10 +1068,14 @@ recognised pairs are tried on it:
    had.
 4. **The judgement** (`no_worse`, `not_worth`). A route of 2 or 3 replaces
    the board only where KiCad reports no more unconnected items and no
-   more errors of any type than on the board it had, and the pairs are
-   pairs by the copper: at least half of each net's track beside the
-   other, and the two track lengths no further apart than before or than
-   3.8 mm (the review's `emc.pair-skew` limit). Else the board stays as
+   more errors of any type than on the board it had, and the pairs gain
+   by the copper: a pair's coupled route must run at least 25 points more
+   of each net's track beside the other than the board had (`GAIN`; the
+   share is measured on the same layer, within 20 degrees of parallel, the
+   copper at most max(0.3 mm, 1.5 widths) apart), with the two track
+   lengths no further apart than before or than 3.8 mm (the review's
+   `emc.pair-skew` limit); the board routed again must also not lose
+   side-by-side share over all recognised pairs. Else the board stays as
    routed: a board that completes without pairs completes with the default.
 
 The work is the route's own budget (what the ladder left, half the budget
@@ -1080,9 +1084,11 @@ left nothing is tried and the pairs' `why` says so. A board without a
 recognised pair is not touched and its report says nothing new.
 
 `diff_pairs` in board-router.json and the verdict then has `default`
-`recognised`, per pair `interface`, `recognised_by`, `outcome` (`coupled`,
-`partly coupled`, `single-ended`), `coupled_share`, `track_skew_mm`, the
-width, gap and their source, and `why` for a pair left single-ended;
+`recognised`, per pair `interface`, `recognised_by`, `outcome` (by the
+copper, whoever routed it: `coupled` from half of each net's track beside
+the other, `partly coupled` from a fifth, else `single-ended`),
+`coupled_share`, `track_skew_mm`, the width, gap and their source, and
+`why` where the pair router's coupled route was not taken;
 `summary` is the verdict's one line and `impedance` says that it is not
 controlled (the width and gap are the project's rule or class values, else
 the net's width and clearance; there is no stackup solver). The review's

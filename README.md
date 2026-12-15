@@ -65,8 +65,16 @@ Written in Rust, MIT. It is a research project at its first release
   a ground plane and a supply plane on inner layers. The verdict says per IC how far its
   decoupling capacitors ended from its supply pins, and which ICs got
   none.
-- **On request.** Differential pairs (`"diff_pairs": true` in the router
-  config), pours, net classes, vias in pads, blind vias
+- **Differential pairs.** USB, Ethernet, HDMI, LVDS, CAN and other pairs
+  are recognised by their nets' names or by a part's pins (a receptacle's
+  `D+` and `D-`) and coupled without a setting: the board is routed as
+  always, then the tool tries the pairs coupled and keeps that board only
+  where KiCad finds it no worse, so a pair that does not fit stays
+  single-ended and the board stays complete. The verdict says per pair
+  what happened (the coupled share, the skew, or why it stayed as it
+  was). Width and gap are the project's; the impedance is not controlled
+  ([docs/agents/routing.md](docs/agents/routing.md), `diff_pairs`).
+- **On request.** Pours, net classes, vias in pads, blind vias
   ([docs/agents/routing.md](docs/agents/routing.md)). Parts go on the
   back where `constraints.json` puts them, and by themselves where the
   front is over-full (`front` entries keep them there:
