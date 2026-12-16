@@ -6,7 +6,7 @@
 use super::setup::{LayoutContext, WorkLedger};
 use super::*;
 
-/// The most work the pass may use, in seconds.
+/// The most work the pass may use to route the board again, in seconds.
 const MOST_WORK: f64 = 400.0;
 
 pub(super) fn recover(
@@ -18,22 +18,29 @@ pub(super) fn recover(
         return Ok(());
     }
     // The fill's two checks and the pass's own stay paid for.
-    let reserved = if ctx.config.save_zone_fills {
-        3.0 * ctx.check_seconds
+    let fill = if ctx.config.save_zone_fills {
+        2.0 * ctx.check_seconds
     } else {
-        ctx.check_seconds
+        0.0
     };
-    let available = ledger.left(ctx.work_deadline) - routed.work_seconds - reserved;
+    let before = ledger.left(ctx.work_deadline) - routed.work_seconds;
+    let available = before - fill - ctx.check_seconds;
     let pass = crate::couple_pairs_after_route(
         &ctx.output_directory.join("result"),
         ctx.board_id,
         &ctx.router_config,
         routed,
-        available.min(MOST_WORK),
+        available.clamp(0.0, MOST_WORK),
+        ctx.config.total_seconds,
         None,
     )?;
     if let Some(pass) = pass {
         ledger.work += ledger.checks.add(pass.native_checks);
+        // The pass's reserve is its own (`pair_reserve`): what its probe
+        // and commit used of it where the layout had less left does not
+        // come out of the fill's checks.
+        let after = ledger.left(ctx.work_deadline) - routed.work_seconds;
+        ledger.pairs_beyond += (before.min(fill) - after).max(0.0);
     }
     Ok(())
 }

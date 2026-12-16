@@ -1059,7 +1059,8 @@ recognised pairs are tried on it:
    `describe-kicad-board` lists the recognised pairs (`diff_pairs`).
 2. **The probe.** A copy of the routed board loses the recognised pairs'
    copper and the pair router routes them coupled with every other track
-   kept, with no KiCad check (at most 30 s of work, usually a few). It
+   kept, with no KiCad check (at most 30 s of work, usually a few; on a
+   board whose route used its budget, half the pass's reserve, below). It
    says which pairs have two parts that hold their pads side by side (a
    link) and which couple between the tracks that are there. Without a
    link on any pair nothing more is tried.
@@ -1077,10 +1078,22 @@ recognised pairs are tried on it:
    of the routed board without its tracks is routed from nothing with the
    recognised pairs as negotiated links (`pair_filter`) and checked by
    KiCad; one that leaves a coupled pair's lengths too far apart is
-   routed once more without those pairs, where the work is left. Where
-   that is not kept, **the commit**: the pairs the probe
-   coupled lose their copper and are routed coupled between the other
-   tracks, the others keeping the copper they had; KiCad checks it.
+   routed once more without those pairs, where the work is left. That
+   route's ladder ends early (`Ladder::pair_gate`, from the routed
+   board's KiCad report in `pair_target`): at the first attempt KiCad
+   finds no worse than the routed board (the judgement asks no more of
+   it; an ordinary ladder goes on while KiCad reports any error).
+   (Ending it after its first attempts where they left more unconnected
+   than the routed board has, or coupled nothing new, was tried and
+   removed: a seed round wins such boards back.) Where the board routed again is not kept,
+   **the commit**: the pairs the probe coupled lose their copper and are
+   routed coupled between the other tracks, the others keeping the
+   copper they had; KiCad checks it. A commit that is not kept is tried
+   once more without the pairs KiCad's report of it names in an
+   unconnected item or an error (`named_in`), or without those that
+   gained too little. The commit does not ask for a
+   complete board: on a board with connections open the pairs that are
+   routed are coupled between its tracks under the same judgement.
 4. **The judgement** (`no_worse`, `not_worth`). A candidate of 3 replaces
    the board only where KiCad reports no more unconnected items and no
    more errors of any type than on the board it had, and the pairs gain
@@ -1093,10 +1106,18 @@ recognised pairs are tried on it:
    side-by-side share over all recognised pairs. Else the board stays as
    routed: a board that completes without pairs completes with the default.
 
-The work is the route's own budget (what the ladder left, half the budget
-at most; a layout: what its budget has left, 400 s at most); with none
-left nothing is tried and the pairs' `why` says so, and likewise without
-KiCad's check of the board (`skip_native_verification`). A board without
+The board is routed again only out of the route's own budget (what the
+ladder left, half the budget at most; a layout: what its budget has left,
+400 s at most). The probe and the commit have a reserve of their own
+(`pair_reserve`: 5 % of the budget, `ladder_budget_seconds` or a layout's
+`total_seconds`, between 8 and 40 s of work; the probe half, the commit
+the rest): a board whose route used its whole budget has its pairs tried
+between its tracks all the same, and may end that much work past the
+budget (a layout's fill keeps its checks, `WorkLedger::pairs_beyond`).
+Until 2026-12-16 nothing was tried on such a board, and they are the
+boards with the most pairs (docs/experiments/pairs-budget.md). Nothing is
+tried without KiCad's check of the board (`skip_native_verification`); the
+pairs' `why` says so. A board without
 a recognised pair is not touched and its report says nothing new.
 Measured yield and cost: docs/experiments/pairs-default.md (on the tool's
 own placements a pair's series parts often stand apart and few pairs

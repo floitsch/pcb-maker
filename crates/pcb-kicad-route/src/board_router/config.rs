@@ -18,6 +18,16 @@ impl std::fmt::Debug for KiCadNativeCandidateRanker {
     }
 }
 
+/// What the routed board has when the pass after the route routes it
+/// again with its recognised pairs coupled (`pair_pass`).
+#[derive(Clone, Debug, Default)]
+pub struct KiCadPairTarget {
+    /// KiCad's unconnected items on the routed board.
+    pub open: usize,
+    /// KiCad's errors on it, by type.
+    pub errors: std::collections::BTreeMap<String, usize>,
+}
+
 /// The router settings: the keys an agent sets at the top level, the
 /// tuning of the machinery in `tuning` (docs/architecture.md, "Settings").
 /// A top-level key that moved into `tuning` is refused with where it lives
@@ -176,6 +186,12 @@ pub struct KiCadBoardRouterConfig {
     /// the kept-input trial and the open repair are left out.
     #[serde(skip)]
     pub pair_pass: bool,
+    /// The pass's route of the whole board again: what the routed board
+    /// has, which this route must reach to replace it. The ladder ends
+    /// once an attempt reaches it (`Ladder::pair_gate`). Set by that pass,
+    /// not read from a file.
+    #[serde(skip)]
+    pub pair_target: Option<KiCadPairTarget>,
     /// The project's rules for the nets of differential pairs, keyed by
     /// normalized net name like `connection_rules` (set by the project's
     /// rules, not read from a file).

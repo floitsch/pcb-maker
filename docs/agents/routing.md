@@ -331,10 +331,13 @@ Entry point and cookbook: [../agents.md](../agents.md).
     are called; `describe-kicad-board` lists them (`diff_pairs`, with
     `interface` and `recognised_by`). Two nets whose names merely end like
     a pair's (a display's `C1P`/`C1N`, a crystal's, a battery's `PACK+`/`PACK-`)
-    are not coupled. The board is routed as always first; then, with work
-    left in the budget, the tool tries the pairs coupled (the whole board
-    again with the pairs as coupled runs, else the pairs alone between
-    the tracks that are there) and keeps the coupled board only where
+    are not coupled. The board is routed as always first; then the tool
+    tries the pairs coupled (with work left in the budget and no
+    connection open, the whole board again with the pairs as coupled
+    runs; else, and always, also on a board that used its whole budget or
+    has connections open, the pairs alone between the tracks that are
+    there: a few seconds of work the tool keeps for it, up to 5 % of the
+    budget and 40 s past it) and keeps the coupled board only where
     KiCad finds it no worse (no more unconnected items, no more errors)
     and the pairs run clearly more side by side than before without
     their lengths drifting apart. A pair that does not couple

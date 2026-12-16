@@ -2133,3 +2133,32 @@ fn a_layouts_ladder_pays_for_the_checks_after_its_attempts() {
     config.kicad_check_work = None;
     assert_eq!(ladder(&config, &out, 2).checks_left(), None);
 }
+
+/// The pairs' pass routing the board again (`pair_target`): the ladder
+/// is the ordinary one until an attempt is no worse than the routed board
+/// by KiCad's report (none is here, without KiCad's check): connections
+/// left open do not end it.
+#[test]
+fn a_board_routed_again_for_its_pairs_runs_its_ladder_until_an_attempt_reaches_the_board() {
+    let routes_with = |target: Option<KiCadPairTarget>, name: &str| {
+        let mut config = route_mode(1000.0);
+        config.pair_target = target;
+        let out = output(name);
+        let fake = Fake::new(|_| Some(Outcome { open: 2, work: 5.0 }));
+        let mut ladder = ladder(&config, &out, 2);
+        ladder.run(&fake).unwrap();
+        assert!(
+            !ladder
+                .skipped
+                .iter()
+                .any(|why| why.contains("for its pairs")),
+            "{:?}",
+            ladder.skipped
+        );
+        fake.routes().len()
+    };
+    assert_eq!(
+        routes_with(Some(KiCadPairTarget::default()), "pairs-target"),
+        routes_with(None, "pairs-none")
+    );
+}

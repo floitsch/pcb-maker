@@ -649,6 +649,11 @@ pub(crate) struct Ladder<'a> {
     /// and which of them holds the best board.
     pub(crate) ledger: Vec<KiCadAttemptRecord>,
     pub(crate) selected: Option<usize>,
+    /// The pairs' pass routing the board again (`pair_target`): an
+    /// attempt KiCad found no worse than the routed board.
+    pair_reached: bool,
+    /// And the ladder ended for it (`pair_gate`).
+    pair_stopped: bool,
 }
 
 impl<'a> Ladder<'a> {
@@ -811,6 +816,8 @@ impl<'a> Ladder<'a> {
             started_by_kind: Default::default(),
             ledger: Vec::new(),
             selected: None,
+            pair_reached: false,
+            pair_stopped: false,
         };
         ladder.leader_first = leader_first_applies(
             config.tuning.leader_first,
@@ -882,7 +889,9 @@ impl<'a> Ladder<'a> {
         crate::mem_profile::phase("probes");
         self.probes(runner)?;
         crate::mem_profile::phase("rungs");
-        if self.leader_first {
+        if self.pair_gate() {
+            // The probed rung's continuation decided it.
+        } else if self.leader_first {
             self.leader_ladder(runner)?;
         } else {
             self.rungs(runner)?;
@@ -894,6 +903,31 @@ impl<'a> Ladder<'a> {
         self.seed_rounds(runner)?;
         crate::mem_profile::phase("steps");
         self.steps(runner)
+    }
+
+    /// The pairs' pass routing the board again (`pair_target`): whether
+    /// the ladder ends here. It does once an attempt is no worse than the
+    /// routed board by KiCad's report: the pass asks no more of it, where
+    /// an ordinary ladder goes on while KiCad reports any error (the
+    /// nights of 2026-12-15 and 2026-12-16 had such ladders run on for 200
+    /// to 400 s of work past a board that was as good as it got). Ending
+    /// after the first attempts where they left more unconnected than the
+    /// routed board has, or coupled no pair the pass does not commit
+    /// anyway, was tried and removed: each lost 1337-v4.0 the pair a later
+    /// seed round coupled (docs/experiments/pairs-budget.md).
+    fn pair_gate(&mut self) -> bool {
+        if self.config.pair_target.is_none() || !self.pair_reached || self.best.is_none() {
+            return false;
+        }
+        if !self.pair_stopped {
+            let why = "an attempt is no worse than the routed board by KiCad's report";
+            eprintln!("ladder: the board routed again for its pairs: {why}: no further attempts");
+            self.skipped.push(format!(
+                "further attempts of the board routed again for its pairs did not run: {why}"
+            ));
+            self.pair_stopped = true;
+        }
+        true
     }
 
     /// The ladder's work as the budget counts it: the work, or the wall
@@ -1360,6 +1394,13 @@ impl<'a> Ladder<'a> {
         else {
             return;
         };
+        if let Some(target) = &self.config.pair_target {
+            let (open, errors) = super::pair_pass::errors_of(&report);
+            self.pair_reached |= open <= target.open
+                && errors
+                    .iter()
+                    .all(|(kind, count)| *count <= target.errors.get(kind).copied().unwrap_or(0));
+        }
         let Some(raw) = crate::native_report::count_scoped_drc_errors(&report) else {
             return;
         };
@@ -2637,6 +2678,23 @@ impl<'a> Ladder<'a> {
         after: usize,
         seed_retry: bool,
     ) -> Result<Flow, String> {
+        if self.pair_gate() {
+            return Ok(Flow::Stop);
+        }
+        let flow = self.pitch_rungs(runner, pitch, candidates, sharing, after, seed_retry)?;
+        Ok(if self.pair_gate() { Flow::Stop } else { flow })
+    }
+
+    /// The rungs of `pitch` (`pitch`).
+    fn pitch_rungs<R: LadderRunner>(
+        &mut self,
+        runner: &R,
+        pitch: &Option<Vec<f64>>,
+        candidates: &[usize],
+        sharing: usize,
+        after: usize,
+        seed_retry: bool,
+    ) -> Result<Flow, String> {
         let config = self.config;
         let output_directory = self.output_directory;
         let budget = self.budget;
@@ -2708,6 +2766,9 @@ impl<'a> Ladder<'a> {
             } else {
                 self.no_time_for_another()
             };
+            if self.pair_gate() {
+                return Ok(Flow::Stop);
+            }
             if self.best.is_some() && (self.past_deadline() || short_of_work) {
                 if self.work_bound.is_some() && short_of_work {
                     eprintln!(
@@ -3240,6 +3301,9 @@ impl<'a> Ladder<'a> {
     /// seeds with `slots - 1` attempts planned after it (route mode;
     /// `leader_ladder`); Stop when it did not start.
     fn seed_round<R: LadderRunner>(&mut self, runner: &R, slots: usize) -> Result<Flow, String> {
+        if self.pair_gate() {
+            return Ok(Flow::Stop);
+        }
         let config = self.config;
         let output_directory = self.output_directory;
         let scratch = self.scratch.clone();
@@ -3495,6 +3559,9 @@ impl<'a> Ladder<'a> {
     /// The narrow-signal step, then the minimum-clearance step, each on the
     /// best attempt while connections stay open.
     pub(crate) fn steps<R: LadderRunner>(&mut self, runner: &R) -> Result<(), String> {
+        if self.pair_gate() {
+            return Ok(());
+        }
         let config = self.config;
         let rules = || {
             config

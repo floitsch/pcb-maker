@@ -811,8 +811,9 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     })?;
     // The recognised differential pairs, coupled where that makes the
     // routed board no worse (docs/router.md, "The default: a pass after
-    // the route"); with what the ladder left of its budget, half of it
-    // at most.
+    // the route"); the board is routed again only with what the ladder
+    // left of its budget, half of it at most; the probe and the commit of
+    // the pairs it coupled have the pass's reserve where less is left.
     let mut result = result;
     if reuse.is_none() && comparison.is_none() {
         let left = (config.ladder_budget() - result.work_seconds).max(0.0);
@@ -823,6 +824,7 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             &config,
             &mut result,
             left.min(config.ladder_budget() * 0.5),
+            config.ladder_budget(),
             Some(route_work),
         )
         .map_err(classify)?;
