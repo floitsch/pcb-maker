@@ -260,7 +260,11 @@ Entry point and cookbook: [../agents.md](../agents.md).
     connects pads only where the pour can still pass beside the wider
     track. Where other copper leaves no room on one side of a stretch,
     it takes twice the class's width on the other side alone (the track
-    there lies beside the routed line, joined to it at both ends). It
+    there lies beside the routed line, joined to it at both ends).
+    Beside a pad that another net's pour connects by thermal spokes it
+    grows away from the pad, no closer to it than the routed track, and
+    stays at the class's width between two such pads (any other supply
+    stays at the class's width within 1.5 mm of such a pad). It
     costs no connection: the nets route at the class's
     width and the copper is widened afterwards. `verdict.json`'s
     `supply_widths` has per net the widths, how much of its track took

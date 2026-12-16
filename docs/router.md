@@ -1673,6 +1673,21 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   and escape stubs (narrower than the class already) and length-tuned
   nets. So a supply necks down at its narrow pads and wherever other
   copper, a rule area or the board's edge leaves the wider track no room.
+- **Beside a poured pad, a net on a power path** is tried where it
+  comes no closer to the pad (`nearer_pad`;
+  [experiments/power-width.md](experiments/power-width.md)). A step of a
+  piece, at its width and on the side it grows to, is dropped where its
+  copper comes within the spokes' reach of a pad in another net's pour
+  (as above) and closer to that pad than the net's routed track on the
+  layer is anywhere. The router laid that track where its guard left the
+  spokes their fill (`guards.rs`), most often straight past a pad at the
+  guard's distance: a piece there grows away from the pad, its near edge
+  where the track's was, and the fill between pad and track is what it
+  was. Between two such pads it keeps the class's width. The all-round
+  rule, which every other supply keeps, left 70 % of the thin track of
+  the power paths on 17 layouts untried (the reach is 1.5 mm from the
+  pad at KiCad's default gap and bridge, and every pad of a ground in
+  its pour has it).
 - **Pours**: a ground or rail that is poured has its stubs from pads to
   the plane's vias and its tracks between pieces widened by the same
   rule. Under another net's pour the wider track makes KiCad's fill keep
