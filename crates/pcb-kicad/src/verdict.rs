@@ -5567,7 +5567,7 @@ fn length_match_actions(facts: &KiCadRunFacts) -> Vec<String> {
         .collect();
     if let Some(first) = over.first() {
         actions.push(format!(
-            "{} differential pair{} run side by side with the two track lengths further apart than the interface tolerates, and no meander that keeps the clearances and KiCad's check brought {} within it: {} and {} ({}) are {:.2} mm apart, the tolerance is {} mm ({}); verdict.diff_pairs.pairs[].skew_note has each one's reason. Give the shorter net room (move the parts beside its lead, or loosen the row it runs in) and route again, or state the limit of your electrical brief as a .kicad_dru skew rule on the two nets",
+            "{} differential pair{} run side by side with the two track lengths further apart than the interface tolerates, and the tool did not bring {} within it: {} and {} ({}) are {:.2} mm apart, the tolerance is {} mm ({}); verdict.diff_pairs.pairs[].skew_note has each one's reason. Where the link runs at the speed the tolerance is for, state the limit as a .kicad_dru skew rule on the two nets (the tool then meanders them, verdict.lengths), or give the shorter net room and route again",
             over.len(),
             if over.len() == 1 { "" } else { "s" },
             if over.len() == 1 { "it" } else { "them" },
