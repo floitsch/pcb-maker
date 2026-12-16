@@ -454,8 +454,7 @@ fn lengthened(
         let longest = length(&partner);
         let need = candidate.skew - candidate.tolerance / 2.0;
         let (gained, made) = meander_net(
-            &board,
-            config.net_rules.as_deref(),
+            (&board, config.net_rules.as_deref()),
             &mut routes,
             id,
             need,

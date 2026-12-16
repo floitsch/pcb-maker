@@ -527,8 +527,7 @@ pub fn match_lengths(
                     let counted = counted_of(member);
                     let routed = result.routes[id as usize].clone();
                     let (added, made) = meander_net(
-                        board,
-                        config.net_rules.as_deref(),
+                        (board, config.net_rules.as_deref()),
                         &mut result.routes,
                         id,
                         need,
@@ -775,8 +774,7 @@ fn reroute_shorts(
         let need = short.bounds[0] - again;
         let (more, more_made) = if need > ENOUGH {
             meander_net(
-                board,
-                config.net_rules.as_deref(),
+                (board, config.net_rules.as_deref()),
                 &mut routes,
                 short.net,
                 need,
@@ -883,8 +881,7 @@ fn reroute_each(
         let need = short.bounds[0] - again;
         let (more, made) = if need > ENOUGH {
             meander_net(
-                board,
-                config.net_rules.as_deref(),
+                (board, config.net_rules.as_deref()),
                 &mut result.routes,
                 short.net,
                 need,
@@ -1157,8 +1154,7 @@ fn reroute_with_room(
 /// `first`: the tracks tried before the others, where the caller has a
 /// place for the meander (a pair's lead outside its coupled run).
 pub(super) fn meander_net(
-    board: &core::Board,
-    rules: Option<&core::NetRules>,
+    (board, rules): (&core::Board, Option<&core::NetRules>),
     routes: &mut [core::NetRoute],
     net: core::NetId,
     need: f64,
@@ -1882,8 +1878,7 @@ mod tests {
         };
         routes[a].segments = vec![leg([4.0, 5.0], [14.0, 5.0]), leg([14.0, 5.0], [14.0, 15.0])];
         let (added, patterns) = meander_net(
-            &board,
-            None,
+            (&board, None),
             &mut routes,
             a as core::NetId,
             30.0,
