@@ -28,7 +28,7 @@ The environment variables are indexed in the hand-over
 
 | Table | Fields | File keys | Internal | With a doc comment | Named in router.md or placer.md |
 |---|---|---|---|---|---|
-| [Router settings](#router-settings) | 85 | 53 | 32 | 85 | 47 |
+| [Router settings](#router-settings) | 86 | 53 | 33 | 86 | 47 |
 | [Router settings: tuning](#router-settings-tuning) | 45 | 45 | 0 | 45 | 34 |
 | [Router settings: tuning.topological](#router-settings-tuningtopological) | 8 | 8 | 0 | 8 | 1 |
 | [Router settings: tuning.pin_swap](#router-settings-tuningpin_swap) | 5 | 5 | 0 | 5 | 1 |
@@ -86,6 +86,7 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
 | `diff_pair_give_up` | `Option<bool>` | unset | router.md | Differential pairs: a link the negotiation finds no room or no path for is given up there and its pair's nets route uncoupled from then on, in the same attempt, and the hard repair tries it once more (docs/router.md, "Giving up on a link"). Unset: `PCB_ROUTER_DIFF_PAIRS_GIVE_UP` (`1` or `0`), else off (measured 2026-11-05: jetson-nano-baseboard 23 and 44 unconnected down to 10 and 16 with as many pairs coupled, ducktop2's left_io 3 of its 6 coupled pairs lost on one seed). |
 | `diff_pairs_by_need` (internal) | `bool` | `false` (internal) | - | Route mode: `diff_pairs` defaults by need (`diff_pairs_choice`); set by route-kicad-board, not read from a file (a layout's routes keep the default off). |
 | `pair_filter` (internal) | `Option<Vec<[String; 2]>>` | unset (internal) | - | The pairs planned, by their two nets (positive, negative; as connection IDs), in place of those KiCad's name rule finds: the recognised pairs of the pass after the route (`pair_pass`). Set by that pass, not read from a file. |
+| `pairs_first` (internal) | `bool` | `false` (internal) | - | Route mode's default route plans its recognised pairs from the start (`pair_pass::pairs_first` names them in `pair_filter`; docs/router.md "Pairs first"): a coupled run is given up in the route itself, for its own trouble and where it stands in the way of a net left open (`pairs_first_on`). Set by route-kicad-board, not read from a file. |
 | `pair_pass` (internal) | `bool` | `false` (internal) | - | This route is the pass that couples the recognised pairs on a routed board (`pair_pass`): the board's copper is kept as it is and the pass's caller judges the result against the board it had, so the kept-input trial and the open repair are left out. |
 | `pair_target` (internal) | `Option<KiCadPairTarget>` | unset (internal) | - | The pass's route of the whole board again: what the routed board has, which this route must reach to replace it. The ladder ends once an attempt reaches it (`Ladder::pair_gate`). Set by that pass, not read from a file. |
 | `diff_pair_rules` (internal) | `BTreeMap<String, KiCadDiffPairRule>` | `{}` (internal) | - | The project's rules for the nets of differential pairs, keyed by normalized net name like `connection_rules` (set by the project's rules, not read from a file). |
