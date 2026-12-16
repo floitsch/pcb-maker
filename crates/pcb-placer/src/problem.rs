@@ -163,6 +163,12 @@ pub struct FarOpen {
     pub parts: Vec<usize>,
 }
 
+/// The most a courtyard keeps around a part's body and pads (KiCad's
+/// library convention: 0.25 mm, 0.5 mm for connectors): how far the body
+/// of a part no edge constraint holds may pass the board edge
+/// (`Component::free_edge_margin`).
+pub const COURTYARD_MARGIN: f64 = 0.5;
+
 /// At most this share of another part's courtless body (`Component::
 /// courtless`), a part without a courtyard may lie under it as before,
 /// between its pads: designers put a key's diode under the switch (Goga64
@@ -381,6 +387,17 @@ impl Component {
     /// edge (a header wider than a narrow board).
     pub fn edge_margin(&self, margin: f64) -> f64 {
         margin - self.edge_inset
+    }
+
+    /// `edge_margin` for a part no edge constraint holds, on a board with
+    /// constraints: the body may pass the edge as far as its copper keeps
+    /// `margin` from it, and no farther than a courtyard's own margin
+    /// (`COURTYARD_MARGIN`): what passes the edge is then the room the
+    /// courtyard keeps for a neighbour, not the part. A pin header's
+    /// courtyard along the edge of a board as wide as its two rows need,
+    /// or as long as the header.
+    pub fn free_edge_margin(&self, margin: f64) -> f64 {
+        self.edge_margin(margin).max(-COURTYARD_MARGIN)
     }
 
     /// The room this body keeps around itself at the courtyard-spacing
