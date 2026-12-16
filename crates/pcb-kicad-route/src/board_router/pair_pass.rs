@@ -238,8 +238,7 @@ fn open_to_another_route(found: &KiCadDiffPair) -> bool {
         && (found.links_coupled > 0
             || found.why.is_empty()
             || found.why.iter().any(|why| {
-                why.contains("existing track")
-                    || !AT_THE_PADS.iter().any(|text| why.contains(text))
+                why.contains("existing track") || !AT_THE_PADS.iter().any(|text| why.contains(text))
             }))
 }
 

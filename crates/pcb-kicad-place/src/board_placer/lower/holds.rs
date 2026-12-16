@@ -140,8 +140,7 @@ pub(super) fn apply_user_constraints(
             &explicitly_held,
             user_constraints,
             &config.pair_geometry,
-            config.router_rules.as_deref(),
-            recognised.as_deref(),
+            (config.router_rules.as_deref(), recognised.as_deref()),
         )
     } else {
         Vec::new()

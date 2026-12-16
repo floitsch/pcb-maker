@@ -122,8 +122,7 @@ pub(crate) fn implicit_pair_rows(
     explicitly_held: &[bool],
     constraints: Option<&crate::placement_constraints::KiCadPlacementConstraints>,
     geometry: &BTreeMap<String, PairGeometry>,
-    router_rules: Option<&KiCadBoardRouterConfig>,
-    recognised: Option<&[[String; 2]]>,
+    (router_rules, recognised): (Option<&KiCadBoardRouterConfig>, Option<&[[String; 2]]>),
 ) -> Vec<PairRow> {
     let mut named: Vec<String> = Vec::new();
     if let Some(serde_json::Value::Object(brief)) =
@@ -664,7 +663,12 @@ mod tests {
             }
             part
         }
-        let rows = pair_rows(&pair("TX", "Y", small), &geometry(0.3, 0.5, 0.2), None, None);
+        let rows = pair_rows(
+            &pair("TX", "Y", small),
+            &geometry(0.3, 0.5, 0.2),
+            None,
+            None,
+        );
         assert_eq!(rows[0].row.pitch_mm, 0.8);
         assert!(
             rows[0]
