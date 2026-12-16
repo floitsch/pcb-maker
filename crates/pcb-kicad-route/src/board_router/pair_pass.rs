@@ -37,6 +37,14 @@ const SKEW_LIMIT: f64 = 3.8;
 /// The pair router's word for a pair without a link, and what helps.
 const SIDE_BY_SIDE: &str = "fewer than two parts with the pair's pads side by side";
 const SIDE_BY_SIDE_LEVER: &str = " (its series parts stand apart, or its pins at one part do): a layout places a recognised pair's two series parts side by side where they are free and of one footprint (constraints[] has each as pair_row); a row of the two in the constraints does it for the others";
+/// The planner's words for a link that fails at the pair's own pads
+/// (`diff_pairs/plan_link.rs`): it fails so in any route of the placement.
+const AT_THE_PADS: [&str; 4] = [
+    "no launch clear of the pads",
+    "the launches are too close for a coupled run",
+    "a launch leads away from the link's other end",
+    "would be walled in by its stubs",
+];
 /// What the report says of the width and gap.
 const IMPEDANCE: &str = "not controlled: the width and gap are the project's (a custom rule, the net class's pair values, else the net's track width and clearance); the tool has no stackup solver";
 
@@ -219,6 +227,20 @@ pub fn pairs_for_pass(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Vec<Recogn
                 )
         })
         .collect()
+}
+
+/// Whether routing the board again can change what the probe found of a
+/// pair: it has a link, and it coupled or its coupled run failed between
+/// the other tracks. A link that fails at the pair's own pads
+/// (`AT_THE_PADS`; not at a track that is there) fails again.
+fn open_to_another_route(found: &KiCadDiffPair) -> bool {
+    found.links > 0
+        && (found.links_coupled > 0
+            || found.why.is_empty()
+            || found.why.iter().any(|why| {
+                why.contains("existing track")
+                    || !AT_THE_PADS.iter().any(|text| why.contains(text))
+            }))
 }
 
 /// The report's entry of a recognised pair as the board has it.
@@ -486,11 +508,13 @@ pub fn couple_pairs_after_route(
     // parts that hold its pads side by side cannot), and which do so
     // between the tracks that are there.
     let mut coupling: Vec<&RecognisedPair> = Vec::new();
-    // The board is routed again only where the probe coupled a link: where
-    // no pair coupled between the tracks that are there, the second route
-    // was kept on none of eight boards (docs/experiments/pair-rows.md).
-    let mut probe_coupled = false;
-    let mut whole_skipped = false;
+    // The board is routed again only where that can gain
+    // (docs/experiments/pair-rows.md): a pair has a link that does not fail
+    // at its own pads, and the routed board has no unconnected item (pairs
+    // negotiated with every net cost connections: of nine boards routed
+    // again with items open none was kept).
+    let mut any_link = false;
+    let mut whole_skipped = None;
     if blocked.is_none() {
         let left = (budget / 4.0).clamp(LEAST_WORK, PROBE_MOST_WORK);
         let nets: BTreeSet<&str> = pairs
@@ -520,10 +544,20 @@ pub fn couple_pairs_after_route(
         }
         // The pairs worth committing: coupled by the pair router, and a
         // pair by the board's geometry too.
-        probe_coupled = probe_entries
-            .values()
-            .any(|found| found.links_coupled > 0);
-        whole_skipped = !probe_coupled && probe_entries.values().any(|found| found.links > 0);
+        any_link = probe_entries.values().any(open_to_another_route);
+        let linked = probe_entries.values().any(|found| found.links > 0);
+        let open = before.as_ref().map_or(0, |before| errors_of(before).0);
+        if linked && !any_link {
+            whole_skipped = Some(
+                "every pair with its pads side by side at two parts fails at its own pads"
+                    .to_string(),
+            );
+        } else if any_link && open > 0 {
+            any_link = false;
+            whole_skipped = Some(format!(
+                "the routed board has {open} unconnected items, and pairs negotiated with every net cost connections"
+            ));
+        }
         coupling = pairs
             .iter()
             .filter(|pair| {
@@ -558,7 +592,7 @@ pub fn couple_pairs_after_route(
     let mut dropped: Vec<String> = Vec::new();
     for attempt in 0..2 {
         let left = budget - pass.work_seconds;
-        let (None, Some(before), false, true) = (blocked, &before, patterns, probe_coupled) else {
+        let (None, Some(before), false, true) = (blocked, &before, patterns, any_link) else {
             break;
         };
         if left < WHOLE_LEAST_WORK
@@ -812,9 +846,10 @@ pub fn couple_pairs_after_route(
         (Some(reason), false) => {
             format!("; the board routed again with the pairs coupled was not kept ({reason})")
         }
-        (None, false) if whole_skipped => {
-            "; the board was not routed again with the pairs: none coupled in the trial on the routed board".to_string()
-        }
+        (None, false) if whole_skipped.is_some() => format!(
+            "; the board was not routed again with the pairs ({})",
+            whole_skipped.as_deref().unwrap_or_default()
+        ),
         (None, false) => String::new(),
     };
     report.summary = summary(&report.pairs, &note);
@@ -855,6 +890,49 @@ mod tests {
             "(segment (start {} {}) (end {} {}) (width 0.2) (layer \"{layer}\") (net \"{net}\"))",
             a[0], a[1], b[0], b[1]
         )
+    }
+
+    #[test]
+    fn the_board_is_routed_again_for_a_link_that_does_not_fail_at_its_pads() {
+        let pair = |links: usize, coupled: usize, why: &[&str]| KiCadDiffPair {
+            links,
+            links_coupled: coupled,
+            why: why.iter().map(|why| why.to_string()).collect(),
+            ..Default::default()
+        };
+        // No link: no two parts hold its pads side by side.
+        assert!(!open_to_another_route(&pair(0, 0, &[])));
+        assert!(open_to_another_route(&pair(1, 1, &[])));
+        assert!(open_to_another_route(&pair(
+            1,
+            0,
+            &["link 1: the coupled run was not routed (given up in the negotiation: no path)"]
+        )));
+        assert!(open_to_another_route(&pair(
+            1,
+            0,
+            &["link 1: its copper is 0.039 mm from GND (needs 0.200)"]
+        )));
+        for at_the_pads in [
+            "link 1: no launch clear of the pads",
+            "link 2: the launches are too close for a coupled run",
+            "link 1: a launch leads away from the link's other end",
+            "link 1: the pin between its pads (ESD1.2) would be walled in by its stubs",
+        ] {
+            assert!(!open_to_another_route(&pair(1, 0, &[at_the_pads])));
+            // One link at the pads, another between the tracks.
+            assert!(open_to_another_route(&pair(
+                2,
+                0,
+                &[at_the_pads, "link 2: a pad's stub does not reach the run"]
+            )));
+        }
+        // A track that is there is not there in another route.
+        assert!(open_to_another_route(&pair(
+            1,
+            0,
+            &["link 1: the pin between its pads (existing track) would be walled in by its stubs"]
+        )));
     }
 
     #[test]
