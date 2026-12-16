@@ -5,7 +5,8 @@
 //! what the router emitted for them is then widened piece by piece where
 //! the wider track keeps every clearance, so the width costs no connection.
 //! A piece of a net on a power path with no room on one side takes its
-//! least width on the other.
+//! least width on the other, and beside a pad in another net's pour it
+//! grows where it comes no closer to the pad than the routed track.
 
 use super::*;
 use pcb_router as core;
@@ -29,6 +30,16 @@ const CORRIDOR_MARGIN_MM: f64 = 0.1;
 const SPOKE_MARGIN_MM: f64 = 0.1;
 /// Rounds of the check before every piece of a finding is given up.
 const ROUNDS: usize = 6;
+
+/// A pad that joins a pour of its net by thermal spokes.
+struct SpokePad<'a> {
+    layer: usize,
+    net: core::NetId,
+    shape: &'a core::Shape,
+    /// The pour's gap and bridge width: how far from the pad a spoke ends
+    /// in the fill.
+    reach: f64,
+}
 
 /// What `widen_supplies` did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -168,8 +179,9 @@ fn pour_passage(board: &core::Board, net: usize, layer: usize, point: core::Poin
 /// at the class's width without a try: a piece that ends in a pad of the
 /// net narrower than the supply width, lies at a corridor out of a pad its
 /// footprint's copper walls in or within the thermal spokes' reach of a
-/// pad that joins another net's pour, the necks the router made, and the
-/// nets of `keep` (length-tuned copper).
+/// pad that joins another net's pour (a net on a power path: where every
+/// step would bring it closer to that pad than its routed track is), the
+/// necks the router made, and the nets of `keep` (length-tuned copper).
 pub fn widen_supplies(
     board: &core::Board,
     routes: &mut [core::NetRoute],
@@ -188,7 +200,7 @@ pub fn widen_supplies(
     // fill back over a spoke (Castor: three starved thermals on the
     // attempt with the pours connected, and the ladder went on to the
     // pours as tracks).
-    let mut spoke_pads: Vec<(usize, core::NetId, &core::Shape, f64)> = Vec::new();
+    let mut spoke_pads: Vec<SpokePad> = Vec::new();
     for plane in board
         .planes
         .iter()
@@ -198,12 +210,12 @@ pub fn widen_supplies(
             if terminal.layers & (1 << plane.layer) != 0
                 && core::geometry::point_in_polygon(terminal.anchor, &plane.polygon)
             {
-                spoke_pads.push((
-                    plane.layer,
-                    plane.net,
-                    &board.obstacles[terminal.pad].shape,
-                    plane.thermal_reach,
-                ));
+                spoke_pads.push(SpokePad {
+                    layer: plane.layer,
+                    net: plane.net,
+                    shape: &board.obstacles[terminal.pad].shape,
+                    reach: plane.thermal_reach,
+                });
             }
         }
     }
@@ -265,20 +277,85 @@ pub fn widen_supplies(
                         < wide / 2.0 + clearance + CORRIDOR_MARGIN_MM
             })
         };
+        // Within the spokes' reach of a pad, all round it, a supply is not
+        // tried. A net on a power path is tried there where it comes no
+        // closer to the pad (`nearer_pad`).
+        let by_pad = supply.power_path();
         let at_spokes = |wide: f64, layer: usize, start: core::Point, end: core::Point| {
             let reach = wide / 2.0 + clearance + SPOKE_MARGIN_MM;
             let bounds = core::geometry::Aabb {
                 minimum: [start[0].min(end[0]), start[1].min(end[1])],
                 maximum: [start[0].max(end[0]), start[1].max(end[1])],
             };
-            spoke_pads
-                .iter()
-                .any(|(pad_layer, pad_net, shape, spokes)| {
-                    *pad_layer == layer
-                        && *pad_net as usize != net
-                        && shape.aabb().inflated(spokes + reach).intersects(bounds)
-                        && shape.distance_to_segment(start, end) < spokes + reach
+            !by_pad
+                && spoke_pads.iter().any(|pad| {
+                    pad.layer == layer
+                        && pad.net as usize != net
+                        && pad
+                            .shape
+                            .aabb()
+                            .inflated(pad.reach + reach)
+                            .intersects(bounds)
+                        && pad.shape.distance_to_segment(start, end) < pad.reach + reach
                 })
+        };
+        // Whether a piece from `start` to `end` at `wide`, grown to `side`
+        // along `normal`, takes fill from a poured pad's spokes: its
+        // copper comes within their reach of the pad (the gap and the
+        // bridge width, the clearance and 0.1 mm) and closer to the pad
+        // than the net's routed track on the layer is anywhere
+        // (`routed_gaps`, per pad). The router laid that track where its
+        // guard left the spokes their fill, so a piece that grows away
+        // from the pad, its near edge where the track's was, leaves the
+        // fill between the pad and the track as it was.
+        let routed_gaps: std::cell::RefCell<HashMap<usize, f64>> = Default::default();
+        let routed_segments = &routes[net].segments;
+        let nearer_pad = |wide: f64,
+                          side: f64,
+                          normal: core::Point,
+                          layer: usize,
+                          start: core::Point,
+                          end: core::Point| {
+            let wide = wide + 2.0 * MARGIN_MM;
+            let by = side * (wide - class_width) / 2.0;
+            let moved = |point: core::Point| [point[0] + by * normal[0], point[1] + by * normal[1]];
+            let (placed_start, placed_end) = (moved(start), moved(end));
+            let keep = clearance + SPOKE_MARGIN_MM;
+            let bounds = core::geometry::Aabb {
+                minimum: [
+                    placed_start[0].min(placed_end[0]),
+                    placed_start[1].min(placed_end[1]),
+                ],
+                maximum: [
+                    placed_start[0].max(placed_end[0]),
+                    placed_start[1].max(placed_end[1]),
+                ],
+            };
+            spoke_pads.iter().enumerate().any(|(index, pad)| {
+                if pad.layer != layer
+                    || pad.net as usize == net
+                    || !pad
+                        .shape
+                        .aabb()
+                        .inflated(pad.reach + keep + wide / 2.0)
+                        .intersects(bounds)
+                {
+                    return false;
+                }
+                let gap = pad.shape.distance_to_segment(placed_start, placed_end) - wide / 2.0;
+                gap < pad.reach + keep
+                    && gap
+                        < *routed_gaps.borrow_mut().entry(index).or_insert_with(|| {
+                            routed_segments
+                                .iter()
+                                .filter(|routed| routed.layer == layer)
+                                .map(|routed| {
+                                    pad.shape.distance_to_segment(routed.start, routed.end)
+                                        - routed.width / 2.0
+                                })
+                                .fold(f64::INFINITY, f64::min)
+                        }) - 1.0e-6
+            })
         };
         let mut segments = Vec::with_capacity(routes[net].segments.len());
         let mut any = false;
@@ -318,26 +395,33 @@ pub fn widen_supplies(
                 let one_sided =
                     supply.power_path() && first.is_some() && admits(2.0 * least - class_width);
                 let piece_length = (length / count as f64).max(1.0e-12);
-                widened.length_mm += length / count as f64;
-                widened.kept_mm += if first.is_some() {
-                    0.0
-                } else {
-                    length / count as f64
-                };
-                any = true;
                 let along = [
                     (end[0] - start[0]) / piece_length,
                     (end[1] - start[1]) / piece_length,
                 ];
+                let normal = [along[1], -along[0]];
+                let mut steps = shifts(&steps[first.unwrap_or(steps.len())..], one_sided);
+                if by_pad {
+                    steps.retain(|&(wide, side)| {
+                        !nearer_pad(wide, side, normal, segment.layer, start, end)
+                    });
+                }
+                widened.length_mm += length / count as f64;
+                widened.kept_mm += if steps.is_empty() {
+                    length / count as f64
+                } else {
+                    0.0
+                };
+                any = true;
                 let piece = Piece {
                     net,
                     index: segments.len(),
                     origin,
                     width: segment.width,
-                    steps: shifts(&steps[first.unwrap_or(steps.len())..], one_sided),
+                    steps,
                     step: 0,
                     ends: [start, end],
-                    normal: [along[1], -along[0]],
+                    normal,
                     passage: pour_passage(
                         board,
                         net,
@@ -347,11 +431,13 @@ pub fn widen_supplies(
                     least,
                     length: length / count as f64,
                 };
+                // Checked with its margin, set to the width after; where
+                // its first step grows to one side, there.
+                let [start, end] = piece.placed();
                 segments.push(core::Segment {
                     layer: segment.layer,
                     start,
                     end,
-                    // Checked with its margin, set to the width after.
                     width: piece.checked_width(),
                 });
                 pieces.push(piece);
@@ -700,5 +786,38 @@ mod tests {
             seen,
             vec![(2.0, 4.0, 0.4), (4.0, 12.0, 0.2), (12.0, 18.0, 0.4)]
         );
+    }
+
+    #[test]
+    fn a_power_path_beside_a_poured_pad_grows_no_closer_to_it() {
+        // The same pour and pad, 0.6 mm from the track's edge. A net on a
+        // power path grows away from the pad where a centred piece would
+        // come closer to it (from x = 5 to 7: its near edge stays, the
+        // line moves to y = 5.11), and to both sides where it stays as
+        // far from the pad as the routed track is beside it.
+        let pour = r#"(zone (net "GND") (layer "F.Cu") (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10))))"#;
+        let pad = |y: f64| {
+            format!(
+                r#"(footprint "g{y}" (at 6 {y}) (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net "GND")))"#
+            )
+        };
+        let narrow = |segments: &[core::Segment]| -> Vec<(f64, f64)> {
+            segments
+                .iter()
+                .filter(|segment| segment.width < 0.3 && segment.start[0] != segment.end[0])
+                .map(|segment| (segment.start[0], segment.end[0]))
+                .collect()
+        };
+        let (segments, _) = widened_to(0.4, &format!("{}{pour}", pad(4.0)));
+        assert_eq!(narrow(&segments), vec![], "{segments:?}");
+        assert!(
+            segments.iter().any(|segment| segment.width > 0.3
+                && (segment.start, segment.end) == ([5.0, 5.11], [7.0, 5.11])),
+            "{segments:?}"
+        );
+        // A second pad as far on the other side: between the two the
+        // track keeps the class's width.
+        let (segments, _) = widened_to(0.4, &format!("{}{}{pour}", pad(4.0), pad(6.0)));
+        assert_eq!(narrow(&segments), vec![(5.0, 7.0)], "{segments:?}");
     }
 }
