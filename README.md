@@ -241,7 +241,10 @@ with; it is not a board a designer would sign off without review (see
   with both sides only where that does not complete (19 of the 22 end
   on one side, [docs/experiments/sides.md](docs/experiments/sides.md)). On the designer's own
   outline parts may find no place (the trial of 2026-12-09: one board
-  completed only on 1.87 times the designer's area). The place check says so in seconds and names an outline on
+  completed only on 1.87 times the designer's area; of 22 boards
+  imported on their designers' outlines 4 have parts without a place,
+  measured 2026-12-16,
+  [docs/experiments/outline-fit.md](docs/experiments/outline-fit.md)). The place check says so in seconds and names an outline on
   which every part found a place.
 - **Panels and repeated circuits.** A panel of copies of one circuit is
   placed copy by copy, and a file with several different boards needs to
