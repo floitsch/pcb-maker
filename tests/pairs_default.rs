@@ -102,10 +102,26 @@ fn a_default_route_couples_the_recognised_pairs_and_says_so_per_pair() {
         assert_eq!(entry["outcome"], "coupled", "{entry}");
         assert_eq!(entry["recognised_by"], "the nets' names", "{entry}");
         assert!(entry["coupled_share"].as_f64().unwrap() >= 0.5, "{entry}");
-        assert!(entry["track_skew_mm"].as_f64().unwrap() <= 3.8, "{entry}");
+        assert!(entry["track_skew_mm"].as_f64().unwrap() <= 1.1, "{entry}");
         assert!(entry["width_mm"].as_f64().unwrap() > 0.0, "{entry}");
         assert!(entry["gap_mm"].as_f64().unwrap() > 0.0, "{entry}");
     }
+    // Length matching without a rule: each pair is judged against its
+    // interface's skew, and the LVDS pair, routed 3.2 mm apart in length,
+    // has its shorter net lengthened by a tuning pattern KiCad accepts.
+    for entry in entries {
+        assert!(entry["skew_tolerance_mm"].as_f64().is_some(), "{entry}");
+        assert_eq!(entry["skew_within"], true, "{entry}");
+    }
+    let lvds = &entries[0];
+    assert_eq!(lvds["skew_tolerance_mm"], 0.15, "{lvds}");
+    assert!(
+        lvds["track_skew_before_mm"].as_f64().unwrap() > 0.15,
+        "{lvds}"
+    );
+    assert!(lvds["skew_meander_mm"].as_f64().unwrap() > 0.0, "{lvds}");
+    assert!(coupled_board.contains("(generated"), "no tuning pattern");
+    assert!(verdict.get("length_groups").is_none(), "{verdict}");
     let interfaces: Vec<&str> = entries
         .iter()
         .filter_map(|entry| entry["interface"].as_str())

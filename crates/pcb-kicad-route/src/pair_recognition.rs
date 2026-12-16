@@ -29,6 +29,57 @@ pub struct RecognisedPair {
     pub by: String,
 }
 
+/// The length difference within a pair that its interface tolerates, in
+/// millimetres, and where the figure is from; `None` where the interface
+/// runs too slowly for the skew to matter (CAN, RS-485: a bit is 100 ns
+/// and more, a millimetre is 7 ps).
+///
+/// The figures are the Toradex Layout Design Guide's "max intra-pair
+/// skew" per interface (at about 150 um/ps on FR-4). USB is USB 2.0
+/// unless the nets' names say SuperSpeed. A lane or a clock of unknown
+/// speed gets LVDS-class matching.
+pub fn skew_tolerance(pair: &RecognisedPair) -> Option<(f64, &'static str)> {
+    const GUIDE: &str = "Toradex Layout Design Guide, max intra-pair skew";
+    let upper = pair.positive.to_ascii_uppercase();
+    let super_speed = ["SSTX", "SSRX", "USBSS", "USB3", "SS_TX", "SS_RX"]
+        .iter()
+        .any(|word| upper.contains(word));
+    match pair.interface {
+        "CAN" | "RS-485" => None,
+        // DisplayPort's auxiliary channel runs at 1 Mbit/s.
+        "DisplayPort" if upper.contains("AUX") => None,
+        "USB" if super_speed => Some((
+            0.15,
+            "USB 3 SuperSpeed, 1 ps: Toradex Layout Design Guide, max intra-pair skew",
+        )),
+        "USB" => Some((
+            1.1,
+            "USB 2.0 high speed, 7.5 ps: Toradex Layout Design Guide, max intra-pair skew",
+        )),
+        "HDMI" => Some((
+            0.75,
+            "HDMI/DVI, 5 ps: Toradex Layout Design Guide, max intra-pair skew",
+        )),
+        "Ethernet" if upper.contains("SGMII") => Some((
+            0.15,
+            "SGMII taken as a gigabit serial lane, 1 ps: Toradex Layout Design Guide, max intra-pair skew",
+        )),
+        "Ethernet" => Some((
+            0.25,
+            "Ethernet MDI, 1.6 ps: Toradex Layout Design Guide, max intra-pair skew",
+        )),
+        "PCI Express" | "SATA" | "MIPI" | "LVDS" => Some((0.15, GUIDE)),
+        "DisplayPort" => Some((
+            0.15,
+            "DisplayPort taken as PCI Express and USB 3 (1 ps): Toradex Layout Design Guide, max intra-pair skew",
+        )),
+        _ => Some((
+            0.15,
+            "a lane or clock of unknown speed taken as a gigabit one (1 ps): Toradex Layout Design Guide, max intra-pair skew",
+        )),
+    }
+}
+
 /// The interface a name's words say (`base`: a net's or pin's name
 /// without its polarity), if any. The words are the name's runs of
 /// letters, in capitals.

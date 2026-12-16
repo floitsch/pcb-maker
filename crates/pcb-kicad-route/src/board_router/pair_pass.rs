@@ -59,9 +59,9 @@ pub struct KiCadPairPass {
 }
 
 /// One net's tracks: (layer, start, end, width).
-type Tracks = Vec<(String, [f64; 2], [f64; 2], f64)>;
+pub(super) type Tracks = Vec<(String, [f64; 2], [f64; 2], f64)>;
 
-fn tracks_of(pcb: &Expr, net: &str) -> Tracks {
+pub(super) fn tracks_of(pcb: &Expr, net: &str) -> Tracks {
     let point = |item: &Expr, head: &str| -> Option<[f64; 2]> {
         let form = item.child(head)?;
         Some([
@@ -92,7 +92,7 @@ fn tracks_of(pcb: &Expr, net: &str) -> Tracks {
     out
 }
 
-fn length(tracks: &Tracks) -> f64 {
+pub(super) fn length(tracks: &Tracks) -> f64 {
     tracks
         .iter()
         .map(|(_, a, b, _)| (b[0] - a[0]).hypot(b[1] - a[1]))
@@ -303,7 +303,7 @@ fn staged(
 
 /// The settings of a pass's route: the caller's, with the pairs named,
 /// the board's copper kept and nothing added to the project again.
-fn pass_config(
+pub(super) fn pass_config(
     config: &KiCadBoardRouterConfig,
     pairs: Vec<[String; 2]>,
     budget: f64,
@@ -371,7 +371,7 @@ fn summary(pairs: &[KiCadDiffPair], note: &str) -> String {
 /// Whether KiCad finds the route in `trial` no worse than the board had
 /// (`before`: its report): no more unconnected items and no more errors of
 /// any type. Returns the board written.
-fn no_worse(
+pub(super) fn no_worse(
     before: &Value,
     trial: &Path,
     board_id: &str,
@@ -412,7 +412,7 @@ fn no_worse(
 
 /// The board, its lock table and KiCad's reports of `trial` replace the
 /// routed ones; everything else in the directory stays.
-fn adopt(trial: &Path, directory: &Path, board_id: &str) -> Result<(), String> {
+pub(super) fn adopt(trial: &Path, directory: &Path, board_id: &str) -> Result<(), String> {
     for name in [
         format!("{board_id}.kicad_pcb"),
         format!("{board_id}.kicad_prl"),

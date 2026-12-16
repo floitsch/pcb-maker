@@ -826,6 +826,12 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
             Some(route_work),
         )
         .map_err(classify)?;
+        // The recognised pairs' skew against their interfaces'
+        // tolerances, a meander where KiCad finds the board no worse for
+        // it, and the matched groups' spread (docs/router.md, "Length
+        // matching by default").
+        pcb_kicad::match_lengths_after_route(output, board_id, &config, &mut result, 4)
+            .map_err(classify)?;
     }
     let pending = if result
         .route_reuse

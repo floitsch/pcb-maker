@@ -472,8 +472,8 @@ Entry point and cookbook: [../agents.md](../agents.md).
     route is routed again the short way, pushing the nets in its way
     aside, where that opens nothing (no hard bound: a placement that puts
     the net's pads further apart than the maximum leaves it over). The
-    verdict's `lengths` says per net what came of it. Only where the
-    project has such a rule; elsewhere nothing changes. With
+    verdict's `lengths` says per net what came of it. This runs only where the
+    project has such a rule (without one: the next entry). With
     `length_reroute` (off by default) a net still below its minimum after the meanders is routed
     again with room beside it for the bumps and meandered again, kept
     where it ends nearer the rule (docs/router.md, "Length minima: the placer's share and the reroute").
@@ -492,6 +492,31 @@ Entry point and cookbook: [../agents.md](../agents.md).
     that needs a layer the route keeps for a plane. The
     `length_out_of_range` action says what the meanders added, what is
     missing and which lever is left.
+  - **Length matching without a rule (nothing to set).** After the route
+    the tool compares each recognised differential pair's two track
+    lengths with what its interface tolerates (USB 2.0 1.1 mm, HDMI
+    0.75 mm, Ethernet 0.25 mm, USB 3 / PCI Express / SATA / MIPI / LVDS /
+    DisplayPort / a lane of unknown speed 0.15 mm; CAN and RS-485 have
+    none). Where a pair that runs side by side is over it, the shorter net
+    gets a small meander (a KiCad tuning pattern) and KiCad checks the
+    board; the meander is kept only where KiCad finds the board no worse
+    (no more unconnected items, no more errors). `verdict.diff_pairs.pairs[]`
+    says per pair `track_skew_mm`, `skew_tolerance_mm` with
+    `skew_tolerance_source`, `skew_within`, and where a meander was kept
+    `track_skew_before_mm` and `skew_meander_mm`; `skew_note` says why a
+    pair over its tolerance was not lengthened (routed single-ended, a
+    branch to a third part, no room). Groups of lines that an
+    interface wants matched (a MIPI or LVDS link's lanes against its
+    clock, HDMI lanes, an SD or eMMC bus, an RGMII direction) are
+    recognised by name and **reported, not lengthened**:
+    `verdict.length_groups` has the members' lengths, the `spread_mm` and
+    the interface's `tolerance_mm`. A group over it gets a next action
+    that spells out the `.kicad_dru` skew rule to add if your link runs
+    fast enough to need it; with the rule the tool meanders the group
+    (the entry above). I2C, SPI, UART, keyboard matrices and parallel
+    buses at MCU speeds are never matched: they do not need it. A custom
+    rule on a net decides for that net; `"length_matching": false` keeps
+    the report and adds no meander.
 
 ## Pre-routed nets: keep what is routed
 

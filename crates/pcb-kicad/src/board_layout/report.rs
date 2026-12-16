@@ -115,6 +115,9 @@ pub(super) fn finish_report(
     // the layout's budget still has.
     if prepublished_fill.is_none() {
         super::pair_pass::recover(ctx, ledger, &mut routed)?;
+        // Then the pairs' skew against their interfaces' tolerances
+        // and the matched groups' spread (`length_pass`).
+        super::length_pass::recover(ctx, ledger, &mut routed)?;
     }
     // Lines the race decided: the board kept (the layout's own or the
     // final ladder's, which had them from the router config) says why.

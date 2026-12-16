@@ -314,6 +314,12 @@ pub struct KiCadBoardRouterResult {
     /// length, target, bounds and meander; absent without such rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lengths: Vec<super::KiCadNetLength>,
+    /// The groups of lines whose interface needs them matched, recognised
+    /// by name, with their spread and the interface's tolerance
+    /// (`length_pass`; docs/router.md "Length matching by default"):
+    /// reported, not lengthened. Absent where the board has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub length_groups: Vec<super::KiCadLengthGroup>,
     /// The pin assignment chosen before routing, if pins were swappable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_swaps: Option<KiCadPinSwapResult>,
