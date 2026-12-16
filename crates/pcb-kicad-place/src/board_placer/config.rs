@@ -121,9 +121,13 @@ pub struct KiCadBoardPlacerConfig {
     /// obstacle at the placer's last level (KiCad's legality), only a
     /// preference at the others.
     pub silk_over_parts_error: Option<bool>,
-    /// Decoupling capacitors (small capacitors between a supply rail and
-    /// ground) are pulled to the supply pins of the ICs on their rail,
-    /// unless a constraint already names them.
+    /// Decoupling capacitors (capacitors between a supply rail and ground)
+    /// are pulled to the supply pins of the ICs on their rail, unless a
+    /// constraint already names them: one small capacitor to every IC of
+    /// the rail, a bulk one (4.7 uF and more) to an IC left without, the
+    /// others to whichever IC of the rail suits, and each turned with its
+    /// pad on the rail towards its pin (docs/placer.md, "Constraints and
+    /// automatic relations").
     pub auto_decoupling: bool,
     /// How close (body to pin) a decoupling capacitor below 4.7 uF is
     /// pulled to its IC's supply pin; `None` (the default): 1 mm with

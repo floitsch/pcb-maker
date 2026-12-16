@@ -83,6 +83,13 @@ fn finish(
             );
         }
     }
+    // A capacitor's pad on the rail towards the supply pin it is at.
+    if problem.constraints.automatic > 0 {
+        let turned = facing::face_pins(problem, poses);
+        if debug {
+            eprintln!("placer: {turned} two-pin parts turned to face the pin they are pulled to");
+        }
+    }
     phase_line(debug, "repair and align", repair_mark);
     if let Some(state) = &escape {
         eprintln!(

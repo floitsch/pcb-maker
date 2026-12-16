@@ -285,6 +285,92 @@ fn turn(problem: &Problem, poses: &mut [Pose]) -> usize {
     turned
 }
 
+/// A two-pin part the tool pulls to a pin by itself (the automatic
+/// relations: a decoupling capacitor at its supply pin, a switcher's
+/// inductor at the switch pin) should have its pin on that pin's net on
+/// the pin's side: the track between the two is then the short one and
+/// does not pass the part's other pad. Wirelength does not tell the two
+/// half turns apart on a rail with many pins. Each such part whose other
+/// pin lies nearer to the pin it ended at (the nearest of its relation's)
+/// by more than `TURNED_AWAY` makes a half turn about its body's centre
+/// where its angles allow one and it stays legal. Fixed parts and parts a
+/// row carries are left. Returns the number of parts turned.
+pub fn face_pins(problem: &Problem, poses: &mut [Pose]) -> usize {
+    use crate::constraints::{Anchor, Relation};
+    let constraints = &problem.constraints;
+    let own = constraints.relations.len() - constraints.automatic.min(constraints.relations.len());
+    let count = problem.components.len();
+    let gap = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let mut turned = 0;
+    for relation in &constraints.relations[own..] {
+        let Relation::NearAny { part, anchors, .. } = relation else {
+            continue;
+        };
+        let component = &problem.components[*part];
+        if component.fixed
+            || component.pins.len() != 2
+            || constraints
+                .followers
+                .iter()
+                .any(|follower| follower.part == *part || follower.leader == *part)
+        {
+            continue;
+        }
+        let pose = poses[*part];
+        let center = component.center(pose);
+        // The pin it ended at, and that pin's net.
+        let Some((at, net)) = anchors
+            .iter()
+            .filter_map(|anchor| {
+                let Anchor::Point(ic, offset) = anchor else {
+                    return None;
+                };
+                let other = &problem.components[*ic];
+                let pin = other.pins.iter().find(|pin| pin.offset == *offset)?;
+                Some((other.pin_position(pin, poses[*ic]), pin.net))
+            })
+            .min_by(|a, b| gap(a.0, center).total_cmp(&gap(b.0, center)))
+        else {
+            continue;
+        };
+        let (Some(toward), Some(away)) = (
+            component.pins.iter().find(|pin| pin.net == net),
+            component.pins.iter().find(|pin| pin.net != net),
+        ) else {
+            continue;
+        };
+        if gap(component.pin_position(away, pose), at) + TURNED_AWAY
+            >= gap(component.pin_position(toward, pose), at)
+        {
+            continue;
+        }
+        let half = crate::orient::angle_key(pose.angle + 180.0);
+        let Some(&angle) = component
+            .angle_options
+            .iter()
+            .find(|option| (crate::orient::angle_key(**option) - half).abs() < 1.0e-6)
+        else {
+            continue;
+        };
+        let position = crate::constraints::snap_position(
+            problem,
+            *part,
+            component.position_for_center(center, angle),
+            angle,
+        );
+        let turn = Pose { position, angle };
+        if crate::legal::is_legal(problem, poses, *part, turn, 0..count) {
+            poses[*part] = turn;
+            turned += 1;
+        }
+    }
+    turned
+}
+
+/// `face_pins`: how much nearer the wrong pin has to be (millimetres)
+/// before the part turns; a part lying across the pin's direction stays.
+const TURNED_AWAY: f64 = 0.2;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,5 +592,64 @@ mod tests {
         let faces = face(&problem, &mut poses);
         assert_eq!(faces, Faces { turned: 0, held: 1 });
         assert_eq!(poses[0].angle, 90.0);
+    }
+
+    #[test]
+    fn a_capacitor_pulled_to_a_pin_turns_its_pad_on_the_rail_to_it() {
+        // An IC at (20, 20) with its supply pin (net 0) on its left face
+        // and a capacitor to the left of it, its ground pad (net 1)
+        // towards the IC: a half turn. Lying across the pin's direction,
+        // already facing it, without the half turn among its angles, or as
+        // a user's relation it stays.
+        let board = |angle: f64| {
+            let ic = part([4.0, 4.0], &[([-1.8, 0.0], 0), ([1.8, 0.0], 1)], true);
+            let capacitor = part([1.0, 0.5], &[([-0.3, 0.0], 0), ([0.3, 0.0], 1)], false);
+            let poses = vec![
+                Pose {
+                    position: [20.0, 20.0],
+                    angle: 0.0,
+                },
+                Pose {
+                    position: [16.5, 20.0],
+                    angle,
+                },
+            ];
+            let mut problem = Problem {
+                outline: vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]],
+                components: vec![ic, capacitor],
+                net_weights: vec![1.0; 2],
+                poses: poses.clone(),
+                spacing: 0.2,
+                grid: 0.01,
+                edge_margin: 0.5,
+                min_spacing: 0.2,
+                constraints: Default::default(),
+                far_side_pads_only: false,
+                pieces: Vec::new(),
+                escape: None,
+                crossings: None,
+            };
+            problem.constraints.relations = vec![crate::constraints::Relation::NearAny {
+                part: 1,
+                anchors: vec![crate::constraints::Anchor::Point(0, [-1.8, 0.0])],
+                max: 2.5,
+            }];
+            problem.constraints.automatic = 1;
+            (problem, poses)
+        };
+        let (problem, mut poses) = board(0.0);
+        assert_eq!(face_pins(&problem, &mut poses), 1);
+        assert_eq!(poses[1].angle, 180.0);
+        assert_eq!(poses[1].position, [16.5, 20.0]);
+        assert_eq!(face_pins(&problem, &mut poses), 0);
+        let (problem, mut poses) = board(90.0);
+        assert_eq!(face_pins(&problem, &mut poses), 0);
+        let (mut problem, mut poses) = board(0.0);
+        problem.components[1].angle_options = vec![0.0, 90.0];
+        assert_eq!(face_pins(&problem, &mut poses), 0);
+        let (mut problem, mut poses) = board(0.0);
+        problem.constraints.automatic = 0;
+        assert_eq!(face_pins(&problem, &mut poses), 0);
+        assert_eq!(poses[1].angle, 0.0);
     }
 }

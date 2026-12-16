@@ -334,13 +334,40 @@ footprint's `attr`) while a fitted IC has a supply pin on the rail; such
 an IC is placed and routed like any other and is no row of the reports
 below.
 
-The capacitor may take any IC of its rail, so an IC can end without one
-(a trial board's ten +3V3 capacitors at two ICs, a regulator's pin 29 mm
-from the nearest). The placement reports it: `board-placer.json`'s
-`decoupling` lists each such capacitor with the candidate pin it ended
-nearest to, the pad-to-pad distance and the closest the two footprints
-allow (`decoupling_seats`), and the verdict's `decoupling_at_pins` gives
-the count and distances per IC and names the ICs left without.
+Which IC a capacitor goes to is dealt from the netlist (`deal`), per
+rail:
+
+- One capacitor below 4.7 uF goes to each IC with a supply pin on the
+  rail, at the IC's first pin on it, while capacitors are left: first a
+  capacitor drawn on the IC's own schematic sheet (the footprints'
+  `path`), then the others, each in the board's order.
+- A bulk capacitor goes to an IC the small ones did not reach.
+- The other capacitors of the rail may take the first supply pin of any
+  IC of the rail, as every capacitor did before 2026-12-16. A capacitor
+  at every further supply pin of an IC was tried with it and lost a
+  board's completion
+  ([decap-place.md](experiments/decap-place.md)).
+- A capacitor a `near` entry holds at an IC's body is that IC's one; any
+  other constraint on a capacitor takes it out of the dealing. A
+  capacitor that is not fitted is not dealt.
+
+A dealt capacitor has one relation to one pin, so the placer cannot
+gather all of a rail's capacitors at one IC. After the refinement a
+two-pin part with an automatic relation whose other pad lies nearer to
+the pin it ended at makes a half turn about its body's centre where that
+is legal (`facing::face_pins`): the capacitor's pad on the rail faces the
+supply pin, its ground pad the open side. A board whose rails each have
+one IC and on which no capacitor ends turned away is placed as before.
+
+The relations are soft (they cost wirelength where missed), so a
+capacitor can still end away from its pin, and a rail with fewer
+capacitors than ICs leaves ICs without. The placement reports it:
+`board-placer.json`'s `decoupling` lists each capacitor with the pin of
+its rail it ended nearest to (each IC's first), the pad-to-pad
+distance and the closest the two footprints allow (`decoupling_seats`),
+and the verdict's `decoupling_at_pins` gives the count and distances per
+IC and names the ICs no capacitor ended nearest to
+([decap-place.md](experiments/decap-place.md)).
 
 ### Decoupling at the pins
 
@@ -1449,6 +1476,13 @@ Decoupling:
   The trial's 27 % against the designer's 82 % on aioc was the score not
   reading values from a KiCad 6 board: both are 27 %
   ([decap-pins.md](experiments/decap-pins.md)).
+- A capacitor at every further supply pin of an IC, on top of one at
+  every IC (2026-12-16): the small capacitors of a rail dealt in rounds
+  over the ICs and their groups of supply pins. DSP-ADAU1452 went from
+  complete to 4 and 5 unconnected items at its DSP (with and without the
+  half turn) and was complete with one capacitor per IC; the one per IC
+  and the half turn were kept
+  ([decap-place.md](experiments/decap-place.md)).
 
 Race and measurement:
 

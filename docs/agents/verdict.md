@@ -52,9 +52,10 @@ written, which capacitor and pin the farthest is (`farthest`,
 `farthest_pin`), and `closest_possible_mm`, the closest the two footprints
 allow on one side (a ball inside a grid array is millimetres from its
 package's edge). `capacitors` 0 names an IC with a supply pin on such a
-rail that no capacitor ended nearest to: the tool pulls a capacitor to
-whichever IC of its rail suits, so an IC can be left without; a `near`
-entry for one capacitor at that pin is the cure. It is a measurement, not
+rail that no capacitor ended nearest to: the tool pulls one small
+capacitor of the rail to every IC on it, so this is a rail with fewer
+capacitors than ICs or a capacitor that found no room at its IC; a `near`
+entry for one capacitor at that pin holds it there. It is a measurement, not
 a constraint: nothing in it makes a run incomplete. Capacitors a `near`
 entry names are not in it; they are in `constraints`. `board-placer.json`'s
 `decoupling` has every capacitor with its candidate pins
