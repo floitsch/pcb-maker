@@ -17,6 +17,7 @@ mod geometry;
 mod kept;
 mod ladder;
 mod layer_preference;
+mod length_pass;
 mod lengths;
 mod lower;
 mod meander;
@@ -51,6 +52,10 @@ pub(crate) use self::diff_pairs::{isolated_pair_plan_failure, plan_pairs};
 pub(crate) use self::kept::{count_tracks, keep_existing_copper, strip_tracks};
 pub use self::layer_preference::admit_length_rule_layers;
 pub(crate) use self::layer_preference::core_layer_preferences;
+pub use self::length_pass::{
+    KiCadLengthGroup, KiCadLengthGroupMember, KiCadLengthPass, length_groups,
+    match_lengths_after_route,
+};
 pub use self::lengths::{finish_lengths, match_lengths, with_lengths, write_length_patterns};
 pub use self::meander::copper_heights;
 pub use self::native_kept::KiCadInputConnectivity;

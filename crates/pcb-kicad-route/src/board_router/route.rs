@@ -1332,6 +1332,7 @@ pub fn finish_routed_board(
         },
         diff_pairs: None,
         lengths: Vec::new(),
+        length_groups: Vec::new(),
         warnings: input_warnings(pcb),
         pour_quality: Vec::new(),
         pour_loss: None,

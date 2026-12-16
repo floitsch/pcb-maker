@@ -1825,6 +1825,9 @@ pub struct KiCadRunFacts {
     pub diff_pair_why: BTreeMap<String, usize>,
     /// The length and skew rules' nets after the route (`KiCadNetLength`).
     pub lengths: Vec<crate::KiCadNetLength>,
+    /// The groups of lines whose interface needs them matched
+    /// (`KiCadLengthGroup`).
+    pub length_groups: Vec<crate::KiCadLengthGroup>,
     /// The classes whose nets the narrow-signal step routed below the
     /// class's width (`KiCadRulesSummary::narrowed`).
     pub narrowed: Vec<crate::board_router::KiCadNarrowedClass>,
@@ -3011,6 +3014,7 @@ impl KiCadRunFacts {
             diff_pairs: None,
             diff_pair_why: BTreeMap::new(),
             lengths: Vec::new(),
+            length_groups: Vec::new(),
             narrowed: Vec::new(),
             class_layers: Vec::new(),
             class_track_widths: Vec::new(),
@@ -3385,6 +3389,15 @@ pub struct KiCadVerdict {
     /// `note` why. Absent where the project has no such rule.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lengths: Vec<crate::KiCadNetLength>,
+    /// The groups of lines whose interface needs them matched, recognised
+    /// by name (a MIPI or LVDS link's lanes and clock, an HDMI link's
+    /// lanes, an SD or eMMC bus, an RGMII direction): `interface`, `name`,
+    /// `members` (`nets`, `length_mm`), `target_mm` (the longest),
+    /// `spread_mm`, `tolerance_mm` with its `tolerance_source`, `within`,
+    /// `routed` and `matched` ("reported": the tool does not lengthen
+    /// groups without a rule). Absent where the board has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub length_groups: Vec<crate::KiCadLengthGroup>,
     /// The net classes whose nets the narrow-signal step routed below the
     /// class's width (`class`, `class_width_mm`, `routed_width_mm`,
     /// `nets`): KiCad's DRC does not check a class's width, so a
@@ -4069,6 +4082,7 @@ fn next_actions(
     }
     actions.extend(first_route_pairs_action(facts));
     actions.extend(fallback_pair_length_action(facts));
+    actions.extend(length_match_actions(facts));
     if let Some(advice) = &facts.prepared_row_escape_advice {
         let pads = advice
             .escapes
@@ -5537,6 +5551,63 @@ fn pairs_line(facts: &KiCadRunFacts, already: &[String]) -> Option<String> {
         facts.pairs_by_name[0],
         if count > 1 { ", ..." } else { "" }
     ))
+}
+
+/// What the default length matching could not meet (`length_pass`): the
+/// pairs that run side by side and are over their interface's skew, and
+/// the groups over their interface's spread, each with the rule that
+/// makes the tool match them.
+fn length_match_actions(facts: &KiCadRunFacts) -> Vec<String> {
+    let mut actions = Vec::new();
+    let over: Vec<&crate::KiCadDiffPair> = facts
+        .diff_pairs
+        .iter()
+        .flat_map(|pairs| &pairs.pairs)
+        .filter(|pair| pair.skew_within == Some(false) && pair.outcome != "single-ended")
+        .collect();
+    if let Some(first) = over.first() {
+        actions.push(format!(
+            "{} differential pair{} run side by side with the two track lengths further apart than the interface tolerates, and no meander that keeps the clearances and KiCad's check brought {} within it: {} and {} ({}) are {:.2} mm apart, the tolerance is {} mm ({}); verdict.diff_pairs.pairs[].skew_note has each one's reason. Give the shorter net room (move the parts beside its lead, or loosen the row it runs in) and route again, or state the limit of your electrical brief as a .kicad_dru skew rule on the two nets",
+            over.len(),
+            if over.len() == 1 { "" } else { "s" },
+            if over.len() == 1 { "it" } else { "them" },
+            first.positive,
+            first.negative,
+            first.interface,
+            first.track_skew_mm.unwrap_or(0.0),
+            first.skew_tolerance_mm.unwrap_or(0.0),
+            first.skew_note,
+        ));
+    }
+    let wide: Vec<&crate::KiCadLengthGroup> = facts
+        .length_groups
+        .iter()
+        .filter(|group| !group.within && group.routed)
+        .collect();
+    if let Some(first) = wide.first() {
+        let nets: Vec<String> = first
+            .members
+            .iter()
+            .flat_map(|member| &member.nets)
+            .map(|net| format!("A.NetName == '{net}'"))
+            .collect();
+        actions.push(format!(
+            "{} group{} of lines that the interface wants matched {} further apart in length than it tolerates: {} {} has {:.2} mm between its longest ({:.2} mm) and shortest line, the tolerance is {} mm ({}); verdict.length_groups has each line. The tool reports groups and does not lengthen them (the names say the interface, not the speed it runs at). If the link runs fast enough to need it, add a rule to the project's .kicad_dru and route again; the tool then meanders the shorter lines (verdict.lengths): (rule \"{} match\" (condition \"{}\") (constraint skew (max {}mm)))",
+            wide.len(),
+            if wide.len() == 1 { "" } else { "s" },
+            if wide.len() == 1 { "is" } else { "are" },
+            first.interface,
+            first.name,
+            first.spread_mm,
+            first.target_mm,
+            first.tolerance_mm,
+            first.tolerance_source,
+            first.name.trim_start_matches('/'),
+            nets.join(" || "),
+            first.tolerance_mm,
+        ));
+    }
+    actions
 }
 
 fn fallback_pair_length_action(facts: &KiCadRunFacts) -> Option<String> {
@@ -7103,6 +7174,7 @@ pub(crate) fn judge_at(
         held_pad_shorts,
         diff_pairs: facts.diff_pairs.clone(),
         lengths: facts.lengths.clone(),
+        length_groups: facts.length_groups.clone(),
         narrowed_classes: facts.narrowed.clone(),
         class_layers: facts.class_layers.clone(),
         class_track_widths: facts.class_track_widths.clone(),
@@ -7291,6 +7363,7 @@ pub fn route_facts(
         .map(|name| name.to_string())
         .collect();
     facts.lengths = result.lengths.clone();
+    facts.length_groups = result.length_groups.clone();
     facts.narrowed = result.rules.narrowed.clone();
     facts.pin_lines = result.pin_lines.clone();
     facts.pin_rows_missed = result.pin_rows_missed.clone();
