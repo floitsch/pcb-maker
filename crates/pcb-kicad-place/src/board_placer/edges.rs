@@ -10,7 +10,8 @@ use pcb_placer as core;
 /// `output`.
 /// Parts on `"edge": "any"` settle first without that constraint (in a
 /// placement thrown away); each then keeps to the board edge nearest to
-/// where it settled, the one along its long side on a near tie. Rewrites
+/// where it settled, the one along its long side on a near tie, and not
+/// an edge a part too long to share it lies along (`open_edges`). Rewrites
 /// the constraints and returns the choices.
 pub(super) fn choose_any_edges(
     source_directory: &Path,
@@ -83,12 +84,69 @@ pub(super) fn choose_any_edges(
                 .iter()
                 .find(|footprint| footprint.reference == entry.part)
                 .ok_or_else(|| format!("constraint names unknown part {:?}", entry.part))?;
-            let name = nearest_edge(placed.body_center, placed.body_half, bounds, &sides, 1.0);
+            let others = trial.footprints.iter().filter(|other| {
+                other.reference != placed.reference && !trial.unplaced.contains(&other.reference)
+            });
+            let open = if sides.is_empty() {
+                open_edges(
+                    placed.body_half,
+                    others.map(|other| (other.body_center, other.body_half)),
+                    bounds,
+                )
+            } else {
+                [true; 4]
+            };
+            let name = nearest_open_edge(
+                placed.body_center,
+                placed.body_half,
+                bounds,
+                &sides,
+                1.0,
+                open,
+            );
             entry.edge = name.to_string();
             chosen.insert(entry.part.clone(), name.to_string());
         }
     }
     Ok(chosen)
+}
+
+/// The edges (left, top, right, bottom) of a rectangular board (its box
+/// `bounds`) where a part with the half sizes `part_half` can lie, by the
+/// bodies `others` (centre, half sizes) of the placement without its
+/// entry: not an edge along which another part lies that is too long to
+/// share it (its length along the edge and the part's smaller side
+/// together exceed the edge: a pin header as long as the board along a
+/// long edge leaves a connector the short edges). Where no edge is left,
+/// all four.
+fn open_edges(
+    part_half: [f64; 2],
+    others: impl Iterator<Item = ([f64; 2], [f64; 2])>,
+    bounds: [f64; 4],
+) -> [bool; 4] {
+    let least = part_half[0].min(part_half[1]) * 2.0;
+    let mut open = [true; 4];
+    for (center, half) in others {
+        // The gap from the body to each edge, and its length along it.
+        let gaps = [
+            center[0] - half[0] - bounds[0],
+            center[1] - half[1] - bounds[1],
+            bounds[2] - center[0] - half[0],
+            bounds[3] - center[1] - half[1],
+        ];
+        for (slot, gap) in gaps.into_iter().enumerate() {
+            let axis = (slot + 1) % 2;
+            let edge = bounds[axis + 2] - bounds[axis];
+            if gap < least && 2.0 * half[axis] + least > edge + 1.0e-6 {
+                open[slot] = false;
+            }
+        }
+    }
+    if open.iter().any(|open| *open) {
+        open
+    } else {
+        [true; 4]
+    }
 }
 
 /// The edge of a board with the bounding box `bounds` (and, on a polygon,
@@ -102,6 +160,25 @@ pub fn nearest_edge(
     bounds: [f64; 4],
     sides: &[(core::constraints::Edge, [[f64; 2]; 2])],
     long_side_bonus: f64,
+) -> &'static str {
+    nearest_open_edge(
+        [x, y],
+        [half_x, half_y],
+        bounds,
+        sides,
+        long_side_bonus,
+        [true; 4],
+    )
+}
+
+/// `nearest_edge` among the edges `open` (left, top, right, bottom).
+fn nearest_open_edge(
+    [x, y]: [f64; 2],
+    [half_x, half_y]: [f64; 2],
+    bounds: [f64; 4],
+    sides: &[(core::constraints::Edge, [[f64; 2]; 2])],
+    long_side_bonus: f64,
+    open: [bool; 4],
 ) -> &'static str {
     let along_x = half_x >= half_y;
     let box_distances = [
@@ -130,7 +207,52 @@ pub fn nearest_edge(
     };
     edges
         .iter()
+        .zip(open)
+        .filter_map(|(edge, open)| open.then_some(edge))
         .min_by(|a, b| cost(a).total_cmp(&cost(b)))
         .expect("four edges")
         .0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edge_a_part_as_long_as_the_board_lies_along_is_not_chosen() {
+        // A board of 62 x 22 mm with a header of 61.97 x 3.54 mm along the
+        // top and one along the bottom; a connector of 10 x 6 mm settled
+        // nearest to the top edge.
+        let bounds = [0.0, 0.0, 62.0, 22.0];
+        let headers = [
+            ([31.0, 1.5], [30.985, 1.77]),
+            ([31.0, 20.5], [30.985, 1.77]),
+        ];
+        let connector = ([40.0, 7.0], [5.0, 3.0]);
+        let open = open_edges(connector.1, headers.into_iter(), bounds);
+        assert_eq!(open, [true, false, true, false]);
+        assert_eq!(
+            nearest_edge(connector.0, connector.1, bounds, &[], 1.0),
+            "top"
+        );
+        assert_eq!(
+            nearest_open_edge(connector.0, connector.1, bounds, &[], 1.0, open),
+            "right"
+        );
+        // A shorter part at the top edge leaves the connector room beside
+        // it, a long one in the middle of the board is not at an edge.
+        let short = [([20.0, 1.5], [20.0, 1.77]), ([31.0, 11.0], [30.985, 1.77])];
+        assert_eq!(
+            open_edges(connector.1, short.into_iter(), bounds),
+            [true; 4]
+        );
+        // Long parts along every edge: all four stay, as without the rule.
+        let ring = [
+            ([31.0, 1.5], [30.985, 1.77]),
+            ([31.0, 20.5], [30.985, 1.77]),
+            ([1.5, 11.0], [1.77, 10.9]),
+            ([60.5, 11.0], [1.77, 10.9]),
+        ];
+        assert_eq!(open_edges(connector.1, ring.into_iter(), bounds), [true; 4]);
+    }
 }
