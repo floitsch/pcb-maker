@@ -1651,3 +1651,125 @@ fn a_part_near_another_follows_it_through_the_legaliser() {
         on[4]
     );
 }
+
+#[test]
+fn a_body_no_edge_holds_passes_the_edge_as_far_as_its_copper_allows() {
+    use pcb_placer::constraints::Edge;
+    // A pin header 61.97 x 3.54 mm (its courtyard) on a board 62 mm long,
+    // its pads 0.92 mm inside the courtyard, and another part's edge entry
+    // (a board with constraints). At the level that counts the copper the
+    // courtyard may pass the edge by what the pads keep of the margin
+    // (0.92 - 0.5 = 0.42 mm), at KiCad's legality by what they keep of the
+    // copper-to-edge clearance, and by a courtyard's margin (0.5 mm) at
+    // most.
+    let part = |name: &str, size: [f64; 2], inset: f64| Component {
+        name: name.into(),
+        body_center: [0.0, 0.0],
+        body_size: size,
+        round: false,
+        halo: 0.0,
+        pins: vec![Pin {
+            offset: [0.0, 0.0],
+            net: 0,
+        }],
+        side: Side::Front,
+        fixed: false,
+        angle_options: vec![0.0],
+        far_side: Vec::new(),
+        far_copper: Vec::new(),
+        far_open: Default::default(),
+        far_courtyard: Vec::new(),
+        hollow: Vec::new(),
+        tight: None,
+        edge_inset: inset,
+        courtyards: Vec::new(),
+        holes_inside: false,
+        pads: vec![[
+            -size[0] / 2.0 + inset,
+            -size[1] / 2.0 + inset,
+            size[0] / 2.0 - inset,
+            size[1] / 2.0 - inset,
+        ]],
+        copper_only: false,
+        cutout_outline: Vec::new(),
+        tight_hollow: Vec::new(),
+        hole_rings: Vec::new(),
+        copper_graphics: Vec::new(),
+        unassigned_copper_graphics: Vec::new(),
+        courtless: Vec::new(),
+        slots: Vec::new(),
+    };
+    let mut problem = Problem {
+        outline: vec![[0.0, 0.0], [62.0, 0.0], [62.0, 22.0], [0.0, 22.0]],
+        components: vec![
+            part("J2", [61.97, 3.54], 0.92),
+            part("C1", [8.0, 8.0], 3.0),
+            part("J1", [4.0, 4.0], 0.0),
+        ],
+        net_weights: vec![1.0],
+        poses: vec![
+            Pose {
+                position: [31.0, 5.0],
+                angle: 0.0,
+            },
+            Pose {
+                position: [31.0, 12.0],
+                angle: 0.0,
+            },
+            Pose {
+                position: [31.0, 20.0],
+                angle: 0.0,
+            },
+        ],
+        spacing: 0.0,
+        grid: 0.0,
+        edge_margin: 0.5,
+        min_spacing: 0.2,
+        far_side_pads_only: false,
+        escape: None,
+        crossings: None,
+        pieces: Vec::new(),
+        constraints: Default::default(),
+    };
+    problem.constraints.edges.push((2, Edge::Bottom, 1.0));
+    problem.constraints.copper_edge = 0.3;
+    // `over`: how far the body's top side lies beyond the top edge.
+    let legal = |problem: &Problem, index: usize, over: f64| {
+        let pose = Pose {
+            position: [31.0, problem.components[index].body_size[1] / 2.0 - over],
+            angle: 0.0,
+        };
+        let mut poses = problem.poses.clone();
+        poses[index] = pose;
+        pcb_placer::legal::is_legal(problem, &poses, index, pose, std::iter::empty())
+    };
+    assert!(legal(&problem, 0, 0.40));
+    assert!(!legal(&problem, 0, 0.44));
+    // The capacitor's pads lie 3 mm inside its body: a courtyard's margin.
+    assert!(legal(&problem, 1, 0.48));
+    assert!(!legal(&problem, 1, 0.52));
+    // The part an edge entry holds keeps the edge as before.
+    let held = |y: f64| {
+        let pose = Pose {
+            position: [31.0, y],
+            angle: 0.0,
+        };
+        let mut poses = problem.poses.clone();
+        poses[2] = pose;
+        pcb_placer::legal::is_legal(&problem, &poses, 2, pose, std::iter::empty())
+    };
+    assert!(held(19.4));
+    assert!(!held(20.1));
+    // KiCad's legality: the pads keep the copper-to-edge clearance.
+    let mut kicad = problem.clone();
+    kicad.constraints.pad_clearance = true;
+    kicad.constraints.courtyard_spacing = true;
+    assert!(legal(&kicad, 0, 0.48));
+    assert!(!legal(&kicad, 0, 0.52));
+    // A level that does not count the copper keeps the body on the board.
+    let mut plain = problem.clone();
+    for component in &mut plain.components {
+        component.edge_inset = 0.0;
+    }
+    assert!(!legal(&plain, 0, 0.05));
+}

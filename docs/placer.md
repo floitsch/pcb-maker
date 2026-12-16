@@ -523,16 +523,29 @@ A level is skipped where no placement can seat every part at it: the
 bodies with its spacing need more area than a side has (`overfull`), or
 one part fits the outline's box at no angle it may take with the margin
 it keeps from the edge at that level (`misfit`: the edge margin, less
-its copper's inset from the level on that lets bodies near the edge,
-none at KiCad's legality). A header as long as the board (UPduino's two
+its copper's inset from the level on that lets bodies near the edge).
+A header as long as the board (UPduino's two
 rows of 24 pins, 62.0 mm on 62.0 mm, their copper 0.9 mm inside the
 courtyard) fits from the inset level on; before, the levels ahead of it
 annealed and legalised in vain, and the placement kept was the fifth
 level's, two short of it. The test is of the outline's box, a necessary
-condition: on UPduino's outline with its rounded corners the headers
-still have no place
-([experiments/designer-area.md](experiments/designer-area.md)). The
+condition. The
 skeleton's first level is found the same way (`first_fitting_level`).
+
+**Bodies over the edge.** From the inset level on, the body of a part
+that no `edge` entry holds may pass the board edge as far as its copper
+keeps the level's margin from it (the copper-to-edge clearance at
+KiCad's legality), and by 0.5 mm at most (`COURTYARD_MARGIN`, the most
+a courtyard keeps around a part in KiCad's libraries): what lies beyond
+the edge is then room the courtyard keeps for a neighbour, not the
+part. KiCad checks copper against the edge, not courtyards. A pin
+header whose courtyard is as long as the board, on an outline with
+rounded corners, is seated that way (UPduino's two headers,
+[experiments/outline-fit.md](experiments/outline-fit.md)); a part whose
+pads reach its courtyard's side keeps the margin as before. On a board
+without any placement constraint the body may pass the edge by all of
+its copper's inset, as it did (not at KiCad's legality). A part an
+`edge` entry holds follows that entry (`flush`, `overhang`).
 
 **At each level**, a fresh anneal runs from the global placement's poses
 (`anneal::anneal`), pair rows turn to face their pairs
@@ -613,7 +626,8 @@ The levels before the last keep bodies a full spacing apart, which is
 stricter than KiCad. At the last level the KiCad layer turns on KiCad's
 own legality (`Config::kicad_last_level`, `Constraints::pad_clearance`):
 courtyards may touch where the pads keep the copper clearance pad to pad,
-an unheld part's pads keep the edge margin, marks the project does not
+an unheld part's pads keep the copper-to-edge clearance (its body may
+pass the edge, "Bodies over the edge" above), marks the project does not
 rate an error over a part are no obstacle, and a lead through the board
 keeps the copper clearance from the far side's pads. This is how
 designers pack a crowded side; the stricter model called most designers'

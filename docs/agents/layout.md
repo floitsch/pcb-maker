@@ -97,6 +97,11 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
   records its `at` coordinates, mounting `side`, and UUID when available.
   `placement.html` animates the placement or shows the selected layout
   poses when the layout changed them.
+- **At the edge of a given outline.** A part no `edge` entry holds may
+  lie with its courtyard up to 0.5 mm past the board edge where its pads
+  keep the copper-to-edge clearance (a pin header as long as the board).
+  `"edge": "any"` skips an edge a longer part needs or mounting holes
+  block ([constraints.md](../constraints.md), `edge`).
 - **Iterate quickly.** Work in three steps:
   1. Check the constraints alone, without routing:
      `pcb-maker place-kicad-board <dir> <id> <out> <dir>/layout.json`

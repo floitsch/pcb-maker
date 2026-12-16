@@ -431,6 +431,15 @@ fn on_board(problem: &Problem, index: usize, pose: Pose, board: Option<&Outline>
         let margin = problem.components[index].edge_margin(problem.edge_margin);
         return inside_outline(problem, bare(problem, index, pose, margin), board);
     }
+    if !held {
+        // No edge holds the part: its body may pass the edge by what its
+        // copper lies inside it beyond the margin, a courtyard's margin
+        // at most (a header along the edge of a board as long as it is).
+        let margin = problem.components[index].free_edge_margin(problem.edge_margin);
+        if margin < 0.0 {
+            return inside_outline(problem, bare(problem, index, pose, margin), board);
+        }
+    }
     let inner = constraints::inner_box(problem, index, pose).unwrap_or_else(|| {
         let (center, half) = (
             problem.components[index].center(pose),
@@ -475,15 +484,22 @@ fn on_board(problem: &Problem, index: usize, pose: Pose, board: Option<&Outline>
 /// least inset, nor the level's margin for routing).
 fn pads_keep_edge(problem: &Problem, index: usize, pose: Pose, board: Option<&Outline>) -> bool {
     let component = &problem.components[index];
-    if !inside_outline(problem, bare(problem, index, pose, 0.0), board) {
+    // KiCad checks the copper against the project's copper-to-edge
+    // clearance (the level's edge margin where that is less), and no
+    // courtyard against the edge: the body may pass it as far as the
+    // copper inside it keeps that clearance (`free_edge_margin`).
+    let reach = problem.edge_margin.min(problem.constraints.copper_edge);
+    let over = if problem.constraints.is_empty() {
+        0.0
+    } else {
+        component.free_edge_margin(reach).min(0.0)
+    };
+    if !inside_outline(problem, bare(problem, index, pose, over), board) {
         return false;
     }
     // Pads near no side of the body cannot be nearer the edge than the
-    // body's own margin allows. KiCad checks the copper against the
-    // project's copper-to-edge clearance (the level's edge margin where
-    // that is less).
+    // body's own margin allows.
     let body = bare(problem, index, pose, 0.0);
-    let reach = problem.edge_margin.min(problem.constraints.copper_edge);
     if inside_outline(problem, body.grown(reach), board) {
         return true;
     }

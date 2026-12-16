@@ -365,23 +365,32 @@ fn misfit(problem: &Problem) -> bool {
             {
                 return false;
             }
-            // As `legal::on_board` asks of a part no edge holds: at KiCad's
-            // legality the body inside the outline; else the margin less
-            // the copper's inset, which may be negative (the body that far
-            // over the edge) only at an odd angle or on a board without
-            // constraints, and is no less than a touch otherwise.
+            // As `legal::on_board` asks of a part no edge holds: the margin
+            // less the copper's inset, which may be negative (the body that
+            // far over the edge): by a courtyard's margin at most on a
+            // board with constraints (`Component::free_edge_margin`; at
+            // KiCad's legality against the copper-to-edge clearance), by
+            // all of it at an odd angle or on a board without constraints
+            // (there the body inside the outline at KiCad's legality).
             let inset = component.edge_margin(problem.edge_margin);
             let body = component.body_size;
             !component.angle_options.is_empty()
                 && !component.angle_options.iter().any(|angle| {
                     let turns = angle.rem_euclid(360.0) / 90.0;
                     let odd = (turns - turns.round()).abs() > 1.0e-6;
-                    let margin = if problem.constraints.pad_clearance {
-                        0.0
-                    } else if odd || problem.constraints.is_empty() {
+                    let margin = if problem.constraints.is_empty() {
+                        if problem.constraints.pad_clearance {
+                            0.0
+                        } else {
+                            inset
+                        }
+                    } else if problem.constraints.pad_clearance {
+                        let reach = problem.edge_margin.min(problem.constraints.copper_edge);
+                        component.free_edge_margin(reach).min(0.0)
+                    } else if odd {
                         inset
                     } else {
-                        inset.max(0.0)
+                        component.free_edge_margin(problem.edge_margin)
                     };
                     let extent = if odd {
                         // Any angle: no less than the smaller side either way.
