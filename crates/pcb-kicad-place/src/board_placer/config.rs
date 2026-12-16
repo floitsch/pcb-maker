@@ -247,8 +247,11 @@ pub struct KiCadBoardPlacerConfig {
     /// `join_pins` 8, `plain_share` 0, `min_work_seconds` 500.
     #[serde(default = "default_skeleton_race")]
     pub skeleton_race: Option<KiCadSkeletonRace>,
-    /// Differential pairs' series parts as rows of two (unset: where the
-    /// router's `diff_pairs` is on; docs/placer.md, "Pair chains", "Pair rows"): two free parts
+    /// Differential pairs' series parts as rows of two (unset, in a layout:
+    /// the pairs the tool recognises, the ones the router couples by
+    /// default, and every pair KiCad's name rule pairs where the router's
+    /// `diff_pairs` is on; true: every such pair; false: none;
+    /// docs/placer.md, "Pair chains", "Pair rows"): two free parts
     /// of one footprint with two pads each on the two lines of a pair
     /// between two stages of its chain (`TX_P` and `TX_N` and the nets
     /// behind the parts: a pair's AC-coupling capacitors or series
@@ -558,8 +561,10 @@ impl KiCadBoardPlacerConfig {
     }
 
     /// Whether the series parts of a pair's two lines are placed as rows
-    /// (`pair_rows`): the setting; unset, off here (the layout and the
-    /// place check resolve it with the router's pairs, `pair_rows_with`).
+    /// (`pair_rows`), every chain's: the setting; unset, off here (the
+    /// layout and the place check resolve it with the router's pairs,
+    /// `pair_rows_with`, and ask for the recognised pairs' rows with
+    /// `pair_rows_recognised`).
     pub fn pair_rows_on(&self) -> bool {
         self.pair_rows.unwrap_or(false)
     }
@@ -568,9 +573,10 @@ impl KiCadBoardPlacerConfig {
     /// (`pairs_planned`: its `diff_pairs`): the setting where it is given,
     /// else with the pairs. A row is there for the router's coupling: with
     /// requested pairs it took eis from 4, 0 and 0 of 12 pairs coupled to
-    /// 10, 6 and 5; without them it only moves the board (the sweep
-    /// subset lost two strict passes on one board to it).
-    /// docs/experiments/pair-placement.md.
+    /// 10, 6 and 5 (docs/experiments/pair-placement.md). Where the router
+    /// leaves the pairs to its default the layout rows the recognised
+    /// pairs' parts instead (`pair_rows_recognised`,
+    /// docs/experiments/pair-rows.md).
     pub fn pair_rows_with(&self, pairs_planned: bool) -> bool {
         self.pair_rows.unwrap_or(pairs_planned)
     }

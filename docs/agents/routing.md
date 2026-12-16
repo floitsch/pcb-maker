@@ -346,9 +346,14 @@ Entry point and cookbook: [../agents.md](../agents.md).
     same number), `width_mm`, `gap_mm` with their `source`, and `why`
     where the coupled route was not taken (`default` is `recognised`
     then). The commonest reason is the placement: a pair couples between
-    two parts whose pads of the pair lie side by side, so keep a pair's
-    series resistors or capacitors side by side (a row of the two in
-    constraints.json) and near one end.
+    two parts whose pads of the pair lie side by side. A layout therefore
+    places a recognised pair's two series resistors or capacitors side by
+    side by itself (`constraints[]` lists each as `pair_row`; two free
+    parts of one footprint that no constraint of yours names); for the
+    others give a row of the two in constraints.json, and keep them near
+    one end. The board is routed a second time with the pairs only where
+    that can gain (no unconnected item on it, and a pair whose coupled
+    run does not fail at its own pads); else the line says why not.
     **Width and gap** are the project's: a custom rule's, else the net
     class's differential pair width and gap, else the net's track width
     and clearance. The impedance is not controlled (`diff_pairs.impedance`
@@ -393,8 +398,9 @@ Entry point and cookbook: [../agents.md](../agents.md).
     of the two (`{"parts": ["C150", "C151"], "pitch_mm":
     1.0, "axis": "y"}`, a pitch no shorter than the parts along the axis)
     keeps them side by side. The placer makes those rows itself
-    (`pair_rows`: on with `diff_pairs`, off without; layout.json
-    `{"placer": {"pair_rows": true}}` or `false` sets it): two free parts of one footprint with two pads
+    (`pair_rows`: by default for the pairs the tool recognises, for every
+    pair KiCad's name rule pairs with `diff_pairs` on; layout.json
+    `{"placer": {"pair_rows": true}}` or `false` sets it for all): two free parts of one footprint with two pads
     each on the two lines of a pair (the pair's AC-coupling capacitors or
     series resistors; the nets behind them are named by the chain
     whatever they are called, and the router routes them as ordinary

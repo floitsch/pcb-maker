@@ -79,6 +79,16 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
   GPIO matrix, PIO, bit-banged buses) and which pins are special (boot
   straps, a UART the bootloader uses, ADC-only pins): those go in
   `except`.
+- **Differential pairs.** Nothing to set: the pairs the tool recognises
+  (USB, Ethernet, HDMI, CAN and the like, by the nets' names or a part's
+  pins) get their two series resistors or AC-coupling capacitors placed
+  side by side (`constraints[]` in the verdict lists each as `pair_row`
+  with its pitch; stderr says `placer: pair rows: ...`), and after the
+  route the pairs are coupled where the board gets no worse
+  ([routing.md](routing.md), `diff_pairs`; `verdict.diff_pairs` has each
+  pair's outcome and reason). A constraint of yours that names one of the
+  two parts keeps it out of the row; `{"placer": {"pair_rows": false}}`
+  turns the rows off, `true` rows every pair KiCad's name rule pairs.
 - **Output.** `<out-dir>/result/` holds the finished project, copied, with
   the placement and the copper. `<out-dir>/placed/board-placer.json`
   describes the placement in the adjacent board. Each footprint row

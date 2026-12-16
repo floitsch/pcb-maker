@@ -372,7 +372,13 @@ its socket and lengthened the chains at one seed of three).
 
 ### Pair rows
 
-`pair_rows` (unset: on where the router's `diff_pairs` is on, `pair_rows_with`; `board_placer/pair_rows.rs`, `facing.rs`) places the two
+`pair_rows` (`board_placer/pair_rows.rs`, `facing.rs`; unset, a layout
+rows the chains of the pairs the tool recognises, which are the pairs the
+router couples by default (`pair_recognition`, router.md "The default: a
+pass after the route"), and every chain where the router's `diff_pairs` is
+on; `true` rows every chain, `false` none; a board without a recognised
+pair's series parts places as before:
+[pair-rows.md](experiments/pair-rows.md)) places the two
 series parts between two stages of a pair chain (AC-coupling capacitors,
 series resistors, ferrites: two free parts of one footprint on one side)
 as a `row` of two, as designers do (over the 109 sweep boards the two
