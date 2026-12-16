@@ -706,6 +706,38 @@ mod tests {
         assert_eq!(objects(&each, "power.decoupling-far"), ["U2 +3V3"]);
     }
 
+    #[test]
+    fn accepted_entries_match_an_ic_and_a_rail() {
+        let second = |x: f64| ic(x, "").replace("\"U1\"", "\"U2\"");
+        // An entry for an IC on a rail with a capacitor per IC: as before.
+        let far = board(&(ic(110.0, "") + &capacitor("C1", 134.0, "+3V3")));
+        let accepted = review_with(
+            &far,
+            Personal,
+            &settings(&[], &[("power.decoupling-far", Some("U1 +3V3"))]),
+        );
+        assert!(objects(&accepted, "power.decoupling-far").is_empty());
+        assert_eq!(accepted.accepted["power.decoupling-far"], 1);
+        assert!(accepted.stale.is_empty());
+        // On a rail with fewer capacitors than ICs the rail is the
+        // object: the entry for the IC is stale, one for the rail matches.
+        let shared = board(&(ic(106.0, "") + &second(132.0) + &capacitor("C1", 101.8, "+3V3")));
+        let old = review_with(
+            &shared,
+            Personal,
+            &settings(&[], &[("power.decoupling-far", Some("U2 +3V3"))]),
+        );
+        assert_eq!(objects(&old, "power.decoupling-far"), ["+3V3"]);
+        assert_eq!(old.stale.len(), 1);
+        let rail = review_with(
+            &shared,
+            Personal,
+            &settings(&[], &[("power.decoupling-far", Some("+3V3"))]),
+        );
+        assert!(objects(&rail, "power.decoupling-far").is_empty());
+        assert!(rail.stale.is_empty());
+    }
+
     fn usb_c_board(cc1: &str, cc2: &str, with_resistors: bool) -> String {
         let mut items = footprint(
             "Connector_USB:USB_C_Receptacle_GCT_USB4105",
