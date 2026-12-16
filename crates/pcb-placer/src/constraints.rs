@@ -814,65 +814,6 @@ pub fn side_lines(
         };
         misses[slot] = miss;
     }
-    // Where sides facing a way lie alongside the body, its edge that way
-    // is the outline's outer boundary over its stretch, not a nearer wall
-    // with board beyond it (the wall of a notch cut in from another
-    // side): at each place along the stretch the outermost side, and of
-    // those the innermost (a body wider than a plug's notch stands
-    // against the notch).
-    for slot in 0..4 {
-        let (along, across) = if slot % 2 == 1 { (0, 1) } else { (1, 0) };
-        // Outward is towards smaller coordinates for the left and the top.
-        let outward = if slot < 2 { -1.0 } else { 1.0 };
-        let alongside: Vec<[Point; 2]> = sides
-            .iter()
-            .filter(|(edge, _)| side_index(*edge) == slot)
-            .map(|(_, [a, b])| {
-                if a[along] <= b[along] {
-                    [*a, *b]
-                } else {
-                    [*b, *a]
-                }
-            })
-            .filter(|[start, end]| start[along] < high[along] && end[along] > low[along])
-            .collect();
-        if alongside.is_empty() {
-            continue;
-        }
-        let mut cuts = vec![low[along], high[along]];
-        for [start, end] in &alongside {
-            cuts.push(start[along].clamp(low[along], high[along]));
-            cuts.push(end[along].clamp(low[along], high[along]));
-        }
-        cuts.sort_by(f64::total_cmp);
-        let mut line: Option<f64> = None;
-        for pair in cuts.windows(2) {
-            if pair[1] - pair[0] < 1.0e-9 {
-                continue;
-            }
-            let outer = alongside
-                .iter()
-                .filter(|[start, end]| {
-                    start[along] <= pair[0] + 1.0e-9 && end[along] >= pair[1] - 1.0e-9
-                })
-                .flat_map(|[start, end]| {
-                    let span = end[along] - start[along];
-                    [pair[0], pair[1]].map(|value| {
-                        start[across]
-                            + (value - start[along]) / span * (end[across] - start[across])
-                    })
-                })
-                .map(|value| value * outward)
-                .fold(f64::NEG_INFINITY, f64::max);
-            if outer.is_finite() {
-                line = Some(line.map_or(outer, |line: f64| line.min(outer)));
-            }
-        }
-        if let Some(line) = line {
-            lines[slot] = line * outward;
-            misses[slot] = 0.0;
-        }
-    }
     (lines, misses)
 }
 

@@ -100,8 +100,6 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
 - **At the edge of a given outline.** A part no `edge` entry holds may
   lie with its courtyard up to 0.5 mm past the board edge where its pads
   keep the copper-to-edge clearance (a pin header as long as the board).
-  An `edge` entry is measured to the outline's side where the part
-  stands: at a notch for a plug `flush` puts the body against the notch.
   `"edge": "any"` skips an edge a longer part needs or mounting holes
   block ([constraints.md](../constraints.md), `edge`).
 - **Iterate quickly.** Work in three steps:

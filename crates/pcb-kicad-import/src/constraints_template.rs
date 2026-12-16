@@ -934,7 +934,7 @@ pub fn constraints_template(directory: &Path, board_id: &str) -> Result<serde_js
         edges.push(entry);
     }
     if !edges.is_empty() {
-        comment.push("edge: the plug-in connectors (USB, jacks, coax, terminal blocks, by footprint name). opening_outwards turns the mouth out of the board; flush puts the body against the edge (the outline's side where the part stands: a notch's, not the box's beyond it).".into());
+        comment.push("edge: the plug-in connectors (USB, jacks, coax, terminal blocks, by footprint name). opening_outwards turns the mouth out of the board; flush puts the body against the edge.".into());
     }
     // RF modules: the antenna at an edge, the side the footprint's keepout
     // (else its "Antenna" text) tells.

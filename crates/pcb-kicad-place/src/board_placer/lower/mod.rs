@@ -368,23 +368,11 @@ pub fn lower_placement(
     );
     holds::carry_slots(&mut builder, &cutouts.owned);
     // A polygon outline: parts held at an edge keep to the nearest side of
-    // the polygon that faces it. So does a board whose own outline is not
-    // its box (a notch for a plug, cut corners): `flush` and `max_mm` are
-    // measured to the side where the part stands, where a connector can
-    // be, not to the box's edge beyond it.
-    let boxed = |points: &Vec<[f64; 2]>| {
-        points.len() == 4
-            && (0..4).all(|index| {
-                let (a, b) = (points[index], points[(index + 1) % 4]);
-                (a[0] - b[0]).abs() < 1.0e-6 || (a[1] - b[1]).abs() < 1.0e-6
-            })
-    };
+    // the polygon that faces it.
     if context
         .user_constraints
         .and_then(|constraints| constraints.outline.as_ref())
         .is_some_and(|outline| outline.polygonal())
-        || (!builder.problem.constraints.edges.is_empty()
-            && !context.loops.piece_loops.iter().all(boxed))
     {
         builder.problem.constraints.sides =
             core::constraints::outline_sides(&context.loops.piece_loops);
