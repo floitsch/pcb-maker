@@ -124,6 +124,10 @@ pub(super) struct WorkLedger {
     pub pool_excess: f64,
     /// KiCad's checks inside the layout, each at `check_seconds`.
     pub checks: crate::check_work::CheckTally,
+    /// The work the pairs' pass used of its reserve past the layout's end
+    /// (`pair_pass`): it does not count toward the deadline, so that what
+    /// follows the pass has what it had.
+    pub pairs_beyond: f64,
 }
 
 impl WorkLedger {
@@ -134,7 +138,7 @@ impl WorkLedger {
 
     /// What is left before `deadline` (the layout's end in work).
     pub(super) fn left(&self, deadline: f64) -> f64 {
-        deadline - self.work - self.pool_excess
+        deadline - self.work - self.pool_excess + self.pairs_beyond
     }
 }
 
@@ -234,6 +238,7 @@ pub(super) fn prepare<'a>(
             work: 0.0,
             pool_excess: 0.0,
             checks,
+            pairs_beyond: 0.0,
         },
     ))
 }

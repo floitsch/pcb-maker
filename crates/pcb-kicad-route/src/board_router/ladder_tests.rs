@@ -2133,3 +2133,33 @@ fn a_layouts_ladder_pays_for_the_checks_after_its_attempts() {
     config.kicad_check_work = None;
     assert_eq!(ladder(&config, &out, 2).checks_left(), None);
 }
+
+/// The pairs' pass routing the board again (`pair_target`): the ladder
+/// ends after its first attempts where they left more open than the
+/// routed board has, and runs as always where they did not.
+#[test]
+fn a_board_routed_again_for_its_pairs_ends_where_it_cannot_replace_the_board() {
+    let routes_with = |target: Option<usize>, name: &str| {
+        let mut config = route_mode(1000.0);
+        config.pair_target = target.map(|open| KiCadPairTarget {
+            open,
+            ..Default::default()
+        });
+        let out = output(name);
+        let fake = Fake::new(|_| Some(Outcome { open: 2, work: 5.0 }));
+        let mut ladder = ladder(&config, &out, 2);
+        ladder.run(&fake).unwrap();
+        (fake.routes().len(), ladder.skipped.clone())
+    };
+    let (ordinary, _) = routes_with(None, "pairs-none");
+    let (as_open, skipped) = routes_with(Some(2), "pairs-as-open");
+    assert_eq!(as_open, ordinary, "{skipped:?}");
+    let (worse, skipped) = routes_with(Some(0), "pairs-worse");
+    assert!(worse < ordinary, "{worse} of {ordinary}");
+    assert!(
+        skipped.iter().any(|why| why.contains(
+            "routed again for its pairs did not run: its first attempts left 2 unconnected where the routed board has 0"
+        )),
+        "{skipped:?}"
+    );
+}
