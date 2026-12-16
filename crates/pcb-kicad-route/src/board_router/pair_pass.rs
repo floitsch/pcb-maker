@@ -36,7 +36,7 @@ const GAIN: f64 = 0.25;
 const SKEW_LIMIT: f64 = 3.8;
 /// The pair router's word for a pair without a link, and what helps.
 const SIDE_BY_SIDE: &str = "fewer than two parts with the pair's pads side by side";
-const SIDE_BY_SIDE_LEVER: &str = " (its series parts stand apart, or its pins at one part do): \"pair_rows\": true in the layout's placer config places a pair's series parts side by side";
+const SIDE_BY_SIDE_LEVER: &str = " (its series parts stand apart, or its pins at one part do): a layout places a recognised pair's two series parts side by side where they are free and of one footprint (constraints[] has each as pair_row); a row of the two in the constraints does it for the others";
 /// What the report says of the width and gap.
 const IMPEDANCE: &str = "not controlled: the width and gap are the project's (a custom rule, the net class's pair values, else the net's track width and clearance); the tool has no stackup solver";
 
@@ -191,12 +191,20 @@ fn shares(pcb: &Expr, pairs: &[RecognisedPair]) -> f64 {
         .sum()
 }
 
+/// Whether the recognised pairs are coupled after the route (the default):
+/// not where the settings or the project's rules decide the pairs
+/// (`diff_pairs_choice`). A layout places the recognised pairs' series
+/// parts as rows of two where this holds (docs/placer.md, "Pair rows").
+pub fn pairs_coupled_by_default(config: &KiCadBoardRouterConfig) -> bool {
+    let choice = config.diff_pairs_choice();
+    choice.default != "explicit" && !choice.on
+}
+
 /// The recognised pairs a default route couples after routing: none where
 /// the settings or the project's rules decide (`diff_pairs_choice`), and
 /// not the pairs the settings exclude.
 pub fn pairs_for_pass(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Vec<RecognisedPair> {
-    let choice = config.diff_pairs_choice();
-    if choice.default == "explicit" || choice.on {
+    if !pairs_coupled_by_default(config) {
         return Vec::new();
     }
     let names = NetNames::of(pcb);
@@ -478,7 +486,11 @@ pub fn couple_pairs_after_route(
     // parts that hold its pads side by side cannot), and which do so
     // between the tracks that are there.
     let mut coupling: Vec<&RecognisedPair> = Vec::new();
-    let mut any_link = false;
+    // The board is routed again only where the probe coupled a link: where
+    // no pair coupled between the tracks that are there, the second route
+    // was kept on none of eight boards (docs/experiments/pair-rows.md).
+    let mut probe_coupled = false;
+    let mut whole_skipped = false;
     if blocked.is_none() {
         let left = (budget / 4.0).clamp(LEAST_WORK, PROBE_MOST_WORK);
         let nets: BTreeSet<&str> = pairs
@@ -508,7 +520,10 @@ pub fn couple_pairs_after_route(
         }
         // The pairs worth committing: coupled by the pair router, and a
         // pair by the board's geometry too.
-        any_link = probe_entries.values().any(|found| found.links > 0);
+        probe_coupled = probe_entries
+            .values()
+            .any(|found| found.links_coupled > 0);
+        whole_skipped = !probe_coupled && probe_entries.values().any(|found| found.links > 0);
         coupling = pairs
             .iter()
             .filter(|pair| {
@@ -543,7 +558,7 @@ pub fn couple_pairs_after_route(
     let mut dropped: Vec<String> = Vec::new();
     for attempt in 0..2 {
         let left = budget - pass.work_seconds;
-        let (None, Some(before), false, true) = (blocked, &before, patterns, any_link) else {
+        let (None, Some(before), false, true) = (blocked, &before, patterns, probe_coupled) else {
             break;
         };
         if left < WHOLE_LEAST_WORK
@@ -796,6 +811,9 @@ pub fn couple_pairs_after_route(
         (_, true) => "; the board was routed again with the pairs coupled".to_string(),
         (Some(reason), false) => {
             format!("; the board routed again with the pairs coupled was not kept ({reason})")
+        }
+        (None, false) if whole_skipped => {
+            "; the board was not routed again with the pairs: none coupled in the trial on the routed board".to_string()
         }
         (None, false) => String::new(),
     };

@@ -316,6 +316,12 @@ pub struct KiCadBoardPlacerConfig {
     /// The rows already placed, if the layout is reading back its own board.
     #[serde(skip)]
     pub placed_pair_rows: Option<Vec<super::PairRow>>,
+    /// With `pair_rows` unset: the rows of the pairs the tool recognises
+    /// (`pcb_kicad_route::pair_recognition`) only. Set by the layout and
+    /// the place check where the router couples the recognised pairs after
+    /// the route (its default).
+    #[serde(skip)]
+    pub pair_rows_recognised: bool,
     /// Pads without a way out (off; docs/placer.md "Pads without a way out"):
     /// after each seed's placement, every pad is tested for a way out as the
     /// router sees the board (a legal lattice path from its nodes on the
@@ -615,6 +621,7 @@ impl Default for KiCadBoardPlacerConfig {
             router_rules: None,
             pair_geometry: Default::default(),
             placed_pair_rows: None,
+            pair_rows_recognised: false,
             pad_exits: None,
             tuning: KiCadPlacerTuning::default(),
         }

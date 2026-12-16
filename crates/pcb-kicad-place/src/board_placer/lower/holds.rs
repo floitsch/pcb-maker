@@ -108,7 +108,16 @@ pub(super) fn apply_user_constraints(
     // (`pair_rows`): only acts on otherwise free footprints.
     let pair_rows = if let Some(rows) = &config.placed_pair_rows {
         rows.clone()
-    } else if config.pair_rows_on() {
+    } else if config.pair_rows_on() || config.pair_rows_recognised {
+        // Unset, the rows are the recognised pairs' (the pairs the router
+        // couples by default), by their nets' names without the sheet's
+        // slash.
+        let recognised: Option<Vec<[String; 2]>> = (!config.pair_rows_on()).then(|| {
+            pcb_kicad_route::pair_recognition::recognised_pairs(context.pcb)
+                .into_iter()
+                .map(|pair| [pair.positive, pair.negative])
+                .collect()
+        });
         let explicitly_held = builder.references[..footprint_count]
             .iter()
             .zip(&builder.locked)
@@ -132,6 +141,7 @@ pub(super) fn apply_user_constraints(
             user_constraints,
             &config.pair_geometry,
             config.router_rules.as_deref(),
+            recognised.as_deref(),
         )
     } else {
         Vec::new()
