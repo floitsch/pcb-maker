@@ -996,10 +996,12 @@ too big.
 `board_router/diff_pairs/`. `diff_pairs` (or `PCB_ROUTER_DIFF_PAIRS`)
 turns pairs on or off for the whole route; unset, route mode turns them on
 where a custom rule with `diff_pair_gap` or `diff_pair_uncoupled` surely
-holds for a pair (`diff_pairs_choice`), and otherwise a route and a layout
-couple the recognised pairs after routing, keeping the board they had
-unless the coupled one is no worse ("The default: a pass after the route"
-below). The class's pair width
+holds for a pair (`diff_pairs_choice`), and otherwise route mode plans the
+recognised pairs' coupled runs with the board where it can route the
+board without them afterwards ("Pairs first" below), and a route and a
+layout couple the recognised pairs after routing, keeping the board they
+had unless the coupled one is no worse ("The default: a pass after the
+route" below). The class's pair width
 and gap never turn them on: KiCad checks the class gap only as a minimum and
 most projects carry its defaults. Always on cost the expansion tier 556 to
 576 unconnected; on the seven rule boards pairs took errors from 601 to 186,
@@ -1037,13 +1039,53 @@ the excluded pair. `diff_pairs.excluded_pairs` lists the exact names
 and any authored electrical rules resolved for them. KiCad still checks
 the routing against those rules.
 
+### Pairs first
+
+`pair_pass::pairs_first`, `route_pairs_first`
+(docs/experiments/pairs-first.md has the cause and the measurements). A
+pair routed as two nets first is rarely given room afterwards (jetson: 33
+pairs find no path between the kept tracks), so route mode's default route
+plans the recognised pairs as coupled runs from its first round, as
+`"diff_pairs": true` plans KiCad's pairs, with what that mode lacks:
+
+- **A link in trouble goes in the route too** (the rule of "Giving up on
+  a link" beyond the link probe): its pair's nets are ordinary nets of the
+  same attempt.
+- **The board without the pairs is the fallback.** The ladder of the
+  route with the pairs ends with its first attempt where KiCad finds an
+  unconnected item on it (`Ladder::pair_gate`, `first_open`); the board is
+  then routed as it is without pairs (`pairs_first` off: today's route)
+  with the work that is left, 30 s at least, and that board is kept
+  unless it has more unconnected items than the first. A first attempt
+  without an unconnected item is the route's first attempt and the ladder
+  goes on from it as always. So a board that completes without pairs in
+  its first attempt completes, for that attempt's work more.
+- **Only where that fallback has work.** Not on a board whose ladder
+  probes its rungs (`Ladder::probes`: four copper layers and 120
+  connections): its leader takes the rest of the budget, so nothing would
+  be left to route the board without the pairs. That route ends before
+  any work (`PROBED_LADDER`) and the board is routed as before; jetson's
+  route with the pairs planned left 31 to 33 unconnected items where the
+  one without leaves 5. Not beside kept copper (a board with its tracks, a
+  repair's route), not with pin swaps, not without KiCad's check, not in a
+  layout's routes: there the pass after the route is the pairs' chance.
+
+`diff_pairs.default` is `recognised` either way; a pair's `why` names the
+route's reason first (`in the route: ...`) and the pass's after it. Tried
+and removed: giving a *settled* link up for a net left open in its
+neighbourhood (a box of 2 mm around the open connection), in the
+negotiation's last round and after the hard repair. It never fired on the
+boards where a settled link cost a connection (their open nets were the
+pairs' own, or not near the link) and on jetson it gave 28 links up late
+without closing the nets (docs/experiments/pairs-first.md).
+
 ### The default: a pass after the route
 
 `pair_recognition.rs`, `board_router/pair_pass.rs`
 (docs/experiments/pairs-default.md has the measurements). Coupled links
 negotiated with every other net cost connections (above, and on three of
 fifteen boards of the 2026-12-15 survey), so nothing is planned in the
-route itself by default. After the route (route mode: after the ladder; a
+route itself but where "Pairs first" above holds. After the route (route mode: after the ladder; a
 layout: before its fill is saved) the board is the incumbent and the
 recognised pairs are tried on it:
 
