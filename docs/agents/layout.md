@@ -79,6 +79,18 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
   GPIO matrix, PIO, bit-banged buses) and which pins are special (boot
   straps, a UART the bootloader uses, ADC-only pins): those go in
   `except`.
+- **Decoupling.** Nothing to write for it: of the capacitors between a
+  supply rail and ground the placement pulls one small one (below 4.7 uF)
+  to the first supply pin of every IC on the rail, a bulk one to an IC
+  left without, and the others to whichever IC of the rail suits, and
+  turns each so that its pad on the rail faces the pin. Which capacitor
+  an IC gets follows the schematic sheet where the board carries it, else
+  the board's order. It does not put a capacitor at every supply pin of
+  an IC with several: for that, write `near` entries (`pin_of`) in
+  `constraints.json`; an entry for a capacitor overrides its share. The
+  verdict's `decoupling_at_pins` says per IC how far they ended
+  ([verdict.md](verdict.md), [../placer.md](../placer.md), "Constraints
+  and automatic relations").
 - **Output.** `<out-dir>/result/` holds the finished project, copied, with
   the placement and the copper. `<out-dir>/placed/board-placer.json`
   describes the placement in the adjacent board. Each footprint row

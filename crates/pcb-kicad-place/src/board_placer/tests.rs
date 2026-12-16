@@ -1838,12 +1838,13 @@ fn a_decoupling_capacitor_is_near_every_supply_pin_of_its_rail_with_decoupling_n
 }
 
 #[test]
-fn decoupling_capacitors_are_dealt_to_the_ics_and_then_to_their_further_pins() {
-    // U1 with +3V3 on two sides, U2 and U3 with one +3V3 pin each; three
-    // 100 nF and two 10 uF on the rail. One small capacitor at each IC
+fn one_decoupling_capacitor_is_dealt_to_every_ic_of_its_rail() {
+    // U1 with +3V3 on two sides, U2 and U3 with one +3V3 pin each; small
+    // capacitors and two 10 uF on the rail. One small capacitor at each IC
     // while they last (U1, U2), U3 without one gets a bulk capacitor, and
-    // the second bulk capacitor may take any IC. With a fourth small one
-    // U3 gets it, and with a fifth U1's second pin; the bulk ones are free.
+    // the second bulk capacitor may take any IC. With five small ones U3
+    // gets one too, and the fourth, the fifth and the bulk ones are free:
+    // U1's second pin gets none of its own.
     let ic = |reference: &str, x: f64, second: &str| {
         format!(
             r#"(footprint "QFN" (layer "F.Cu") (at {x} 10) (property "Reference" "{reference}")
@@ -1862,7 +1863,9 @@ fn decoupling_capacitors_are_dealt_to_the_ics_and_then_to_their_further_pins() {
             (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "GND")))"#
         )
     };
-    let pulls = |small: usize| -> Vec<(String, Vec<(usize, f64)>, f64)> {
+    // Per relation: the capacitor, its anchors (IC, the pin's x) and the limit.
+    type Pull = (String, Vec<(usize, f64)>, f64);
+    let pulls = |small: usize| -> Vec<Pull> {
         let mut text = format!(
             r#"(kicad_pcb
             (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
@@ -1901,9 +1904,8 @@ fn decoupling_capacitors_are_dealt_to_the_ics_and_then_to_their_further_pins() {
             })
             .collect()
     };
-    let at = |reference: &str, ic: usize, x: f64, max: f64| {
-        (reference.to_string(), vec![(ic, x)], max)
-    };
+    let at =
+        |reference: &str, ic: usize, x: f64, max: f64| (reference.to_string(), vec![(ic, x)], max);
     let any = |reference: &str| {
         (
             reference.to_string(),
@@ -1920,22 +1922,75 @@ fn decoupling_capacitors_are_dealt_to_the_ics_and_then_to_their_further_pins() {
             any("C9"),
         ]
     );
+    let free = |reference: &str| {
+        (
+            reference.to_string(),
+            vec![(0, -1.5), (1, -1.5), (2, -1.5)],
+            2.5,
+        )
+    };
     assert_eq!(
         pulls(5),
         vec![
             at("C1", 0, -1.5, 2.5),
             at("C2", 1, -1.5, 2.5),
             at("C3", 2, -1.5, 2.5),
-            at("C4", 0, 1.5, 2.5),
-            (
-                "C5".to_string(),
-                vec![(0, -1.5), (1, -1.5), (2, -1.5)],
-                2.5
-            ),
+            free("C4"),
+            free("C5"),
             any("C8"),
             any("C9"),
         ]
     );
+}
+
+#[test]
+fn an_ic_gets_the_decoupling_capacitor_of_its_own_schematic_sheet() {
+    // U1 on sheet /a, U2 on sheet /b; C1 drawn on /b, C2 on /a: each IC
+    // gets its sheet's capacitor, not the first in the board's order.
+    let part = |text: &str, path: &str| text.replace("PATH", path);
+    let ic = |reference: &str, x: f64| {
+        format!(
+            r#"(footprint "SOIC" (layer "F.Cu") (at {x} 10) (property "Reference" "{reference}") (path "PATH")
+            (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -1.5 0) (size 0.3 0.8) (layers "F.Cu") (net 1 "+3V3") (pintype "power_in"))
+            (pad "2" smd rect (at 1.5 0) (size 0.3 0.8) (layers "F.Cu") (net 2 "GND"))
+            (pad "3" smd rect (at 0 1.5) (size 0.8 0.3) (layers "F.Cu") (net 3 "A")))"#
+        )
+    };
+    let capacitor = |reference: &str| {
+        format!(
+            r#"(footprint "C_0402" (layer "F.Cu") (at 50 30) (property "Reference" "{reference}")
+            (property "Value" "100n") (path "PATH")
+            (fp_rect (start -0.9 -0.5) (end 0.9 0.5) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 1 "+3V3"))
+            (pad "2" smd rect (at 0.5 0) (size 0.5 0.5) (layers "F.Cu") (net 2 "GND")))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 40) (layer "Edge.Cuts"))
+        {} {} {} {})"#,
+        part(&ic("U1", 10.0), "/a/1"),
+        part(&ic("U2", 30.0), "/b/2"),
+        part(&capacitor("C1"), "/b/3"),
+        part(&capacitor("C2"), "/a/4"),
+    );
+    let pcb = parse(&text).unwrap();
+    let lowered = lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap();
+    let pulls: Vec<(usize, Vec<usize>)> = lowered
+        .problem
+        .constraints
+        .relations
+        .iter()
+        .map(|relation| match relation {
+            core::constraints::Relation::NearAny { part, anchors, .. } => {
+                (*part, anchors.iter().map(|anchor| anchor.part()).collect())
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(pulls, vec![(2, vec![1]), (3, vec![0])]);
 }
 
 #[test]

@@ -7,11 +7,14 @@ use super::*;
 use pcb_placer as core;
 
 /// Decoupling capacitors pulled to IC supply pins: every capacitor between
-/// a rail and ground goes near a supply pin of an IC on that rail, whichever
-/// suits; below 4.7 µF within `near_mm` (`decoupling_mm`: 1 mm with
-/// `decoupling_near`, else 2.5 mm) of the pin, bulk capacitors within 5 mm.
-/// With `every_pin` (`decoupling_near`) the anchors are every supply pin of
-/// the rail on every IC, else each IC's first pin on it. Crystals go within
+/// a rail and ground goes near a supply pin of an IC on that rail; below
+/// 4.7 µF within `near_mm` (`decoupling_mm`: 1 mm with `decoupling_near`,
+/// else 2.5 mm) of the pin, bulk capacitors within 5 mm. One capacitor of
+/// a rail is dealt to each of its ICs (`deal`) and pulled to that IC's
+/// first supply pin on the rail; one that is not dealt may take the first
+/// supply pin of any IC of the rail. With `every_pin` (`decoupling_near`)
+/// nothing is dealt and the anchors are every supply pin of the rail on
+/// every IC. Crystals go within
 /// 3 mm of the IC pins they drive. Capacitors that a user constraint names,
 /// fixed ones and ones a row carries keep to those. A fitted capacitor is
 /// not pulled to an IC the board marks as not fitted (`quality::unfitted`,
@@ -269,10 +272,9 @@ pub(super) fn decoupling_relations(
         }
     }
     // Each capacitor near a supply pin of its rail. The netlist does not say
-    // which IC a capacitor serves, so the small ones are dealt (`deal`): a
-    // capacitor at every IC first, then at the further pins of the ICs
-    // that have several; what is left over, and with `every_pin` every
-    // capacitor, may take whichever pin the placer finds best.
+    // which IC a capacitor serves, so one is dealt to every IC of the rail
+    // (`deal`); what is left over, and with `every_pin` every capacitor,
+    // may take whichever pin the placer finds best.
     let dealt = if every_pin {
         BTreeMap::new()
     } else {
@@ -291,6 +293,7 @@ pub(super) fn decoupling_relations(
             .collect();
         let pins: Vec<DealPin> = supplies
             .iter()
+            .filter(|supply| supply.first)
             .map(|supply| DealPin {
                 part: supply.part,
                 offset: supply.offset,
@@ -311,9 +314,7 @@ pub(super) fn decoupling_relations(
         let targets: Vec<&Supply> = supplies
             .iter()
             .filter(|supply| {
-                supply.net == rail
-                    && (supply.first || every_pin)
-                    && (supply.fitted || !fitted_only)
+                supply.net == rail && (supply.first || every_pin) && (supply.fitted || !fitted_only)
             })
             .collect();
         let mut anchors: Vec<Anchor> = targets
@@ -332,16 +333,6 @@ pub(super) fn decoupling_relations(
         if let Some(seat) = dealt.get(&index) {
             // The report still measures against every IC of the rail: it
             // says where the capacitor ended and which IC has none.
-            if let Some(supply) = supplies
-                .iter()
-                .find(|supply| Anchor::Point(supply.part, supply.offset) == *seat)
-                && !anchors.contains(seat)
-            {
-                named_pads
-                    .pins
-                    .push((supply.part, supply.offset, supply.pin.clone()));
-                anchors.push(*seat);
-            }
             named_pads.candidates.insert(index, anchors);
             anchors = vec![*seat];
         }
@@ -408,14 +399,10 @@ pub(super) fn decoupling_relations(
 pub struct DecouplingPads {
     pub capacitors: BTreeMap<usize, (String, [f64; 2])>,
     pub pins: Vec<(usize, [f64; 2], String)>,
-    /// For a capacitor dealt to one pin: the pins of its rail the report
-    /// measures it against (its own and each IC's first).
+    /// For a capacitor dealt to one IC: the pins of its rail the report
+    /// measures it against (each IC's first).
     pub candidates: BTreeMap<usize, Vec<pcb_placer::constraints::Anchor>>,
 }
-
-/// Supply pins of one IC on one rail closer together than this share a
-/// capacitor: neighbours at a fine pitch, balls side by side.
-const PIN_GROUP_MM: f64 = 2.0;
 
 /// A supply pin as `deal` sees it: its IC, where it lies in the IC's frame,
 /// its rail and whether the IC is fitted.
@@ -426,16 +413,18 @@ struct DealPin<'a> {
     fitted: bool,
 }
 
-/// The pin each dealt capacitor goes to. Per rail, the capacitors below
-/// 4.7 uF go round by round: one to each IC with a supply pin on the rail
-/// (at its first), then one to each IC with a second group of pins on it
-/// (the group farthest from the first), and so on while capacitors are
-/// left; in a round a capacitor of the IC's own schematic sheet goes first.
-/// A capacitor the user holds near an IC's body takes a seat of that IC. A
-/// bulk capacitor goes to an IC of the rail that got no small one. What
-/// is not in the result (more capacitors than groups of pins, further bulk
-/// capacitors, a capacitor that is not fitted) stays free. `capacitors`:
-/// (part, rail, bulk, fitted); `sheets` by part; `held`: capacitor to IC.
+/// The pin each dealt capacitor goes to. Per rail, one capacitor below
+/// 4.7 uF goes to each IC with a supply pin on the rail, at the IC's first
+/// pin on it, while capacitors are left: first the capacitors of the IC's
+/// own schematic sheet, then the others, each in the board's order. An IC
+/// a capacitor is held at by the user (near its body) has its capacitor:
+/// that one is dealt to it. A bulk capacitor goes to an IC of the rail the
+/// small ones did not reach. What is not in the result (the further
+/// capacitors of a rail, a capacitor that is not fitted) stays free among
+/// the rail's ICs: a capacitor at every further supply pin of an IC lost a
+/// board's completion (docs/experiments/decap-place.md). `pins`: each
+/// IC's first pin on each rail; `capacitors`: (part, rail, bulk, fitted);
+/// `sheets` by part; `held`: capacitor to IC.
 fn deal(
     pins: &[DealPin],
     capacitors: &[(usize, String, bool, bool)],
@@ -443,115 +432,51 @@ fn deal(
     held: &BTreeMap<usize, usize>,
 ) -> BTreeMap<usize, pcb_placer::constraints::Anchor> {
     use pcb_placer::constraints::Anchor;
-    let gap = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
     let mut dealt = BTreeMap::new();
     let rails: BTreeSet<&str> = capacitors.iter().map(|(_, rail, _, _)| &**rail).collect();
     for rail in rails {
         let fitted_only = pins.iter().any(|pin| pin.net == rail && pin.fitted);
-        // Per IC, in the board's order: its groups of pins, the first
-        // pin's group first, then the group farthest from those before.
-        let mut ics: Vec<(usize, Vec<[f64; 2]>)> = Vec::new();
-        for pin in pins
+        let ics: Vec<&DealPin> = pins
             .iter()
             .filter(|pin| pin.net == rail && (pin.fitted || !fitted_only))
-        {
-            match ics.iter_mut().find(|(part, _)| *part == pin.part) {
-                Some((_, groups)) => {
-                    if groups
-                        .iter()
-                        .all(|group| gap(*group, pin.offset) > PIN_GROUP_MM)
-                    {
-                        groups.push(pin.offset);
-                    }
-                }
-                None => ics.push((pin.part, vec![pin.offset])),
-            }
-        }
-        for (_, groups) in &mut ics {
-            for next in 1..groups.len() {
-                let reach = |group: &[f64; 2]| {
-                    groups[..next]
-                        .iter()
-                        .map(|before| gap(*before, *group))
-                        .fold(f64::INFINITY, f64::min)
-                };
-                let farthest = (next..groups.len())
-                    .max_by(|a, b| {
-                        reach(&groups[*a])
-                            .total_cmp(&reach(&groups[*b]))
-                            .then(b.cmp(a))
-                    })
-                    .expect("the range is not empty");
-                groups.swap(next, farthest);
-            }
-        }
+            .collect();
         let mut free: Vec<(usize, bool)> = capacitors
             .iter()
             .filter(|(_, net, _, fitted)| net == rail && *fitted)
             .map(|(part, _, bulk, _)| (*part, *bulk))
             .collect();
-        // Seats taken per IC, and whether it has a capacitor at all.
-        let mut taken = vec![0usize; ics.len()];
         let mut served = vec![false; ics.len()];
-        let mut seat = |taken: &mut [usize],
-                        served: &mut [bool],
-                        free: &mut Vec<(usize, bool)>,
-                        at: usize,
-                        ic: usize,
-                        group: usize| {
-            let (capacitor, bulk) = free.remove(at);
-            dealt.insert(capacitor, Anchor::Point(ics[ic].0, ics[ic].1[group]));
-            served[ic] = true;
-            if !bulk {
-                taken[ic] += 1;
-            }
-        };
-        // The user's "near that IC" first.
+        let mut seat =
+            |served: &mut [bool], free: &mut Vec<(usize, bool)>, at: usize, ic: usize| {
+                let (capacitor, _) = free.remove(at);
+                dealt.insert(capacitor, Anchor::Point(ics[ic].part, ics[ic].offset));
+                served[ic] = true;
+            };
+        // The user's "near that IC" first; a second one there stays free.
         let mut at = 0;
         while at < free.len() {
-            let (capacitor, bulk) = free[at];
             let ic = held
-                .get(&capacitor)
-                .and_then(|ic| ics.iter().position(|(part, _)| part == ic));
+                .get(&free[at].0)
+                .and_then(|ic| ics.iter().position(|pin| pin.part == *ic));
             match ic {
-                Some(ic) if bulk => seat(&mut taken, &mut served, &mut free, at, ic, 0),
-                Some(ic) if taken[ic] < ics[ic].1.len() => {
-                    let group = taken[ic];
-                    seat(&mut taken, &mut served, &mut free, at, ic, group);
-                }
-                Some(_) => {
-                    // No pin left at its IC: free among the rail's pins.
-                    free.remove(at);
-                }
-                None => at += 1,
+                Some(ic) if !served[ic] => seat(&mut served, &mut free, at, ic),
+                _ => at += 1,
             }
         }
-        let rounds = ics.iter().map(|(_, groups)| groups.len()).max().unwrap_or(0);
-        for round in 0..rounds {
+        for bulk in [false, true] {
             for own_sheet in [true, false] {
                 for ic in 0..ics.len() {
-                    if taken[ic] != round || ics[ic].1.len() <= round {
+                    if served[ic] {
                         continue;
                     }
-                    let sheet = sheets[ics[ic].0];
-                    if let Some(at) = free.iter().position(|(capacitor, bulk)| {
-                        !bulk && (!own_sheet || sheets[*capacitor] == sheet)
+                    let sheet = sheets[ics[ic].part];
+                    if let Some(at) = free.iter().position(|(capacitor, is_bulk)| {
+                        *is_bulk == bulk
+                            && held.get(capacitor).is_none_or(|to| *to == ics[ic].part)
+                            && (!own_sheet || sheets[*capacitor] == sheet)
                     }) {
-                        seat(&mut taken, &mut served, &mut free, at, ic, round);
+                        seat(&mut served, &mut free, at, ic);
                     }
-                }
-            }
-        }
-        for own_sheet in [true, false] {
-            for ic in 0..ics.len() {
-                if served[ic] {
-                    continue;
-                }
-                let sheet = sheets[ics[ic].0];
-                if let Some(at) = free.iter().position(|(capacitor, bulk)| {
-                    *bulk && (!own_sheet || sheets[*capacitor] == sheet)
-                }) {
-                    seat(&mut taken, &mut served, &mut free, at, ic, 0);
                 }
             }
         }

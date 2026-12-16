@@ -298,8 +298,11 @@ Unless told otherwise (`"auto_decoupling": false` in the placer config),
 the placer also pulls:
 - every capacitor between a supply rail and ground to within 2.5 mm
   (body to pin, `decoupling_mm`) of a supply pin of an IC on that rail
-  (5 mm for 4.7 µF and more): each IC's first supply pin on the rail,
-  whichever IC suits. With `"decoupling_near": true` (placer config, off
+  (5 mm for 4.7 µF and more): one capacitor to the first supply pin of
+  every IC of the rail, the others to that of whichever IC suits
+  ([placer.md](placer.md), "Constraints and automatic relations"); a
+  `near` entry for a capacitor overrides its share of this. With
+  `"decoupling_near": true` (placer config, off
   by default; [placer.md](placer.md)):
   within 1 mm of whichever of the rail's supply pins on the ICs is
   nearest;
