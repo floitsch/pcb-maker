@@ -420,42 +420,6 @@ pub(crate) fn leader_gate_admits(count: Option<usize>, leader: Option<usize>) ->
 
 /// How the run's status names a step of `count` attempts of a `kind`
 /// (`3 rungs side by side`, `1 probe`).
-/// Why the ladder of a board routed again for its pairs ends, if it
-/// does: an attempt is no worse than the routed board by KiCad's report
-/// (`reached`: the pass asks no more of it, where an ordinary ladder goes
-/// on while KiCad reports any error), or, with `first_done` (the probed
-/// rung's continuation or the rungs of a pitch are judged), the best
-/// attempt coupled no pair but those the pass commits between the routed
-/// board's tracks anyway. The nights of 2026-12-15 and 2026-12-16 had such
-/// ladders run four attempts and more, 200 to 400 s of work, past a board
-/// that was as good as it got. Ending where the first attempts left more
-/// unconnected than the routed board has was tried and removed: a later
-/// seed round does win such boards back (1337-v4.0 lost its coupled pair;
-/// docs/experiments/pairs-budget.md).
-pub(crate) fn pair_gate_reason(
-    reached: bool,
-    first_done: bool,
-    best: &KiCadBoardRouterResult,
-    target: &KiCadPairTarget,
-) -> Option<String> {
-    if reached {
-        Some("an attempt is no worse than the routed board by KiCad's report".to_string())
-    } else if first_done
-        && best.diff_pairs.as_ref().is_some_and(|pairs| {
-            !pairs.pairs.iter().any(|pair| {
-                pair.links_coupled > 0 && !target.committable.contains(&pair.positive)
-            })
-        })
-    {
-        Some(
-            "its first attempts coupled no pair but those that couple between the routed board's tracks"
-                .to_string(),
-        )
-    } else {
-        None
-    }
-}
-
 fn side_by_side_step(count: usize, kind: &str) -> String {
     if count == 1 {
         format!("1 {kind}")
@@ -925,7 +889,7 @@ impl<'a> Ladder<'a> {
         crate::mem_profile::phase("probes");
         self.probes(runner)?;
         crate::mem_profile::phase("rungs");
-        if self.pair_gate(true) {
+        if self.pair_gate() {
             // The probed rung's continuation decided it.
         } else if self.leader_first {
             self.leader_ladder(runner)?;
@@ -942,26 +906,27 @@ impl<'a> Ladder<'a> {
     }
 
     /// The pairs' pass routing the board again (`pair_target`): whether
-    /// the ladder ends here (`pair_gate_reason`).
-    fn pair_gate(&mut self, first_done: bool) -> bool {
-        let Some(target) = &self.config.pair_target else {
+    /// the ladder ends here. It does once an attempt is no worse than the
+    /// routed board by KiCad's report: the pass asks no more of it, where
+    /// an ordinary ladder goes on while KiCad reports any error (the
+    /// nights of 2026-12-15 and 2026-12-16 had such ladders run on for 200
+    /// to 400 s of work past a board that was as good as it got). Ending
+    /// after the first attempts where they left more unconnected than the
+    /// routed board has, or coupled no pair the pass does not commit
+    /// anyway, was tried and removed: each lost 1337-v4.0 the pair a later
+    /// seed round coupled (docs/experiments/pairs-budget.md).
+    fn pair_gate(&mut self) -> bool {
+        if self.config.pair_target.is_none() || !self.pair_reached || self.best.is_none() {
             return false;
-        };
-        if self.pair_stopped {
-            return true;
         }
-        let Some((_, best)) = &self.best else {
-            return false;
-        };
-        let why = pair_gate_reason(self.pair_reached, first_done, best, target);
-        let Some(why) = why else {
-            return false;
-        };
-        eprintln!("ladder: the board routed again for its pairs: {why}: no further attempts");
-        self.skipped.push(format!(
-            "further attempts of the board routed again for its pairs did not run: {why}"
-        ));
-        self.pair_stopped = true;
+        if !self.pair_stopped {
+            let why = "an attempt is no worse than the routed board by KiCad's report";
+            eprintln!("ladder: the board routed again for its pairs: {why}: no further attempts");
+            self.skipped.push(format!(
+                "further attempts of the board routed again for its pairs did not run: {why}"
+            ));
+            self.pair_stopped = true;
+        }
         true
     }
 
@@ -2713,11 +2678,11 @@ impl<'a> Ladder<'a> {
         after: usize,
         seed_retry: bool,
     ) -> Result<Flow, String> {
-        if self.pair_gate(true) {
+        if self.pair_gate() {
             return Ok(Flow::Stop);
         }
         let flow = self.pitch_rungs(runner, pitch, candidates, sharing, after, seed_retry)?;
-        Ok(if self.pair_gate(true) {
+        Ok(if self.pair_gate() {
             Flow::Stop
         } else {
             flow
@@ -2805,7 +2770,7 @@ impl<'a> Ladder<'a> {
             } else {
                 self.no_time_for_another()
             };
-            if self.pair_gate(false) {
+            if self.pair_gate() {
                 return Ok(Flow::Stop);
             }
             if self.best.is_some() && (self.past_deadline() || short_of_work) {
@@ -3340,7 +3305,7 @@ impl<'a> Ladder<'a> {
     /// seeds with `slots - 1` attempts planned after it (route mode;
     /// `leader_ladder`); Stop when it did not start.
     fn seed_round<R: LadderRunner>(&mut self, runner: &R, slots: usize) -> Result<Flow, String> {
-        if self.pair_gate(true) {
+        if self.pair_gate() {
             return Ok(Flow::Stop);
         }
         let config = self.config;
@@ -3598,7 +3563,7 @@ impl<'a> Ladder<'a> {
     /// The narrow-signal step, then the minimum-clearance step, each on the
     /// best attempt while connections stay open.
     pub(crate) fn steps<R: LadderRunner>(&mut self, runner: &R) -> Result<(), String> {
-        if self.pair_gate(true) {
+        if self.pair_gate() {
             return Ok(());
         }
         let config = self.config;

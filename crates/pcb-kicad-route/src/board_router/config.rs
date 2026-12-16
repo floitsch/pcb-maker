@@ -26,10 +26,6 @@ pub struct KiCadPairTarget {
     pub open: usize,
     /// KiCad's errors on it, by type.
     pub errors: std::collections::BTreeMap<String, usize>,
-    /// The pairs (their positive nets, as connection IDs) that couple
-    /// between the routed board's tracks: the pass commits those without
-    /// another route of the board.
-    pub committable: std::collections::BTreeSet<String>,
 }
 
 /// The router settings: the keys an agent sets at the top level, the
@@ -192,9 +188,8 @@ pub struct KiCadBoardRouterConfig {
     pub pair_pass: bool,
     /// The pass's route of the whole board again: what the routed board
     /// has, which this route must reach to replace it. The ladder ends
-    /// once an attempt reaches it, and after its first attempts where they
-    /// show it cannot (`Ladder::pair_gate`). Set by that pass, not read
-    /// from a file.
+    /// once an attempt reaches it (`Ladder::pair_gate`). Set by that pass,
+    /// not read from a file.
     #[serde(skip)]
     pub pair_target: Option<KiCadPairTarget>,
     /// The project's rules for the nets of differential pairs, keyed by

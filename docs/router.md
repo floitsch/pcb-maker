@@ -1082,12 +1082,10 @@ recognised pairs are tried on it:
    route's ladder ends early (`Ladder::pair_gate`, from the routed
    board's KiCad report in `pair_target`): at the first attempt KiCad
    finds no worse than the routed board (the judgement asks no more of
-   it; an ordinary ladder goes on while KiCad reports any error), and
-   after its first attempts (the probed rung's continuation, or the
-   rungs of the regular pitch) where the best of them coupled no pair
-   but those the commit couples anyway. (Ending where they left more
-   unconnected than the routed board has was tried and removed: a seed
-   round wins such boards back.) Where the board routed again is not kept,
+   it; an ordinary ladder goes on while KiCad reports any error).
+   (Ending it after its first attempts where they left more unconnected
+   than the routed board has, or coupled nothing new, was tried and
+   removed: a seed round wins such boards back.) Where the board routed again is not kept,
    **the commit**: the pairs the probe coupled lose their copper and are
    routed coupled between the other tracks, the others keeping the
    copper they had; KiCad checks it. A commit that is not kept is tried

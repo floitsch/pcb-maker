@@ -633,16 +633,11 @@ pub fn couple_pairs_after_route(
             left - 2.0 * LEAST_WORK
         );
         staged(directory, &stage, board_id, None)?;
-        // What this route must reach, and what the commit couples without
-        // it: the ladder ends where an attempt reaches the board, and
-        // after its first attempts where they cannot.
+        // What this route must reach: its ladder ends at the first
+        // attempt that does.
         let (open, errors) = errors_of(before);
         let whole_config = KiCadBoardRouterConfig {
-            pair_target: Some(KiCadPairTarget {
-                open,
-                errors,
-                committable: coupling.iter().map(|pair| ids(pair)[0].clone()).collect(),
-            }),
+            pair_target: Some(KiCadPairTarget { open, errors }),
             ..pass_config(
                 config,
                 planned.iter().map(|pair| ids(pair)).collect(),

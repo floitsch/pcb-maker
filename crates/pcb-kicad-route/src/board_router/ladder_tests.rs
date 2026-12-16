@@ -2135,50 +2135,11 @@ fn a_layouts_ladder_pays_for_the_checks_after_its_attempts() {
 }
 
 /// The pairs' pass routing the board again (`pair_target`): the ladder
-/// ends at an attempt that is no worse than the routed board, and after
-/// its first attempts where they coupled nothing the commit does not;
-/// connections left open alone do not end it.
+/// is the ordinary one until an attempt is no worse than the routed board
+/// by KiCad's report (none is here, without KiCad's check): connections
+/// left open do not end it.
 #[test]
-fn a_board_routed_again_for_its_pairs_ends_where_it_gains_nothing_more() {
-    let coupled = |positives: &[&str]| {
-        let mut result = report(2, 5.0, 0.1);
-        result.diff_pairs = Some(KiCadDiffPairs {
-            pairs: positives
-                .iter()
-                .map(|positive| KiCadDiffPair {
-                    positive: positive.to_string(),
-                    links: 1,
-                    links_coupled: 1,
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        });
-        result
-    };
-    let target = KiCadPairTarget {
-        open: 0,
-        committable: ["USB_D+".to_string()].into(),
-        ..Default::default()
-    };
-    use super::ladder::pair_gate_reason;
-    // An attempt reached the board: at once.
-    assert!(pair_gate_reason(true, false, &coupled(&["ETH_P"]), &target).is_some());
-    // A pair the commit does not couple: the ladder goes on, open or not.
-    assert_eq!(pair_gate_reason(false, true, &coupled(&["USB_D+", "ETH_P"]), &target), None);
-    // Nothing but the commit's pairs, or nothing: over after the first
-    // attempts, not before.
-    for pairs in [&["USB_D+"][..], &[]] {
-        assert_eq!(pair_gate_reason(false, false, &coupled(pairs), &target), None);
-        assert!(
-            pair_gate_reason(false, true, &coupled(pairs), &target)
-                .is_some_and(|why| why.contains("coupled no pair but those")),
-            "{pairs:?}"
-        );
-    }
-    // A route without pairs' report says nothing.
-    assert_eq!(pair_gate_reason(false, true, &report(2, 5.0, 0.1), &target), None);
-    // And the ladder itself is the ordinary one where nothing ends it.
+fn a_board_routed_again_for_its_pairs_runs_its_ladder_until_an_attempt_reaches_the_board() {
     let routes_with = |target: Option<KiCadPairTarget>, name: &str| {
         let mut config = route_mode(1000.0);
         config.pair_target = target;
@@ -2186,10 +2147,15 @@ fn a_board_routed_again_for_its_pairs_ends_where_it_gains_nothing_more() {
         let fake = Fake::new(|_| Some(Outcome { open: 2, work: 5.0 }));
         let mut ladder = ladder(&config, &out, 2);
         ladder.run(&fake).unwrap();
+        assert!(
+            !ladder.skipped.iter().any(|why| why.contains("for its pairs")),
+            "{:?}",
+            ladder.skipped
+        );
         fake.routes().len()
     };
     assert_eq!(
-        routes_with(Some(target.clone()), "pairs-target"),
+        routes_with(Some(KiCadPairTarget::default()), "pairs-target"),
         routes_with(None, "pairs-none")
     );
 }
