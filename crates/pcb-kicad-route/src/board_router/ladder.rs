@@ -420,6 +420,42 @@ pub(crate) fn leader_gate_admits(count: Option<usize>, leader: Option<usize>) ->
 
 /// How the run's status names a step of `count` attempts of a `kind`
 /// (`3 rungs side by side`, `1 probe`).
+/// Why the ladder of a board routed again for its pairs ends, if it
+/// does: an attempt is no worse than the routed board by KiCad's report
+/// (`reached`: the pass asks no more of it, where an ordinary ladder goes
+/// on while KiCad reports any error), or, with `first_done` (the probed
+/// rung's continuation or the rungs of a pitch are judged), the best
+/// attempt coupled no pair but those the pass commits between the routed
+/// board's tracks anyway. The nights of 2026-12-15 and 2026-12-16 had such
+/// ladders run four attempts and more, 200 to 400 s of work, past a board
+/// that was as good as it got. Ending where the first attempts left more
+/// unconnected than the routed board has was tried and removed: a later
+/// seed round does win such boards back (1337-v4.0 lost its coupled pair;
+/// docs/experiments/pairs-budget.md).
+pub(crate) fn pair_gate_reason(
+    reached: bool,
+    first_done: bool,
+    best: &KiCadBoardRouterResult,
+    target: &KiCadPairTarget,
+) -> Option<String> {
+    if reached {
+        Some("an attempt is no worse than the routed board by KiCad's report".to_string())
+    } else if first_done
+        && best.diff_pairs.as_ref().is_some_and(|pairs| {
+            !pairs.pairs.iter().any(|pair| {
+                pair.links_coupled > 0 && !target.committable.contains(&pair.positive)
+            })
+        })
+    {
+        Some(
+            "its first attempts coupled no pair but those that couple between the routed board's tracks"
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
 fn side_by_side_step(count: usize, kind: &str) -> String {
     if count == 1 {
         format!("1 {kind}")
@@ -906,17 +942,7 @@ impl<'a> Ladder<'a> {
     }
 
     /// The pairs' pass routing the board again (`pair_target`): whether
-    /// the ladder ends here. It does once an attempt is no worse than the
-    /// routed board by KiCad's report (the pass asks no more of it), and,
-    /// with `first_done` (the probed rung's continuation or the rungs of a
-    /// pitch are judged), where the best attempt shows the route cannot
-    /// replace the board: it left more unconnected than the board has
-    /// (pairs negotiated with every net cost connections, and the rungs
-    /// after the first rarely win them back), or it coupled no pair but
-    /// those the pass commits between the routed board's tracks anyway.
-    /// The nights of 2026-12-15 and 2026-12-16 had such ladders run four
-    /// attempts and more, 200 to 400 s of work, for boards that were not
-    /// kept (docs/experiments/pairs-budget.md).
+    /// the ladder ends here (`pair_gate_reason`).
     fn pair_gate(&mut self, first_done: bool) -> bool {
         let Some(target) = &self.config.pair_target else {
             return false;
@@ -924,30 +950,10 @@ impl<'a> Ladder<'a> {
         if self.pair_stopped {
             return true;
         }
-        let Some((opens, best)) = &self.best else {
+        let Some((_, best)) = &self.best else {
             return false;
         };
-        let why = if self.pair_reached {
-            Some("an attempt is no worse than the routed board by KiCad's report".to_string())
-        } else if !first_done {
-            None
-        } else if opens.0 > target.open {
-            Some(format!(
-                "its first attempts left {} unconnected where the routed board has {}",
-                opens.0, target.open
-            ))
-        } else if best.diff_pairs.as_ref().is_some_and(|pairs| {
-            !pairs.pairs.iter().any(|pair| {
-                pair.links_coupled > 0 && !target.committable.contains(&pair.positive)
-            })
-        }) {
-            Some(
-                "its first attempts coupled no pair but those that couple between the routed board's tracks"
-                    .to_string(),
-            )
-        } else {
-            None
-        };
+        let why = pair_gate_reason(self.pair_reached, first_done, best, target);
         let Some(why) = why else {
             return false;
         };

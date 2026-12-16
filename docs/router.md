@@ -1084,12 +1084,16 @@ recognised pairs are tried on it:
    finds no worse than the routed board (the judgement asks no more of
    it; an ordinary ladder goes on while KiCad reports any error), and
    after its first attempts (the probed rung's continuation, or the
-   rungs of the regular pitch) where the best of them left more
-   unconnected than the routed board has, or coupled no pair but those
-   the commit couples anyway. Where the board routed again is not kept,
+   rungs of the regular pitch) where the best of them coupled no pair
+   but those the commit couples anyway. (Ending where they left more
+   unconnected than the routed board has was tried and removed: a seed
+   round wins such boards back.) Where the board routed again is not kept,
    **the commit**: the pairs the probe coupled lose their copper and are
    routed coupled between the other tracks, the others keeping the
-   copper they had; KiCad checks it. The commit does not ask for a
+   copper they had; KiCad checks it. A commit that is not kept is tried
+   once more without the pairs KiCad's report of it names in an
+   unconnected item or an error (`named_in`), or without those that
+   gained too little. The commit does not ask for a
    complete board: on a board with connections open the pairs that are
    routed are coupled between its tracks under the same judgement.
 4. **The judgement** (`no_worse`, `not_worth`). A candidate of 3 replaces
