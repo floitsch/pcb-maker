@@ -52,6 +52,9 @@ const AT_THE_PADS: [&str; 4] = [
     "a launch leads away from the link's other end",
     "would be walled in by its stubs",
 ];
+/// Why the route with the recognised pairs planned ends before it began
+/// on a large multilayer board (`Ladder::probes`).
+pub(super) const PROBED_LADDER: &str = "a large multilayer board's ladder gives its leading rung the rest of the budget, which leaves no work to route the board without the pairs where their coupled runs cost connections";
 /// What the report says of the width and gap.
 const IMPEDANCE: &str = "not controlled: the width and gap are the project's (a custom rule, the net class's pair values, else the net's track width and clearance); the tool has no stackup solver";
 
@@ -228,6 +231,165 @@ pub fn pairs_for_pass(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Vec<Recogn
         .collect()
 }
 
+/// The settings of a default route with its recognised pairs planned from
+/// the start (`KiCadBoardRouterConfig::pairs_first`): where the settings
+/// and the project's rules leave the pairs to the default (`pairs_for_pass`),
+/// the caller asks for it (route mode) and the board has a recognised pair. `None`: the route as it is.
+pub(super) fn pairs_first(
+    source_directory: &Path,
+    board_id: &str,
+    config: &KiCadBoardRouterConfig,
+) -> Option<KiCadBoardRouterConfig> {
+    if !config.pairs_first
+        || config.pair_pass
+        || config.pair_filter.is_some()
+        || config.skip_native_verification
+        || config.pin_swaps.is_some()
+        || config.tuning.engine.as_deref() == Some("topological")
+    {
+        return None;
+    }
+    let text = fs::read_to_string(source_directory.join(format!("{board_id}.kicad_pcb"))).ok()?;
+    let pcb = parse(&text).ok()?;
+    // A route from nothing only: beside copper that is kept (a repair's
+    // route, a board with its own tracks) the pass after the route is the
+    // pairs' chance.
+    if matches!(config.existing_tracks, KiCadExistingTracks::Keep)
+        && pcb
+            .children()
+            .iter()
+            .any(|item| matches!(item.head(), Some("segment" | "arc" | "via")))
+    {
+        return None;
+    }
+    let pairs = pairs_for_pass(&pcb, config);
+    if pairs.is_empty() {
+        return None;
+    }
+    let names = NetNames::of(&pcb);
+    Some(KiCadBoardRouterConfig {
+        pair_filter: Some(
+            pairs
+                .iter()
+                .map(|pair| {
+                    [
+                        names.normalize(&pair.positive).to_string(),
+                        names.normalize(&pair.negative).to_string(),
+                    ]
+                })
+                .collect(),
+        ),
+        ..config.clone()
+    })
+}
+
+/// Route mode's default route of a board with recognised pairs
+/// (docs/router.md, "Pairs first"). `first` (`pairs_first`) plans the
+/// pairs' coupled runs with the board; its ladder ends with its first
+/// attempt where KiCad finds that one with unconnected items
+/// (`Ladder::pair_gate`). Then the board is routed as it was before the
+/// pairs were planned, with the work that is left, and that board is kept
+/// unless it has more unconnected items than the first: a board that
+/// completes without the pairs completes, at the cost of the first
+/// attempt's work.
+pub(super) fn route_pairs_first(
+    source_directory: &Path,
+    board_id: &str,
+    output_directory: &Path,
+    config: &KiCadBoardRouterConfig,
+    first: &KiCadBoardRouterConfig,
+) -> Result<KiCadBoardRouterResult, String> {
+    let plain = KiCadBoardRouterConfig {
+        pairs_first: false,
+        ..config.clone()
+    };
+    let unconnected = |directory: &Path| {
+        native_report::read_kicad_report(&directory.join("drc.json"))
+            .ok()
+            .map(|report| errors_of(&report).0)
+    };
+    let routed = match route_kicad_board(source_directory, board_id, output_directory, first) {
+        Ok(routed) => routed,
+        Err(error) => {
+            if error == PROBED_LADDER {
+                eprintln!(
+                    "differential pairs: the recognised pairs' coupled runs are not routed with the board ({error}); they are tried after the route"
+                );
+            } else {
+                eprintln!(
+                    "differential pairs: the route with the recognised pairs' coupled runs failed ({error}); the board is routed without them"
+                );
+            }
+            let _ = fs::remove_dir_all(output_directory);
+            return route_kicad_board(source_directory, board_id, output_directory, &plain);
+        }
+    };
+    let Some(open) = unconnected(output_directory).filter(|open| *open > 0) else {
+        return Ok(routed);
+    };
+    let left = config.ladder_budget() - routed.work_seconds;
+    if left < WHOLE_LEAST_WORK {
+        eprintln!(
+            "differential pairs: the route with the recognised pairs' coupled runs left {open} unconnected items and {left:.0} s of work: it stays"
+        );
+        return Ok(routed);
+    }
+    eprintln!(
+        "differential pairs: the route with the recognised pairs' coupled runs left {open} unconnected items: the board is routed without them ({left:.0} s of work), and that board is kept unless it leaves more"
+    );
+    let trial = temporary_next_to(output_directory);
+    let again = route_kicad_board(
+        source_directory,
+        board_id,
+        &trial,
+        &KiCadBoardRouterConfig {
+            ladder_budget_seconds: Some(left),
+            ..plain
+        },
+    );
+    match again {
+        Ok(mut again) if unconnected(&trial).is_some_and(|plain_open| plain_open <= open) => {
+            fs::remove_dir_all(output_directory)
+                .and_then(|()| fs::rename(&trial, output_directory))
+                .map_err(|error| {
+                    format!(
+                        "failed to move {} to {}: {error}",
+                        trial.display(),
+                        output_directory.display()
+                    )
+                })?;
+            again.work_seconds += routed.work_seconds;
+            again.native_verification_seconds += routed.native_verification_seconds;
+            again.kicad_checks_charged += routed.kicad_checks_charged;
+            again.skipped.push(format!(
+                "the recognised pairs' coupled runs were not routed with the board: that route's first attempt left {open} unconnected items, and the board routed without them is kept"
+            ));
+            let report = output_directory.join("board-router.json");
+            if report.is_file() {
+                write_typed_json(&report, &again)?;
+            }
+            Ok(again)
+        }
+        other => {
+            if let Err(error) = &other {
+                eprintln!("differential pairs: the route without the pairs failed ({error})");
+            }
+            let _ = fs::remove_dir_all(&trial);
+            let mut routed = routed;
+            if let Ok(again) = other {
+                routed.work_seconds += again.work_seconds;
+                routed.native_verification_seconds += again.native_verification_seconds;
+                routed.kicad_checks_charged += again.kicad_checks_charged;
+                let report = output_directory.join("board-router.json");
+                if report.is_file() {
+                    write_typed_json(&report, &routed)?;
+                }
+            }
+            Ok(routed)
+        }
+    }
+}
+
 /// Whether routing the board again can change what the probe found of a
 /// pair: it has a link, and it coupled or its coupled run failed between
 /// the other tracks. A link that fails at the pair's own pads
@@ -339,6 +501,7 @@ pub(super) fn pass_config(
         diff_pairs: Some(true),
         diff_pairs_by_need: false,
         pair_filter: Some(pairs),
+        pairs_first: false,
         pair_pass: true,
         pair_target: None,
         existing_tracks: KiCadExistingTracks::Keep,
@@ -834,10 +997,30 @@ pub fn couple_pairs_after_route(
         .as_ref()
         .and_then(|result| result.diff_pairs.clone())
         .unwrap_or_default();
-    let routed_entries: BTreeMap<String, KiCadDiffPair> = std::mem::take(&mut report.pairs)
+    let mut routed_entries: BTreeMap<String, KiCadDiffPair> = std::mem::take(&mut report.pairs)
         .into_iter()
         .map(|pair| (pair.positive.clone(), pair))
         .collect();
+    // The route's own pairs (`pairs_first`): what it coupled stands on the
+    // board unless the pass routed the board again, and of a pair it did
+    // not couple its reason comes first.
+    let mut in_the_route: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if !whole {
+        let first = routed.diff_pairs.take().unwrap_or_default();
+        if adopted.is_none() {
+            report = KiCadDiffPairs {
+                pairs: Vec::new(),
+                ..first.clone()
+            };
+        }
+        for pair in first.pairs {
+            if pair.links_coupled > 0 {
+                routed_entries.entry(pair.positive.clone()).or_insert(pair);
+            } else if !pair.why.is_empty() {
+                in_the_route.insert(pair.positive.clone(), pair.why);
+            }
+        }
+    }
     for pair in &pairs {
         let id = ids(pair)[0].clone();
         let mut entry = entry(&kept_pcb, pair, routed_entries.get(&id));
@@ -886,19 +1069,31 @@ pub fn couple_pairs_after_route(
                 entry.links = found.links;
             }
             entry.links_coupled = 0;
+            if let Some(first) = in_the_route.get(&id).filter(|first| **first != entry.why) {
+                let after = std::mem::take(&mut entry.why);
+                entry.why = first
+                    .iter()
+                    .map(|why| format!("in the route: {why}"))
+                    .chain(
+                        after
+                            .into_iter()
+                            .map(|why| format!("after the route: {why}")),
+                    )
+                    .collect();
+            }
         }
         // What the user can do about the commonest reason.
         for why in &mut entry.why {
-            if why == SIDE_BY_SIDE {
+            if why.ends_with(SIDE_BY_SIDE) {
                 why.push_str(SIDE_BY_SIDE_LEVER);
             }
         }
         report.pairs.push(entry);
     }
-    report.on = adopted.is_some();
+    report.on = adopted.is_some() || report.pairs.iter().any(|pair| pair.links_coupled > 0);
     report.default = "recognised".into();
     report.reason = format!(
-        "{} pairs recognised by name or pin; coupled after the route where the board got no worse",
+        "{} pairs recognised by name or pin; their coupled runs are routed with the board and given up where they cost a connection, then tried once more after the route where the board gets no worse",
         pairs.len()
     );
     report.found = pairs.len();
@@ -1080,6 +1275,60 @@ mod tests {
         config.diff_pairs = None;
         config.excluded_pair_connections = vec![["USB_D+".into(), "USB_D-".into()]];
         assert!(pairs_for_pass(&pcb, &config).is_empty());
+    }
+
+    #[test]
+    fn the_default_route_plans_the_recognised_pairs_only_from_nothing() {
+        if std::env::var_os("PCB_ROUTER_DIFF_PAIRS").is_some() {
+            return;
+        }
+        let directory =
+            std::env::temp_dir().join(format!("pcb-maker-pairs-first-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let board = |extra: &str| {
+            fs::write(
+                directory.join("b.kicad_pcb"),
+                format!(
+                    "(kicad_pcb (footprint \"a\" (property \"Reference\" \"J1\") (pad \"1\" smd rect (net \"USB_D+\")) (pad \"2\" smd rect (net \"USB_D-\"))){extra})"
+                ),
+            )
+            .unwrap();
+        };
+        board("");
+        let mut config = KiCadBoardRouterConfig::default();
+        // Only where the caller asks (route mode).
+        assert!(pairs_first(&directory, "b", &config).is_none());
+        config.pairs_first = true;
+        assert!(!config.pairs_first_on() && !config.diff_pairs_on());
+        let first = pairs_first(&directory, "b", &config).expect("the pair is planned");
+        assert_eq!(
+            first.pair_filter,
+            Some(vec![["USB_D+".to_string(), "USB_D-".to_string()]])
+        );
+        assert!(first.pairs_first_on() && first.diff_pairs_on());
+        assert_eq!(first.diff_pairs_choice().default, "recognised");
+        // That route is not wrapped again, and the pass's routes are not.
+        assert!(pairs_first(&directory, "b", &first).is_none());
+        let pass = pass_config(&config, Vec::new(), 10.0, true);
+        assert!(!pass.pairs_first_on());
+        assert!(pairs_first(&directory, "b", &pass).is_none());
+        // The settings decide before it, and kept copper leaves the pairs
+        // to the pass after the route.
+        for explicit in [true, false] {
+            let settings = KiCadBoardRouterConfig {
+                diff_pairs: Some(explicit),
+                ..config.clone()
+            };
+            assert!(pairs_first(&directory, "b", &settings).is_none());
+        }
+        board(" (segment (start 0 0) (end 1 0) (width 0.2) (layer \"F.Cu\") (net \"USB_D+\"))");
+        assert!(pairs_first(&directory, "b", &config).is_none());
+        let strip = KiCadBoardRouterConfig {
+            existing_tracks: KiCadExistingTracks::Strip,
+            ..config.clone()
+        };
+        assert!(pairs_first(&directory, "b", &strip).is_some());
+        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]

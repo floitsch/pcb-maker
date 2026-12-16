@@ -211,7 +211,10 @@ pub(crate) fn plan_pairs(board: &mut core::Board, config: &KiCadBoardRouterConfi
         // the settings say (`core::Attachment::give_up_in_probe_only`): a
         // link that cannot be coupled then costs its nets nothing.
         give_up: Some(plan),
-        give_up_in_probe_only: !give_up_links(config),
+        // In the default route with the recognised pairs planned
+        // (`pairs_first`) a link in trouble goes in the route too: there
+        // the connections come first.
+        give_up_in_probe_only: !(give_up_links(config) || config.pairs_first_on()),
         clearance_aliases,
         ..core::Attachment::default()
     };

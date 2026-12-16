@@ -654,6 +654,10 @@ pub(crate) struct Ladder<'a> {
     pair_reached: bool,
     /// And the ladder ended for it (`pair_gate`).
     pair_stopped: bool,
+    /// The unconnected items of the first attempt KiCad checked
+    /// (`pair_gate`: where the route plans the recognised pairs, the
+    /// ladder ends with it unless it has none).
+    first_open: Option<usize>,
 }
 
 impl<'a> Ladder<'a> {
@@ -817,6 +821,7 @@ impl<'a> Ladder<'a> {
             ledger: Vec::new(),
             selected: None,
             pair_reached: false,
+            first_open: None,
             pair_stopped: false,
         };
         ladder.leader_first = leader_first_applies(
@@ -916,6 +921,26 @@ impl<'a> Ladder<'a> {
     /// anyway, was tried and removed: each lost 1337-v4.0 the pair a later
     /// seed round coupled (docs/experiments/pairs-budget.md).
     fn pair_gate(&mut self) -> bool {
+        // The route with the recognised pairs planned (`pairs_first`)
+        // ends with its first attempt where that one has unconnected
+        // items: the rest of the budget is the route's without them
+        // (`pair_pass::route_pairs_first`).
+        if self.config.pairs_first_on()
+            && self.first_open.is_some_and(|open| open > 0)
+            && self.best.is_some()
+        {
+            if !self.pair_stopped {
+                let why = "its first attempt has unconnected items by KiCad's report";
+                eprintln!(
+                    "ladder: the route with the recognised pairs' coupled runs: {why}: no further attempts"
+                );
+                self.skipped.push(format!(
+                    "further attempts of the route with the recognised pairs' coupled runs did not run: {why}"
+                ));
+                self.pair_stopped = true;
+            }
+            return true;
+        }
         if self.config.pair_target.is_none() || !self.pair_reached || self.best.is_none() {
             return false;
         }
@@ -1394,6 +1419,9 @@ impl<'a> Ladder<'a> {
         else {
             return;
         };
+        if self.first_open.is_none() {
+            self.first_open = Some(super::pair_pass::errors_of(&report).0);
+        }
         if let Some(target) = &self.config.pair_target {
             let (open, errors) = super::pair_pass::errors_of(&report);
             self.pair_reached |= open <= target.open
@@ -1811,6 +1839,14 @@ impl<'a> Ladder<'a> {
                 break;
             }
             rungs.push((mode, board, attempt));
+        }
+        // The probed ladder gives its leader the rest of the budget: no
+        // work would be left to route the board without the pairs where
+        // their coupled runs cost connections, so the route with the
+        // recognised pairs planned ends here, before any work
+        // (`pair_pass::route_pairs_first` routes the board without them).
+        if !rungs.is_empty() && config.pairs_first_on() {
+            return Err(super::pair_pass::PROBED_LADDER.into());
         }
         // Route mode: the probes target `PROBE_SHARE` of the budget (in a
         // layout, `probe_seconds` each). Every probe completes its first

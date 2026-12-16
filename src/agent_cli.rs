@@ -738,6 +738,7 @@ fn route(arguments: Vec<String>) -> Result<KiCadRunStatus, Failure> {
     // Route mode: differential pairs couple where the project's rules ask
     // for them, unless the settings say (`diff_pairs_choice`).
     config.diff_pairs_by_need = true;
+    config.pairs_first = true;
     config.native_candidate_ranker = Some(pcb_kicad::route_candidate_ranker(
         Path::new(source),
         board_id,

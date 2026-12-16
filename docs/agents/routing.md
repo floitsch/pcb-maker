@@ -331,8 +331,19 @@ Entry point and cookbook: [../agents.md](../agents.md).
     are called; `describe-kicad-board` lists them (`diff_pairs`, with
     `interface` and `recognised_by`). Two nets whose names merely end like
     a pair's (a display's `C1P`/`C1N`, a crystal's, a battery's `PACK+`/`PACK-`)
-    are not coupled. The board is routed as always first; then the tool
-    tries the pairs coupled (with work left in the budget and no
+    are not coupled. `route-kicad-board` routes the pairs' coupled runs
+    with the board from the start where the board is routed from nothing
+    (`--strip`, or a board without tracks) and is not a large multilayer
+    one (four copper layers and 120 connections, whose route takes the
+    whole budget in one attempt): a run that finds no room there is
+    given up and its pair routed single-ended in the same route, and
+    where that route's first attempt leaves any unconnected item the
+    board is routed as it is without pairs with the work that is left,
+    and that board is kept unless it leaves more (the run says so:
+    `differential pairs: the route with the recognised pairs' coupled
+    runs left 4 unconnected items: the board is routed without them`).
+    After the route, on every board, the tool
+    tries the pairs coupled once more (with work left in the budget and no
     connection open, the whole board again with the pairs as coupled
     runs; else, and always, also on a board that used its whole budget or
     has connections open, the pairs alone between the tracks that are
@@ -352,7 +363,8 @@ Entry point and cookbook: [../agents.md](../agents.md).
     (the two track lengths apart; the review's `emc.pair-skew` judges the
     same number), `width_mm`, `gap_mm` with their `source`, and `why`
     where the coupled route was not taken (`default` is `recognised`
-    then). The commonest reason is the placement: a pair couples between
+    then; a reason that begins `in the route:` is the first route's, one
+    that begins `after the route:` the later try's). The commonest reason is the placement: a pair couples between
     two parts whose pads of the pair lie side by side, so keep a pair's
     series resistors or capacitors side by side (a row of the two in
     constraints.json) and near one end. The board is routed a second
