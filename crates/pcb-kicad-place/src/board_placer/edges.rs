@@ -11,7 +11,8 @@ use pcb_placer as core;
 /// Parts on `"edge": "any"` settle first without that constraint (in a
 /// placement thrown away); each then keeps to the board edge nearest to
 /// where it settled, the one along its long side on a near tie, and not
-/// an edge a part too long to share it lies along (`open_edges`). Rewrites
+/// an edge a part too long to share it lies along or one the parts held in
+/// place leave no room at (`open_edges`). Rewrites
 /// the constraints and returns the choices.
 pub(super) fn choose_any_edges(
     source_directory: &Path,
@@ -90,7 +91,13 @@ pub(super) fn choose_any_edges(
             let open = if sides.is_empty() {
                 open_edges(
                     placed.body_half,
-                    others.map(|other| (other.body_center, other.body_half)),
+                    others.map(|other| {
+                        (
+                            other.body_center,
+                            other.body_half,
+                            other.fixed && other.side == placed.side,
+                        )
+                    }),
                     bounds,
                 )
             } else {
@@ -113,20 +120,26 @@ pub(super) fn choose_any_edges(
 
 /// The edges (left, top, right, bottom) of a rectangular board (its box
 /// `bounds`) where a part with the half sizes `part_half` can lie, by the
-/// bodies `others` (centre, half sizes) of the placement without its
-/// entry: not an edge along which another part lies that is too long to
-/// share it (its length along the edge and the part's smaller side
-/// together exceed the edge: a pin header as long as the board along a
-/// long edge leaves a connector the short edges). Where no edge is left,
-/// all four.
+/// bodies `others` (centre, half sizes, whether held in place on the
+/// part's side) of the placement without its entry. An edge is left out
+/// along which another part lies that is too long to share it (its length
+/// along the edge and the part's smaller side together exceed the edge: a
+/// pin header as long as the board along a long edge leaves a connector
+/// the short edges), and one where the parts held in place leave no
+/// stretch as long as the part's smaller side in the strip that deep
+/// along the edge (mounting holes near a short edge). Necessary
+/// conditions both: the part's smaller side is the least it needs either
+/// way. Where no edge is left, all four.
 fn open_edges(
     part_half: [f64; 2],
-    others: impl Iterator<Item = ([f64; 2], [f64; 2])>,
+    others: impl Iterator<Item = ([f64; 2], [f64; 2], bool)>,
     bounds: [f64; 4],
 ) -> [bool; 4] {
     let least = part_half[0].min(part_half[1]) * 2.0;
     let mut open = [true; 4];
-    for (center, half) in others {
+    // Per edge, the stretches along it that held parts take of its strip.
+    let mut taken: [Vec<[f64; 2]>; 4] = Default::default();
+    for (center, half, held) in others {
         // The gap from the body to each edge, and its length along it.
         let gaps = [
             center[0] - half[0] - bounds[0],
@@ -137,9 +150,29 @@ fn open_edges(
         for (slot, gap) in gaps.into_iter().enumerate() {
             let axis = (slot + 1) % 2;
             let edge = bounds[axis + 2] - bounds[axis];
-            if gap < least && 2.0 * half[axis] + least > edge + 1.0e-6 {
+            if gap >= least - 1.0e-6 {
+                continue;
+            }
+            if 2.0 * half[axis] + least > edge + 1.0e-6 {
                 open[slot] = false;
             }
+            if held {
+                taken[slot].push([center[axis] - half[axis], center[axis] + half[axis]]);
+            }
+        }
+    }
+    for (slot, taken) in taken.iter_mut().enumerate() {
+        let axis = (slot + 1) % 2;
+        taken.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut from = bounds[axis];
+        let mut free = 0.0f64;
+        for stretch in taken.iter() {
+            free = free.max(stretch[0] - from);
+            from = from.max(stretch[1]);
+        }
+        free = free.max(bounds[axis + 2] - from);
+        if free < least - 1.0e-6 {
+            open[slot] = false;
         }
     }
     if open.iter().any(|open| *open) {
@@ -225,8 +258,8 @@ mod tests {
         // nearest to the top edge.
         let bounds = [0.0, 0.0, 62.0, 22.0];
         let headers = [
-            ([31.0, 1.5], [30.985, 1.77]),
-            ([31.0, 20.5], [30.985, 1.77]),
+            ([31.0, 1.5], [30.985, 1.77], false),
+            ([31.0, 20.5], [30.985, 1.77], false),
         ];
         let connector = ([40.0, 7.0], [5.0, 3.0]);
         let open = open_edges(connector.1, headers.into_iter(), bounds);
@@ -241,18 +274,39 @@ mod tests {
         );
         // A shorter part at the top edge leaves the connector room beside
         // it, a long one in the middle of the board is not at an edge.
-        let short = [([20.0, 1.5], [20.0, 1.77]), ([31.0, 11.0], [30.985, 1.77])];
+        let short = [
+            ([20.0, 1.5], [20.0, 1.77], false),
+            ([31.0, 11.0], [30.985, 1.77], false),
+        ];
         assert_eq!(
             open_edges(connector.1, short.into_iter(), bounds),
             [true; 4]
         );
         // Long parts along every edge: all four stay, as without the rule.
         let ring = [
-            ([31.0, 1.5], [30.985, 1.77]),
-            ([31.0, 20.5], [30.985, 1.77]),
-            ([1.5, 11.0], [1.77, 10.9]),
-            ([60.5, 11.0], [1.77, 10.9]),
+            ([31.0, 1.5], [30.985, 1.77], false),
+            ([31.0, 20.5], [30.985, 1.77], false),
+            ([1.5, 11.0], [1.77, 10.9], false),
+            ([60.5, 11.0], [1.77, 10.9], false),
         ];
         assert_eq!(open_edges(connector.1, ring.into_iter(), bounds), [true; 4]);
+        // Two mounting holes 6.5 mm from the left edge, 6 mm free between
+        // their courtyards and less beside them: no stretch of 6.13 mm for
+        // a connector 6.13 mm deep. The same holes 8.5 mm from the right
+        // edge are behind it.
+        let holes = [
+            ([6.5, 6.0], [2.1, 2.1], true),
+            ([6.5, 16.2], [2.1, 2.1], true),
+            ([53.5, 6.0], [2.1, 2.1], true),
+            ([53.5, 16.2], [2.1, 2.1], true),
+        ];
+        let usb = [3.065, 5.03];
+        assert_eq!(
+            open_edges(usb, holes.into_iter(), bounds),
+            [false, true, true, true]
+        );
+        // Not held in place (or on the other side): they make way.
+        let loose = holes.map(|(center, half, _)| (center, half, false));
+        assert_eq!(open_edges(usb, loose.into_iter(), bounds), [true; 4]);
     }
 }
