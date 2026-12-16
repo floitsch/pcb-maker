@@ -136,27 +136,27 @@ const fn commercial(mut rule: KiCadReviewRule) -> KiCadReviewRule {
 
 fn nothing(_: &Context, _: &mut Vec<Raw>) {}
 
-/// The rule the layer above fills in from the project's rules (the supply
-/// widths need the net classes): listed here so that it can be switched
-/// off and accepted like any other.
+/// The rule the layer above fills in from the project's rules (which nets
+/// are on a power path needs the net classes): listed here so that it can
+/// be switched off and accepted like any other.
 pub const THIN_TRACK_RULE: &str = "power.thin-track";
 /// The rule the layer above fills in from the pairs' pad orders.
 pub const PAIR_ORDER_RULE: &str = "emc.pair-crossed-ends";
 
 /// Every rule, in the order of the documentation.
-pub static REVIEW_RULES: [KiCadReviewRule; 28] = [
+pub static REVIEW_RULES: [KiCadReviewRule; 29] = [
     rule(
         THIN_TRACK_RULE,
-        "a power path runs through a thin track",
-        "A track far thinner than the rest of a power path heats up and drops voltage at the current the path was made for.",
-        "Check the current the net carries; give the net a class with a track width (router config net_classes) or widen the stretch.",
+        "a power path's narrowest track carries little current",
+        "A power path carries what its narrowest stretch carries: over that current the stretch heats up and drops voltage.",
+        "Hold the current the net carries against the finding's figure; where it is more, give the net a class with a track width (router config net_classes) or widen the stretch, else accept it.",
         nothing,
     ),
     rule(
         "power.decoupling-far",
         "an IC has no decoupling capacitor near its supply pins",
         "The capacitor supplies the IC's switching current through the inductance of the path between them; far away it does little.",
-        "Move a capacitor of the rail to the IC's supply pin (a near entry in constraints.json holds it there), or add one in the schematic.",
+        "A finding of an IC: move a capacitor of the rail to its supply pin (a near entry in constraints.json holds it there). A finding of a rail (fewer capacitors than ICs, or none): add capacitors in the schematic, or accept it where the ICs are slow or share one by intent.",
         power::decoupling_far,
     ),
     rule(
@@ -231,10 +231,17 @@ pub static REVIEW_RULES: [KiCadReviewRule; 28] = [
     ),
     rule(
         "emc.pair-skew",
-        "the two lines of a differential pair differ in length",
+        "the two lines of a differential pair differ in length by more than the interface tolerates",
         "A length difference turns part of the differential signal into common mode, which radiates, and at high rates closes the eye.",
-        "Match the lengths near the mismatched end (the router's length_matching), or accept it for a slow pair.",
+        "Match the lengths near the mismatched end (the route does it where the shorter line has room; verdict.diff_pairs.pairs[].skew_note says why not), or accept it for a link that runs slower than the tolerance assumes (USB at full speed).",
         emc::pair_skew,
+    ),
+    rule(
+        "emc.pair-apart",
+        "the two lines of a fast differential pair run apart",
+        "Apart, the two lines are two single-ended tracks: each picks up and radiates on its own, and the impedance the interface asks of the pair is not there.",
+        "Route the two lines side by side (the route's verdict.diff_pairs names why it did not: often the pads at one end, or series parts standing apart), or accept it for a link that runs slowly.",
+        emc::pair_apart,
     ),
     rule(
         PAIR_ORDER_RULE,
@@ -353,8 +360,8 @@ pub(super) struct Raw {
     pub rule: &'static str,
     pub severity: KiCadReviewSeverity,
     /// What it is about, as the accepted entry names it: a part
-    /// (`U3`), a pin (`U3:5`), a net (`USB_D+`), a part and a net
-    /// (`U3 +3V3`), `board`.
+    /// (`U3`), a pin (`U3:5`), a net (`USB_D+`, a rail `+3V3`), a part
+    /// and a net (`U3 +3V3`), `board`.
     pub object: String,
     pub what: String,
     pub nets: Vec<String>,

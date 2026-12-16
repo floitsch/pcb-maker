@@ -1101,8 +1101,7 @@ recognised pairs are tried on it:
    of each net's track beside the other than the board had (`GAIN`; the
    share is measured on the same layer, within 20 degrees of parallel, the
    copper at most max(0.3 mm, 1.5 widths) apart), with the two track
-   lengths no further apart than before or than 3.8 mm (the review's
-   `emc.pair-skew` limit); the board routed again must also not lose
+   lengths no further apart than before or than 3.8 mm; the board routed again must also not lose
    side-by-side share over all recognised pairs. Else the board stays as
    routed: a board that completes without pairs completes with the default.
 
@@ -1134,8 +1133,10 @@ the other, `partly coupled` from a fifth, else `single-ended`),
 `summary` is the verdict's one line and `impedance` says that it is not
 controlled (the width and gap are the project's rule or class values, else
 the net's width and clearance; there is no stackup solver). The review's
-`emc.pair-skew` and `emc.pair-crossed-ends` judge the same recognised
-pairs.
+`emc.pair-skew`, `emc.pair-apart` and `emc.pair-crossed-ends` judge the
+same recognised pairs: the skew of a pair that runs side by side against
+the same tolerance (`skew_within`), and a pair of a fast interface that
+is `single-ended`.
 
 ### Pair points and links
 

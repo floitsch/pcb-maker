@@ -11,17 +11,17 @@ often each rule fires on designers' boards and on ours.
 
 | Class | Meaning | Count |
 | --- | --- | ---: |
-| **a** | Sound, and the board file shows it: a rule of the review. | 24 |
+| **a** | Sound, and the board file shows it: a rule of the review. | 25 |
 | **a, later** | Sound and detectable, not in the review yet. | 10 |
 | **DRC** | Sound, and KiCad's check already says it against the project's rules: not repeated. | 8 |
 | **b** | Sound, but not detectable from what the tool has (currents, the stack-up, edge rates, the case, the designer's intent). | 15 |
 | **c** | Cargo cult, outdated, or true only in a corner that the usual statement leaves out. | 18 |
 
-75 tips, each counted by the verdict on the tip as it is usually stated.
+76 tips, each counted by the verdict on the tip as it is usually stated.
 Four of the **b** and **c** tips have a rule for the part of them that
 holds (an open via in a pad, a through-hole pad solid in a pour, probe
-access on a product, a neck in a power path), so the review has 28
-rules. Three things decided a verdict:
+access on a product, the narrowest track of a power path), so the review
+has 29 rules. Three things decided a verdict:
 
 1. **Is there a mechanism?** A tip with physics behind it (the return
    current follows the track) is kept; a tip that survives only as a
@@ -71,9 +71,9 @@ written, so their figures come through secondary sources and are marked).
 
 | Tip | Verdict | Reasoning | Source |
 | --- | --- | --- | --- |
-| A decoupling capacitor close to the IC's supply pins. | **a**: `power.decoupling-far` | The loop between capacitor and pin is the inductance that limits it. No source gives a distance ("as close as possible"); the rule asks for one capacitor of the rail within 15 mm of the IC, where at 10 mm it still fired on half the designers' boards. | [TI SCAA082A](https://www.ti.com/lit/an/scaa082a/scaa082a.pdf) |
+| A decoupling capacitor close to the IC's supply pins. | **a**: `power.decoupling-far` | The loop between capacitor and pin is the inductance that limits it. No source gives a distance ("as close as possible"); the rule asks for one capacitor of the rail within 15 mm of the IC, where at 10 mm it still fired on half the designers' boards. Whose fault a far IC is depends on the rail: with a capacitor per IC or more it is the placement's and reported per IC; with fewer capacitors than ICs (or none) it is the schematic's and reported once for the rail as a note, with the counts ("+3V3 has 1 decoupling capacitor for 7 ICs"). | [TI SCAA082A](https://www.ti.com/lit/an/scaa082a/scaa082a.pdf) |
 | Input and output capacitors at a regulator. | **a**: the same rule | A regulator is an IC with two rails; any capacitor of the rail counts, bulk ones too. | [TI SNVA021C](https://www.ti.com/lit/pdf/snva021) |
-| One capacitor per power pin. | **b** | Depends on the package and on whether there is a plane pair: over planes, several pins share capacitors. The rule above asks per IC and rail. | [Altium](https://resources.altium.com/p/when-does-decoupling-capacitor-location-matter-pcb) |
+| One capacitor per power pin. | **b** | Depends on the package and on whether there is a plane pair: over planes, several pins share capacitors. The rule above asks per IC and rail, and says nothing of a rail with fewer capacitors than ICs while each IC has one within 15 mm. | [Altium](https://resources.altium.com/p/when-does-decoupling-capacitor-location-matter-pcb) |
 | Value ladders: 100 nF + 10 nF + 1 nF at each pin. | **c** | From leaded capacitors, where the small value had the lower inductance. In one SMD package size the inductance is the same, and unequal values add an anti-resonance between them; several of one value is the better default. | [Altium, power integrity myths](https://resources.altium.com/p/5-power-integrity-myths-ac-edition) |
 | The track must pass the capacitor before the pin; the via comes after the capacitor. | **c** as stated | What counts is the loop inductance of capacitor, vias and plane; with planes the order is irrelevant. | [Intel](https://www.intel.com/content/www/us/en/docs/programmable/683073/current/mounting-inductance.html) |
 
@@ -91,7 +91,8 @@ written, so their figures come through secondary sources and are marked).
 | Tip | Verdict | Reasoning | Source |
 | --- | --- | --- | --- |
 | USB-C: CC1 and CC2 each need their own 5.1 kOhm to ground. | **a**: `power.usb-c-cc` | A netlist fact, and the best-known USB-C mistake: on one shared resistor a marked cable pulls the pair below the detection threshold. | [Benson Leung](https://people.kernel.org/bleung/how-to-design-a-proper-usb-c-power-sink-hint-not-the-way-raspberry-pi-4) |
-| Match a differential pair's lengths (USB 2.0 high speed: 50 mil). | **a**: `emc.pair-skew`, a note at 3.8 mm | The tight figure is for high speed; most pairs here are full-speed USB. A project's own skew rule is KiCad's to check. The route itself is stricter than this note: it lengthens the shorter net of a pair that runs side by side to its interface's tolerance (USB 2.0 1.1 mm, HDMI 0.75 mm, gigabit lanes 0.15 mm) and reports each pair against it (`verdict.diff_pairs.pairs[].skew_within`), and reports the matched groups' spread (`verdict.length_groups`); docs/router.md, "Length matching by default". | [TI SPRAAR7](https://ti.com/lit/spraar7) |
+| Match a differential pair's lengths (USB 2.0 high speed: 50 mil). | **a**: `emc.pair-skew`, a note at the interface's tolerance | The tolerance is the one the route matches a pair to and reports it against (`verdict.diff_pairs.pairs[].skew_within`): USB 2.0 1.1 mm, HDMI 0.75 mm, Ethernet 0.25 mm, the gigabit lanes 0.15 mm, none for CAN and RS-485 (docs/router.md, "Length matching by default"), so the review and the verdict say the same of a pair, on a designer's board as on ours. It judges pairs that run side by side; one that runs apart is the next row's. Until 2026-12-16 it noted every interface at 3.8 mm. USB's figure is the high-speed one and the board does not say the speed: a note, to accept at full speed. A project's own skew rule is KiCad's to check. | [TI SPRAAR7](https://ti.com/lit/spraar7); the Toradex Layout Design Guide through docs/experiments/length-match.md |
+| Route a differential pair's two lines side by side. | **a** for fast interfaces: `emc.pair-apart` | Apart, the lines are two single-ended tracks without the pair's impedance and common-mode rejection. Reported for a recognised pair of an interface that tolerates under 1 mm of skew (HDMI, Ethernet, the gigabit lanes) with under a fifth of its track side by side, the verdict's `single-ended`. Not for USB 2.0: at full speed, and at high speed over the centimetres of a small board, two separate lines work; no designer's board of the benchmark set routes a fast pair apart, and at least one routes USB 2.0 so. | [TI SPRAAR7](https://ti.com/lit/spraar7) |
 | A pair's pins should be in the same order at both ends. | **a**: `emc.pair-crossed-ends` | Otherwise the lines cross: vias or a detour. The tool's own finding (the pair-order verdict). | [routing.md](agents/routing.md) |
 | ESD protection at every external connector, placed at the connector. | **a**: `emc.usb-no-esd`, `emc.esd-far` | The protector must see the discharge before the IC. Missing protection is a note on a personal board and worth a look on a product; only USB is recognised so far. | [TI SLVA680](https://ti.com/lit/pdf/slva680) |
 | I2C needs pull-ups. | **a**: `power.i2c-pull-up`, a note | A netlist fact; a note because a module on the bus often brings them. | [TI SLVA689](https://ti.com/lit/SLVA689) |
@@ -105,7 +106,7 @@ written, so their figures come through secondary sources and are marked).
 
 | Tip | Verdict | Reasoning | Source |
 | --- | --- | --- | --- |
-| Size tracks for their current (IPC-2221 / IPC-2152). | **b** for the width, **a** for the neck: `power.thin-track` | The current is not on the board, so no width is "too thin". What the board shows is a power path that is wide for most of its length and necks down: that is reported. | [DigiKey's calculator](https://www.digikey.ca/en/resources/conversion-calculators/conversion-calculator-pcb-trace-width), [Altium](https://resources.altium.com/p/ipc-2221-vs-2152-truth-about-pcb-trace-current-ratings); the standards not reached |
+| Size tracks for their current (IPC-2221 / IPC-2152). | **b** for the current, **a** for the narrowest stretch: `power.thin-track`, a note | The current is not on the board, so no width is "too thin" for certain. What the board shows is the narrowest stretch of a power path, and IPC-2221's formula says what that carries: the note gives the width, its length and the current at a 10 K rise, where that is under 0.7 A (a track under 0.19 mm), for the reader to hold against the net's current. The same statement for a net drawn thin throughout and for one that necks down: until 2026-12-16 only the neck was reported, so a designer's thin net was silent and the tool's, widened in part, was not. The limit sits under the common 0.2 mm track (0.74 A), so a 100 mA rail at the default width is not named; at 1 A (0.3 mm and under) the rule fired on 75 of 109 designers' boards. | [DigiKey's calculator](https://www.digikey.ca/en/resources/conversion-calculators/conversion-calculator-pcb-trace-width), [Altium](https://resources.altium.com/p/ipc-2221-vs-2152-truth-about-pcb-trace-current-ratings); the standards not reached |
 | One via per ampere (or per 0.5 A). | **c** as a number, **b** | No source stands behind the figure; measurements show a via runs at the temperature of the track that feeds it. | [Brooks and Adam](https://signalintegrityjournal.com/articles/1459-vias-are-cooler-than-we-think) |
 | Switching converter: inductor at the switch pin, small switch node, input capacitor at the IC. | **a**: `power.switch-inductor-far`; the capacitor by `power.decoupling-far` | The switch node carries the full edge. Recognised by a pin named `SW`, `LX`, `PH`. | [TI SNVA021C](https://www.ti.com/lit/pdf/snva021) |
 | Keep the feedback track away from the inductor and the switch node. | **a, later** | Detectable once the feedback net is recognised (`FB` pin). | [TI SNVA021C](https://www.ti.com/lit/pdf/snva021) |
@@ -172,32 +173,34 @@ written, so their figures come through secondary sources and are marked).
 
 `review-kicad-board` on the designers' boards of the 109 benchmark
 boards and on this tool's layouts of the same boards (the night of
-2026-12-15, 108 with a result). "Ours only": boards where the rule fires
-on our layout and not on the designer's.
+2026-12-16, main `526be5ee`, 108 with a result; the review of main
+`6886d184` with the three rules as changed on 2026-12-16). "Ours only":
+boards where the rule fires on our layout and not on the designer's.
 
 | Rule | Designers: boards | findings | Ours: boards | findings | Ours only |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `power.thin-track` | 33 | 87 | 77 | 412 | 47 |
-| `power.decoupling-far` | 64 | 277 | 77 | 390 | 15 |
+| `power.thin-track` | 29 | 120 | 55 | 324 | 27 |
+| `power.decoupling-far` | 64 | 247 | 77 | 365 | 15 |
 | `power.usb-c-cc` | 2 | 3 | 2 | 3 | 0 |
 | `power.i2c-pull-up` | 19 | 59 | 19 | 59 | 0 |
 | `power.switch-inductor-far` | 3 | 12 | 7 | 17 | 5 |
-| `power.exposed-pad-no-vias` | 19 | 41 | 20 | 56 | 8 |
+| `power.exposed-pad-no-vias` | 19 | 41 | 22 | 59 | 9 |
 | `power.mains-clearance` | 0 | 0 | 0 | 0 | 0 |
-| `emc.plane-gap` | 34 | 111 | 39 | 131 | 18 |
+| `emc.plane-gap` | 34 | 111 | 36 | 89 | 17 |
 | `emc.no-ground-pour` | 2 | 2 | 0 | 0 | 0 |
 | `emc.crystal-far` | 7 | 29 | 12 | 30 | 7 |
-| `emc.track-under-crystal` | 14 | 27 | 21 | 56 | 9 |
+| `emc.track-under-crystal` | 14 | 27 | 20 | 55 | 8 |
 | `emc.antenna-not-at-edge` | 1 | 1 | 3 | 3 | 3 |
-| `emc.pair-skew` | 1 | 1 | 9 | 11 | 9 |
+| `emc.pair-skew` | 0 | 0 | 9 | 13 | 9 |
+| `emc.pair-apart` | 0 | 0 | 3 | 12 | 3 |
 | `emc.pair-crossed-ends` | 11 | 36 | 11 | 36 | 0 |
 | `emc.usb-no-esd` | 13 | 17 | 13 | 17 | 0 |
 | `emc.esd-far` | 7 | 12 | 11 | 17 | 8 |
 | `dfm.via-in-pad` | 60 | 103 | 0 | 0 | 0 |
-| `dfm.solid-through-hole` | 24 | 39 | 15 | 27 | 2 |
+| `dfm.solid-through-hole` | 24 | 39 | 12 | 24 | 2 |
 | `dfm.fine-features` | 20 | 24 | 15 | 18 | 0 |
 | `mech.connector-not-at-edge` | 1 | 1 | 2 | 10 | 1 |
-| `mech.mounting-hole-clearance` | 15 | 64 | 19 | 74 | 6 |
+| `mech.mounting-hole-clearance` | 15 | 64 | 19 | 73 | 6 |
 | `mech.no-mounting-holes` | 10 | 10 | 9 | 9 | 0 |
 | `test.debug-access` | 5 | 6 | 5 | 6 | 0 |
 | `doc.no-revision` | 53 | 53 | 61 | 61 | 9 |
@@ -206,19 +209,58 @@ on our layout and not on the designer's.
 | commercial only: `dfm.few-parts-on-second-side` | 16 | 16 | 16 | 16 | 0 |
 | commercial only: `test.probe-access` | 44 | 44 | 43 | 43 | 0 |
 
-A designer's board has 7 findings at the median (personal; 18 at the
-90th percentile), ours 12 (28). Two of the 109 designers' boards have
-none.
+A designer's board has 6 findings at the median (personal; 18 at the
+90th percentile), ours 10 (27). Three of the 109 designers' boards have
+none. By severity the designers' boards have 2 likely problems, 374
+worth a look and 641 notes; ours 2, 526 and 772.
+
+The three rules changed on 2026-12-16, on the same boards with the
+review before the change (main `6886d184`):
+
+| Rule | Designers: boards | findings | Ours: boards | findings | Ours only |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `power.thin-track`, a neck only | 33 | 87 | 78 | 413 | 47 |
+| `power.thin-track`, the narrowest stretch under 0.7 A | 29 | 120 | 55 | 324 | 27 |
+| `power.decoupling-far`, per IC | 64 | 277 | 77 | 390 | 15 |
+| `power.decoupling-far`, per IC or per rail | 64 | 247 | 77 | 365 | 15 |
+| `emc.pair-skew`, 3.8 mm for every pair | 1 | 1 | 9 | 10 | 9 |
+| `emc.pair-skew`, the interface's tolerance, side by side | 0 | 0 | 9 | 13 | 9 |
+| `emc.pair-apart` (new) | 0 | 0 | 3 | 12 | 3 |
 
 What the table says about the rules:
 
-- **`power.decoupling-far` still fires on 64 designers' boards**: on 38
-  as worth-a-look (a capacitor of the rail exists, more than 15 mm
-  away) and on 42 as a note (no capacitor on that rail at all). It is
-  the rule with the most findings, and the one where reading them on
-  designers' boards most often ended in "true, and nobody minded": slow
-  logic far from its capacitor. It stays because it is what the advice
-  is about; the threshold is the lever if it nags.
+- **`power.thin-track` is one statement for both now.** As a neck it
+  fired on 47 of our layouts and not on the designers' boards of them,
+  39 of 221 such findings on nets the designer draws just as thin at one
+  width (docs/experiments/power-width.md). As the narrowest stretch it
+  fires on 29 designers' boards and 55 of ours, 27 ours only: what is
+  left is a difference in the copper. Our power paths have 2 mm or more
+  under 0.13 mm on 46 layouts, the designers' on 12 boards; the route
+  leaves a power path at its class's width where the wider track has no
+  room. By limit, designers' boards and ours: 0.3 mm and under (1 A) 75
+  and 83, 0.2 mm and under (0.74 A) 55 and 72, under 0.19 mm (0.7 A, the
+  rule) 29 and 55, under 0.13 mm (0.55 A) 12 and 46.
+- **`power.decoupling-far` still fires on 64 designers' boards**: on 27
+  for an IC far from the capacitors of a rail that has one per IC (82
+  findings, worth-a-look), on 16 for a rail with fewer capacitors than
+  ICs (26 notes) and on 42 for a rail with no capacitor at all (139
+  notes). On ours: 53 layouts and 193 findings for an IC, 20 and 34 for
+  a rail with too few, 41 and 138 for a rail with none. The night's
+  layouts are from before the placement dealt one small capacitor per IC
+  (merge e18ea68e, docs/experiments/decap-place.md), so the count per IC
+  on ours is that of the older placement. The rails without any
+  capacitor are most of the designers' findings, nearly all with one
+  IC on the rail (139 notes per rail against 148 per IC before): they
+  are notes, and the first candidate to narrow.
+- **The pair rules find nothing on the designers' boards**: no
+  recognised pair that runs side by side there is over its interface's
+  tolerance, and no fast pair runs apart. The one finding at 3.8 mm was a
+  USB 2.0 pair routed as two lines, 4.9 mm apart in length: not a
+  finding any more. Ours: 13 pairs on 9 layouts side by
+  side and over the tolerance (8 of them USB 2.0 between 1.4 and 6.8 mm,
+  which the verdict reports as not within), and 12 fast pairs apart on 3
+  layouts (Ethernet and PCI Express on a carrier board, a camera lane,
+  a USB 3 pair).
 - **`doc.no-revision` fires on half the boards** and is a note for that
   reason.
 - **`dfm.via-in-pad` fires on 60 designers' boards and on none of ours**:
@@ -226,20 +268,35 @@ What the table says about the rules:
 - **`power.mains-clearance` never fired**: no benchmark board has a net
   named like mains. The rule is tested on its fixture only.
 - The first versions of several rules fired on most boards and were
-  changed: a thin supply (78 boards) became a neck in a power path; a
-  tombstone finding per part (1,512 findings) became one commercial
-  note; a connector with a plug side (52 boards, key switches among
-  them) became a plug-in connector by its footprint; gaps of a via's
-  clearance hole were taken out of `emc.plane-gap`.
+  changed: a thin supply (78 boards) became a neck in a power path and
+  then the narrowest stretch under a current; a tombstone finding per
+  part (1,512 findings) became one commercial note; a connector with a
+  plug side (52 boards, key switches among them) became a plug-in
+  connector by its footprint; gaps of a via's clearance hole were taken
+  out of `emc.plane-gap`.
+
+Rules that fire on more than a third of the designers' boards, and why
+each stays as it is for now:
+
+| Rule | Designers' boards | Judgement |
+| --- | ---: | --- |
+| `power.decoupling-far` | 64 (59 %) | Nags. 42 of the boards have it for a rail without any capacitor, mostly true and harmless; without those notes it would fire on 38. Narrowing the no-capacitor case (only rails with two ICs or more, or only digital ICs) is the next step. |
+| `dfm.via-in-pad` | 60 (55 %) | A note, and true: whether the vias are filled is not in the board file. Acceptable as a note; the size of pad that counts as small could be lowered. |
+| `doc.no-revision` | 53 (49 %) | A note, one line per board, true. Stays. |
+| commercial only: `dfm.fiducials` | 98 (90 %) | The benchmark boards are not products; on a product the question is right. Stays commercial only. |
+| commercial only: `dfm.tombstone` | 73 (67 %) | One note per board on a weak effect. The weakest rule of the review: a candidate to drop or to bound by the copper ratio. |
+| commercial only: `test.probe-access` | 44 (40 %) | As fiducials: right for a product, and the benchmark boards are none. |
+
+`emc.plane-gap` (34 boards, 31 %) and `power.thin-track` (29, 27 %) are
+just under a third.
 
 Where ours fires and the designer's does not is where our layouts are
 worse than the designers' in a way a reviewer would name:
-`power.thin-track` (47 boards: a supply widened where there was room and
-left thin where there was not, which a designer draws at one width),
-`emc.plane-gap` (18), `power.decoupling-far` (15), `emc.pair-skew` (9;
-the pair rules judge the recognised pairs since 2026-12-15, these two
-rows are of that night's binary: docs/experiments/pairs-default.md),
-`emc.track-under-crystal` (9), `emc.esd-far` (8),
-`power.exposed-pad-no-vias` (8: the designers' thermal vias are not
-carried over), `emc.crystal-far` (7), `mech.mounting-hole-clearance`
-(6), `power.switch-inductor-far` (5), `emc.antenna-not-at-edge` (3).
+`power.thin-track` (27 boards: a power path left at its class's width
+where the designer's is wider), `emc.plane-gap` (17),
+`power.decoupling-far` (15), `emc.pair-skew` (9),
+`power.exposed-pad-no-vias` (9: the designers' thermal vias are not
+carried over), `doc.no-revision` (9), `emc.track-under-crystal` (8),
+`emc.esd-far` (8), `emc.crystal-far` (7), `mech.mounting-hole-clearance`
+(6), `power.switch-inductor-far` (5), `emc.antenna-not-at-edge` (3),
+`emc.pair-apart` (3).

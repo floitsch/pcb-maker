@@ -38,11 +38,25 @@ fn rail_capacitors(context: &Context) -> BTreeMap<String, Vec<(String, [f64; 2])
     capacitors
 }
 
-/// Per IC and rail: no capacitor of the rail within `DECOUPLING_FAR_MM`
-/// of any of the IC's supply pins on it (pad centre to pad centre), or
-/// none on the rail at all.
+/// An IC's supply pins on a rail and the rail's capacitor nearest to
+/// any of them (distance, capacitor, pin).
+struct Supplied<'a> {
+    part: &'a Part,
+    pads: Vec<&'a Pad>,
+    nearest: Option<(f64, &'a str, &'a Pad)>,
+}
+
+/// Per rail, from its ICs with no capacitor of the rail within
+/// `DECOUPLING_FAR_MM` of any supply pin (pad centre to pad centre):
+///
+/// - the rail has a capacitor per IC or more: a finding per such IC, a
+///   fault of the layout (a capacitor could stand at it);
+/// - the rail has fewer capacitors than ICs: one finding for the rail
+///   that says so, a fact of the schematic that no placement repairs;
+/// - the rail has no capacitor at all: one note for the rail.
 pub(super) fn decoupling_far(context: &Context, out: &mut Vec<Raw>) {
     let capacitors = rail_capacitors(context);
+    let mut rails: BTreeMap<&String, Vec<Supplied>> = BTreeMap::new();
     for part in context.fitted().filter(|part| is_ic(part)) {
         let mut pins: BTreeMap<&String, Vec<&Pad>> = BTreeMap::new();
         for pad in &part.pads {
@@ -60,51 +74,111 @@ pub(super) fn decoupling_far(context: &Context, out: &mut Vec<Raw>) {
                 .flatten()
                 .flat_map(|(reference, center)| {
                     pads.iter()
-                        .map(move |pad| (distance(pad.center, *center), reference, *pad))
+                        .map(move |pad| (distance(pad.center, *center), reference.as_str(), *pad))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            let object = format!("{} {rail}", part.reference);
-            match nearest {
-                Some((gap, _, _)) if gap <= DECOUPLING_FAR_MM => {}
-                Some((gap, capacitor, pad)) => out.push(
+            rails.entry(rail).or_default().push(Supplied {
+                part,
+                pads,
+                nearest,
+            });
+        }
+    }
+    let plural = |count: usize| if count == 1 { "" } else { "s" };
+    for (rail, ics) in rails {
+        let count = capacitors.get(rail).map_or(0, Vec::len);
+        if count == 0 {
+            // No capacitor at all: only for pins the schematic calls
+            // power inputs (a rail by its name alone may be a sense or an
+            // enable pin's net).
+            let bare: Vec<&Supplied> = ics
+                .iter()
+                .filter(|ic| ic.pads.iter().any(|pad| pad.power_pin))
+                .collect();
+            let Some(first) = bare.first() else {
+                continue;
+            };
+            let references: Vec<String> = bare.iter().map(|ic| ic.part.reference.clone()).collect();
+            out.push(
+                Raw::new(
+                    "power.decoupling-far",
+                    Note,
+                    rail.clone(),
+                    format!(
+                        "{rail} supplies {} IC{} ({}) and no capacitor on the board joins it to ground: a fact of the schematic",
+                        bare.len(),
+                        plural(bare.len()),
+                        listed(&references, 4),
+                    ),
+                )
+                .parts(references)
+                .nets([rail.clone()])
+                .at(first.pads[0].center),
+            );
+            continue;
+        }
+        let far: Vec<&Supplied> = ics
+            .iter()
+            .filter(|ic| {
+                ic.nearest
+                    .is_some_and(|(gap, _, _)| gap > DECOUPLING_FAR_MM)
+            })
+            .collect();
+        if far.is_empty() {
+            continue;
+        }
+        if count >= ics.len() {
+            for ic in far {
+                let (gap, capacitor, pad) = ic.nearest.expect("far has a nearest");
+                out.push(
                     Raw::new(
                         "power.decoupling-far",
                         WorthALook,
-                        object,
+                        format!("{} {rail}", ic.part.reference),
                         format!(
-                            "{}'s supply pin {} on {rail} has its nearest capacitor, {capacitor}, {} mm away (over {} mm)",
-                            part.reference,
+                            "{}'s supply pin {} on {rail} has its nearest capacitor, {capacitor}, {} mm away (over {} mm); {rail} has {count} capacitor{} for {} IC{}",
+                            ic.part.reference,
                             pad.name,
                             mm(gap),
-                            mm(DECOUPLING_FAR_MM)
+                            mm(DECOUPLING_FAR_MM),
+                            plural(count),
+                            ics.len(),
+                            plural(ics.len()),
                         ),
                     )
-                    .parts([part.reference.clone(), capacitor.clone()])
+                    .parts([ic.part.reference.clone(), capacitor.to_string()])
                     .nets([rail.clone()])
                     .at(pad.center),
-                ),
-                // No capacitor at all: only for a pin the schematic calls a
-                // power input (a rail by its name alone may be a sense or
-                // an enable pin's net).
-                None if !pads.iter().any(|pad| pad.power_pin) => {}
-                None => out.push(
-                    Raw::new(
-                        "power.decoupling-far",
-                        Note,
-                        object,
-                        format!(
-                            "{} has {} supply pin{} on {rail}, and no capacitor on the board joins {rail} to ground",
-                            part.reference,
-                            pads.len(),
-                            if pads.len() == 1 { "" } else { "s" }
-                        ),
-                    )
-                    .parts([part.reference.clone()])
-                    .nets([rail.clone()])
-                    .at(pads[0].center),
-                ),
+                );
             }
+            continue;
         }
+        let references: Vec<String> = far.iter().map(|ic| ic.part.reference.clone()).collect();
+        let worst = far
+            .iter()
+            .filter_map(|ic| ic.nearest)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("far has a nearest");
+        out.push(
+            Raw::new(
+                "power.decoupling-far",
+                Note,
+                rail.clone(),
+                format!(
+                    "{rail} has {count} decoupling capacitor{} for {} ICs, so {} of them ({}) {} none within {} mm (the farthest {} mm): a fact of the schematic, which no placement repairs",
+                    plural(count),
+                    ics.len(),
+                    far.len(),
+                    listed(&references, 4),
+                    if far.len() == 1 { "has" } else { "have" },
+                    mm(DECOUPLING_FAR_MM),
+                    mm(worst.0),
+                ),
+            )
+            .parts(references)
+            .nets([rail.clone()])
+            .at(worst.2.center),
+        );
     }
 }
 
@@ -558,7 +632,8 @@ mod tests {
 
     #[test]
     fn decoupling_far_asks_for_one_capacitor_of_the_rail_near_the_ic() {
-        // 3 mm away: fine. 25 mm away: far. None on the rail: named so.
+        // 3 mm away: fine. 25 mm away: far. None on the rail: named so,
+        // for the rail.
         let near = review(
             &board(&(ic(110.0, "") + &capacitor("C1", 105.8, "+3V3"))),
             Personal,
@@ -569,21 +644,98 @@ mod tests {
             Personal,
         );
         assert_eq!(objects(&far, "power.decoupling-far"), ["U1 +3V3"]);
-        assert!(
-            far.findings
-                .iter()
-                .any(|finding| finding.what.contains("C1"))
-        );
+        assert!(far.findings.iter().any(|finding| {
+            finding.severity == WorthALook
+                && finding.what.contains("C1")
+                && finding.what.contains("+3V3 has 1 capacitor for 1 IC")
+        }));
         let none = review(
             &board(&(ic(110.0, "") + &capacitor("C1", 105.8, "+5V"))),
             Personal,
         );
+        assert_eq!(objects(&none, "power.decoupling-far"), ["+3V3"]);
         assert!(
             none.findings
                 .iter()
                 .any(|finding| finding.rule == "power.decoupling-far"
+                    && finding.severity == Note
                     && finding.what.contains("no capacitor on the board"))
         );
+    }
+
+    #[test]
+    fn a_rail_with_fewer_capacitors_than_ics_is_one_finding_of_the_schematic() {
+        // Two ICs 26 mm apart on one rail with one capacitor, at the
+        // first: the second has none near, and no placement gives it one.
+        let second = |x: f64| ic(x, "").replace("\"U1\"", "\"U2\"");
+        let shared = review(
+            &board(&(ic(106.0, "") + &second(132.0) + &capacitor("C1", 101.8, "+3V3"))),
+            Personal,
+        );
+        assert_eq!(objects(&shared, "power.decoupling-far"), ["+3V3"]);
+        let finding = shared
+            .findings
+            .iter()
+            .find(|finding| finding.rule == "power.decoupling-far")
+            .unwrap();
+        assert_eq!(finding.severity, Note);
+        assert!(
+            finding.what.starts_with(
+                "+3V3 has 1 decoupling capacitor for 2 ICs, so 1 of them (U2) has none within 15 mm"
+            ),
+            "{}",
+            finding.what
+        );
+        assert_eq!(finding.parts, ["U2"]);
+        // Both within reach of the one capacitor: nothing to say.
+        let close = review(
+            &board(&(ic(106.0, "") + &second(116.0) + &capacitor("C1", 110.0, "+3V3"))),
+            Personal,
+        );
+        assert!(objects(&close, "power.decoupling-far").is_empty());
+        // A capacitor each, one IC's far from it: the layout's, per IC.
+        let each = review(
+            &board(
+                &(ic(104.0, "")
+                    + &second(132.0)
+                    + &capacitor("C1", 108.0, "+3V3")
+                    + &capacitor("C2", 111.0, "+3V3")),
+            ),
+            Personal,
+        );
+        assert_eq!(objects(&each, "power.decoupling-far"), ["U2 +3V3"]);
+    }
+
+    #[test]
+    fn accepted_entries_match_an_ic_and_a_rail() {
+        let second = |x: f64| ic(x, "").replace("\"U1\"", "\"U2\"");
+        // An entry for an IC on a rail with a capacitor per IC: as before.
+        let far = board(&(ic(110.0, "") + &capacitor("C1", 134.0, "+3V3")));
+        let accepted = review_with(
+            &far,
+            Personal,
+            &settings(&[], &[("power.decoupling-far", Some("U1 +3V3"))]),
+        );
+        assert!(objects(&accepted, "power.decoupling-far").is_empty());
+        assert_eq!(accepted.accepted["power.decoupling-far"], 1);
+        assert!(accepted.stale.is_empty());
+        // On a rail with fewer capacitors than ICs the rail is the
+        // object: the entry for the IC is stale, one for the rail matches.
+        let shared = board(&(ic(106.0, "") + &second(132.0) + &capacitor("C1", 101.8, "+3V3")));
+        let old = review_with(
+            &shared,
+            Personal,
+            &settings(&[], &[("power.decoupling-far", Some("U2 +3V3"))]),
+        );
+        assert_eq!(objects(&old, "power.decoupling-far"), ["+3V3"]);
+        assert_eq!(old.stale.len(), 1);
+        let rail = review_with(
+            &shared,
+            Personal,
+            &settings(&[], &[("power.decoupling-far", Some("+3V3"))]),
+        );
+        assert!(objects(&rail, "power.decoupling-far").is_empty());
+        assert!(rail.stale.is_empty());
     }
 
     fn usb_c_board(cc1: &str, cc2: &str, with_resistors: bool) -> String {

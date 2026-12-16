@@ -60,6 +60,8 @@ pub use self::lengths::{finish_lengths, match_lengths, with_lengths, write_lengt
 pub use self::meander::copper_heights;
 pub use self::native_kept::KiCadInputConnectivity;
 pub use self::pair_pass::{KiCadPairPass, couple_pairs_after_route, pairs_for_pass};
+// The design review measures a pair as the pass does (quality/review/emc.rs).
+pub(crate) use self::pair_pass::{PARTLY_SHARE as PAIR_PARTLY_SHARE, measured as pair_measured};
 pub use self::route_open_repair::{KiCadNetOpenRepair, KiCadRouteOpenRepair, account_open_repair};
 pub use self::route_reuse::{
     KiCadRouteReuse, KiCadRouteReuseFinding, KiCadRouteReuseFindingItem, KiCadRouteReusePartialNet,

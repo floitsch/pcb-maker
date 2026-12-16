@@ -38,9 +38,9 @@ and write `<out-dir>/review-findings.json` (the verdict's
 ## A finding
 
 ```text
-worth-a-look power.decoupling-far U3 +3V3: U3's supply pin 5 on +3V3 has its nearest capacitor, C7, 21.4 mm away (over 15 mm)
+worth-a-look power.decoupling-far U3 +3V3: U3's supply pin 5 on +3V3 has its nearest capacitor, C7, 21.4 mm away (over 15 mm); +3V3 has 4 capacitors for 3 ICs
   why: The capacitor supplies the IC's switching current through the inductance of the path between them; far away it does little.
-  do: Move a capacitor of the rail to the IC's supply pin (a near entry in constraints.json holds it there), or add one in the schematic.
+  do: A finding of an IC: move a capacitor of the rail to its supply pin (a near entry in constraints.json holds it there). A finding of a rail (fewer capacitors than ICs, or none): add capacitors in the schematic, or accept it where the ICs are slow or share one by intent.
   accept: {"rule":"power.decoupling-far","object":"U3 +3V3","reason":""} (docs/agents/review.md#power-decoupling-far)
 ```
 
@@ -49,7 +49,7 @@ worth-a-look power.decoupling-far U3 +3V3: U3's supply pin 5 on +3V3 has its nea
 | `rule` | The rule's id, `<group>.<name>`. |
 | `group` | `power`, `emc`, `dfm`, `mech`, `test`, `doc`. |
 | `severity` | `likely-problem`: wrong on most boards, fix it or know why not. `worth-a-look`: often a problem, sometimes meant. `note`: a habit of good boards that this one does not follow. |
-| `object` | What the finding is about, as `accept` names it: a part, a net, a part and a rail, `board`. |
+| `object` | What the finding is about, as `accept` names it: a part, a net (a rail), a part and a rail, `board`. |
 | `what` | What was found, with the numbers. |
 | `nets`, `parts`, `layer`, `at` | Where: `at` is a point in the board file's millimetres. Each is absent where it does not apply. |
 | `why`, `fix` | Why it matters, in one sentence, and what to do. |
@@ -96,6 +96,24 @@ keys, unknown rule ids and an empty reason are input errors (exit 2), so
 a mistyped entry is never silently ignored; an unknown rule id names the
 rules of its group.
 
+Three rules changed what they report on 2026-12-16, and with it some
+objects; an entry written before that for a finding that no longer
+exists in that form shows up as stale:
+
+- `power.decoupling-far`: an entry `<IC> <rail>` still matches where the
+  rail has a capacitor per IC or more. On a rail with fewer capacitors
+  than ICs, or none, the finding is one per rail and its object is the
+  rail (`+3V3`): replace the per-IC entries by one for the rail.
+- `power.thin-track`: the object is the net as before. The finding is
+  now about the net's narrowest stretch, so an entry keeps matching a
+  net that is still reported; a net that only necked down from a wide
+  track to 0.19 mm or more is no longer reported.
+- `emc.pair-skew`: the object is the pair's positive net as before. A
+  pair that runs apart is no longer reported here; a fast one is
+  `emc.pair-apart`'s (same object, another rule: a new entry).
+
+An entry without `object` and a rule in `off` work as before.
+
 Why a file of its own and not `constraints.json`: constraints are an
 input of the placement (a change there is a change request), an older
 binary refuses a constraints file with a key it does not know, and a
@@ -132,18 +150,22 @@ fiducials; a product is.
 ### Electrical and power
 
 <a id="power-thin-track"></a>
-**`power.thin-track`**: a power path runs through a thin track. Severity: worth-a-look. Object: the net.
+**`power.thin-track`**: a power path's narrowest track carries little current. Severity: note. Object: the net.
 
-A net on a power path (a power-output pin, an inductor, ferrite or fuse on it, or a sense resistor, diode, transistor, relay contact or cell between it and a supply: [routing.md](routing.md), supply widths) that runs 30 % of its track or more at 1.8 times its narrowest width, and has 2 mm or more of track at that narrowest width. A supply drawn thin throughout is not a finding here: the verdict's line on supply widths names those.
+A net on a power path (a power-output pin, an inductor, ferrite or fuse on it, or a sense resistor, diode, transistor, relay contact or cell between it and a supply: [routing.md](routing.md), supply widths) whose narrowest stretch of track (2 mm or more at that width or under it; less is a pad's entry, and a thin track that lies inside a wider one of the net is not counted) carries less than 0.7 A at a 10 K rise: a track under 0.19 mm. The finding gives the width, the length at it, the net's track length and the current, by IPC-2221's formula for an outer layer in 35 um copper (0.15 mm: 0.6 A; 0.127 mm: 0.5 A; 70 um copper carries 1.65 times as much, an inner layer half). The statement is the same for a net drawn thin throughout and for one that is wide elsewhere and necks down. The current the net carries is not on the board: hold it against the figure. A net in a net class of the project with a track width of its own is not judged (its width is the project's rule), and a rail at the common 0.2 mm (0.74 A) is not named.
 
-*Why:* A track far thinner than the rest of a power path heats up and drops voltage at the current the path was made for. *Do:* Check the current the net carries; give the net a class with a track width (router config net_classes) or widen the stretch.
+*Why:* A power path carries what its narrowest stretch carries: over that current the stretch heats up and drops voltage. *Do:* Hold the current the net carries against the finding's figure; where it is more, give the net a class with a track width (router config net_classes) or widen the stretch, else accept it.
 
 <a id="power-decoupling-far"></a>
-**`power.decoupling-far`**: an IC has no decoupling capacitor near its supply pins. Severity: worth-a-look; note where the rail has no capacitor at all. Object: `<IC> <rail>`.
+**`power.decoupling-far`**: an IC has no decoupling capacitor near its supply pins. Severity: worth-a-look for an IC; note for a rail. Object: `<IC> <rail>`, or the rail.
 
-Per IC (`U`, `IC`, three pads or more, fitted) and supply rail: the nearest capacitor between that rail and ground is more than 15 mm (pad centre to pad centre) from every supply pin the IC has on the rail. One capacitor per IC and rail is asked, not one per pin. With no capacitor on the rail at all it is a note, and only for a pin the schematic types as a power input.
+Per supply rail, the ICs (`U`, `IC`, three pads or more, fitted) whose every supply pin on the rail is more than 15 mm (pad centre to pad centre) from the nearest capacitor between that rail and ground. One capacitor per IC and rail is asked, not one per pin. What is reported depends on what the layout could do about it:
 
-*Why:* The capacitor supplies the IC's switching current through the inductance of the path between them; far away it does little. *Do:* Move a capacitor of the rail to the IC's supply pin (a near entry in constraints.json holds it there), or add one in the schematic.
+- The rail has a capacitor per IC or more: one finding per such IC (object `<IC> <rail>`, worth-a-look). A capacitor could stand at the IC: a fault of the placement.
+- The rail has fewer capacitors than ICs: one note for the rail (object the rail, `+3V3`), "`+3V3` has 1 decoupling capacitor for 7 ICs, so 5 of them (...) have none within 15 mm". That is a fact of the schematic, which no placement repairs; it is not reported while every IC is within 15 mm of a capacitor.
+- The rail has no capacitor at all: one note for the rail, naming the ICs, and only for pins the schematic types as power inputs.
+
+*Why:* The capacitor supplies the IC's switching current through the inductance of the path between them; far away it does little. *Do:* A finding of an IC: move a capacitor of the rail to its supply pin (a near entry in constraints.json holds it there). A finding of a rail (fewer capacitors than ICs, or none): add capacitors in the schematic, or accept it where the ICs are slow or share one by intent.
 
 <a id="power-usb-c-cc"></a>
 **`power.usb-c-cc`**: a USB-C receptacle's CC pins cannot tell a source to supply power. Severity: likely-problem (joined), worth-a-look (open). Object: the connector.
@@ -219,11 +241,18 @@ A part with an antenna of its own (a radio module with a board antenna, a chip a
 *Why:* A board antenna needs free space: with copper and parts around it its range drops by a large factor. *Do:* Place the module with its antenna at or over a board edge, with no copper under the antenna on any layer (an edge entry in constraints.json).
 
 <a id="emc-pair-skew"></a>
-**`emc.pair-skew`**: the two lines of a differential pair differ in length. Severity: note. Object: the pair's positive net.
+**`emc.pair-skew`**: the two lines of a differential pair differ in length by more than the interface tolerates. Severity: note. Object: the pair's positive net.
 
-A pair the tool recognises (the nets' names or a part's pins say a differential interface: [routing.md](routing.md), `diff_pairs`; `describe-kicad-board` lists them), between the same two parts, whose track lengths differ by more than 3.8 mm. A route's verdict gives the same number per pair (`diff_pairs.pairs[].track_skew_mm`), and a default route does not couple a pair to a larger difference than this unless the pair had more before. Two nets whose names merely end like a pair's (a display's `C1P`/`C1N`, a crystal's) are not judged. Loose on purpose (three times TI's 50 mil for USB 2.0 high speed); a project's own skew rule is KiCad's to check.
+A pair the tool recognises (the nets' names or a part's pins say a differential interface: [routing.md](routing.md), `diff_pairs`; `describe-kicad-board` lists them), between the same two parts, that runs side by side (a fifth of each line's track or more beside the other: the verdict's `coupled` or `partly coupled`) and whose track lengths differ by more than its interface tolerates: USB 2.0 1.1 mm (the high-speed figure), HDMI 0.75 mm, Ethernet 0.25 mm, USB 3, PCI Express, SATA, MIPI, LVDS, DisplayPort and a lane or clock of unknown speed 0.15 mm; CAN, RS-485 and DisplayPort's auxiliary channel are too slow to be judged. It is the tolerance the route matches the pair to and the number and limit its verdict gives per pair (`diff_pairs.pairs[].track_skew_mm`, `skew_tolerance_mm`, `skew_within`), so the review and the verdict say the same of a pair; the finding names the figure's source. A USB 2.0 pair at full speed does not care: accept it there. Two nets whose names merely end like a pair's (a display's `C1P`/`C1N`, a crystal's) are not judged, and a project's own skew rule is KiCad's to check. A pair whose lines run apart is not judged here: see `emc.pair-apart`.
 
-*Why:* A length difference turns part of the differential signal into common mode, which radiates, and at high rates closes the eye. *Do:* Match the lengths near the mismatched end (the router's length_matching), or accept it for a slow pair.
+*Why:* A length difference turns part of the differential signal into common mode, which radiates, and at high rates closes the eye. *Do:* Match the lengths near the mismatched end (the route does it where the shorter line has room; verdict.diff_pairs.pairs[].skew_note says why not), or accept it for a link that runs slower than the tolerance assumes (USB at full speed).
+
+<a id="emc-pair-apart"></a>
+**`emc.pair-apart`**: the two lines of a fast differential pair run apart. Severity: worth-a-look. Object: the pair's positive net.
+
+A recognised pair between the same two parts, of an interface that tolerates less than 1 mm of skew (HDMI, Ethernet, USB 3, PCI Express, SATA, MIPI, LVDS, DisplayPort, a lane or clock of unknown speed), whose lines run side by side for less than a fifth of their track: the verdict's `single-ended`, whose `why` says what kept the route from coupling it. The finding gives the share and the lengths' difference. A USB 2.0 pair routed apart is not a finding (at full speed, and on the short runs of a small board at high speed, it works as two lines), and neither is its skew then; CAN and RS-485 are not judged.
+
+*Why:* Apart, the two lines are two single-ended tracks: each picks up and radiates on its own, and the impedance the interface asks of the pair is not there. *Do:* Route the two lines side by side (the route's verdict.diff_pairs names why it did not: often the pads at one end, or series parts standing apart), or accept it for a link that runs slowly.
 
 <a id="emc-pair-crossed-ends"></a>
 **`emc.pair-crossed-ends`**: a differential pair's two ends hold their pads in opposite orders. Severity: note. Object: the pair's first net.
