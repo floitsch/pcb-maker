@@ -180,6 +180,14 @@ pub struct KiCadBoardRouterConfig {
     /// that pass, not read from a file.
     #[serde(skip)]
     pub pair_filter: Option<Vec<[String; 2]>>,
+    /// Route mode's default route plans its recognised pairs from the
+    /// start (`pair_pass::pairs_first` names them in `pair_filter`;
+    /// docs/router.md "Pairs first"): a coupled run is given up in the
+    /// route itself, for its own trouble and where it stands in the way of
+    /// a net left open (`pairs_first_on`). Set by route-kicad-board, not
+    /// read from a file.
+    #[serde(skip)]
+    pub pairs_first: bool,
     /// This route is the pass that couples the recognised pairs on a
     /// routed board (`pair_pass`): the board's copper is kept as it is and
     /// the pass's caller judges the result against the board it had, so
@@ -1097,6 +1105,12 @@ impl KiCadBoardRouterConfig {
             .unwrap_or_else(|| std::env::var_os("PCB_KICAD_NO_POST_ROUTE_REPAIRS").is_none())
     }
 
+    /// Whether this route plans the recognised pairs as the default does
+    /// (`pairs_first`, with the pairs named).
+    pub fn pairs_first_on(&self) -> bool {
+        self.pairs_first && self.pair_filter.is_some() && !self.pair_pass
+    }
+
     /// Whether differential pairs route coupled (`diff_pairs_choice`).
     pub fn diff_pairs_on(&self) -> bool {
         self.diff_pairs_choice().on
@@ -1110,6 +1124,13 @@ impl KiCadBoardRouterConfig {
     /// as a minimum gap only, and most projects carry KiCad's defaults),
     /// else off.
     pub fn diff_pairs_choice(&self) -> KiCadDiffPairsChoice {
+        if self.pairs_first_on() {
+            return KiCadDiffPairsChoice {
+                on: true,
+                default: "recognised",
+                reason: "the recognised pairs' coupled runs are routed with the board and given up where they cost a connection".into(),
+            };
+        }
         if let Some(on) = self.diff_pairs {
             return KiCadDiffPairsChoice {
                 on,

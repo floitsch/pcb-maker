@@ -16,6 +16,18 @@ pub fn route_kicad_board(
     config: &KiCadBoardRouterConfig,
 ) -> Result<KiCadBoardRouterResult, String> {
     check_route_output(output_directory)?;
+    // Route mode's default: the recognised pairs' coupled runs are routed
+    // with the board, and the board without them where that left
+    // connections open (`pairs_first`).
+    if let Some(first) = super::pair_pass::pairs_first(source_directory, board_id, config) {
+        return super::pair_pass::route_pairs_first(
+            source_directory,
+            board_id,
+            output_directory,
+            config,
+            &first,
+        );
+    }
     let with_deadline;
     let config = match (config.deadline, config.deadline_seconds) {
         // With the wall guard off (`PCB_ROUTER_NO_WALL_GUARD`) work alone
