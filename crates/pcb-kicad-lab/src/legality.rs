@@ -45,6 +45,29 @@ pub struct KiCadLegalityReport {
     /// What the DRC report says, when one was given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kicad: Option<KiCadLegalityDrc>,
+    /// The parts an `edge` entry holds, at the board's own poses: where
+    /// they lie against the edge nearest to them (whatever edge the entry
+    /// names).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edge_entries: Vec<KiCadLegalityEdgeEntry>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct KiCadLegalityEdgeEntry {
+    pub label: String,
+    /// The edge of the entry as lowered, and its `max_mm`.
+    pub edge: String,
+    pub max_mm: f64,
+    /// The edge of the outline's box nearest to the body.
+    pub nearest: String,
+    /// From the body to that edge of the outline's box (negative: past it).
+    pub box_gap_mm: f64,
+    /// From the body to the outline's side facing that way where the body
+    /// stands (negative: past it).
+    pub side_gap_mm: f64,
+    /// From the pads to the outline (negative: past it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad_gap_mm: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -969,7 +992,53 @@ pub fn legality_kicad_board(
             })
         })
         .collect();
+    let names = ["left", "top", "right", "bottom"];
+    let slot_of = |edge: core::constraints::Edge| match edge {
+        core::constraints::Edge::Left => 0,
+        core::constraints::Edge::Top => 1,
+        core::constraints::Edge::Right => 2,
+        core::constraints::Edge::Bottom => 3,
+    };
+    let sides = core::constraints::outline_sides(std::slice::from_ref(&problem.outline));
+    let bounds = problem.bounds();
+    let edge_entries = problem
+        .constraints
+        .edges
+        .iter()
+        .map(|(index, edge, max)| {
+            let component = &problem.components[*index];
+            let (at, half) = (
+                component.center(poses[*index]),
+                component.half_extent(poses[*index].angle),
+            );
+            let gaps = |lines: [f64; 4]| {
+                [
+                    at[0] - half[0] - lines[0],
+                    at[1] - half[1] - lines[1],
+                    lines[2] - at[0] - half[0],
+                    lines[3] - at[1] - half[1],
+                ]
+            };
+            let box_gaps = gaps(bounds);
+            let nearest = (0..4)
+                .min_by(|a, b| box_gaps[*a].total_cmp(&box_gaps[*b]))
+                .expect("four edges");
+            let (lines, _) = core::constraints::side_lines(&sides, at, half, bounds);
+            KiCadLegalityEdgeEntry {
+                label: label(*index),
+                edge: names[slot_of(*edge)].to_string(),
+                max_mm: *max,
+                nearest: names[nearest].to_string(),
+                box_gap_mm: box_gaps[nearest],
+                side_gap_mm: gaps(lines)[nearest],
+                pad_gap_mm: (*index < footprints)
+                    .then(|| edge_gap(&shapes[*index].pads, &problem.outline))
+                    .flatten(),
+            }
+        })
+        .collect();
     Ok(KiCadLegalityReport {
+        edge_entries,
         board_id: board_id.to_string(),
         movable: movable.iter().take(footprints).filter(|m| **m).count(),
         fixed: movable.iter().take(footprints).filter(|m| !**m).count(),
