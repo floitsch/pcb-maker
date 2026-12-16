@@ -38,6 +38,7 @@ pub use incremental::{
     KiCadReuseComparison, moved_line as reuse_moved_line,
 };
 mod ladder;
+mod length_pass;
 mod moves;
 mod near_copper;
 mod pair_pass;

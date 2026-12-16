@@ -289,6 +289,27 @@ pub struct KiCadDiffPair {
     /// counted: what the review's `emc.pair-skew` judges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_skew_mm: Option<f64>,
+    /// The track skew its interface tolerates (`skew_tolerance`), and the
+    /// figure's source; absent where the interface is too slow for the
+    /// skew to matter (CAN, RS-485) or a rule of the project decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_tolerance_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub skew_tolerance_source: String,
+    /// The track skew before the shorter net was lengthened, where it was
+    /// (`length_pass`); `track_skew_mm` is the board's then and
+    /// `skew_meander_mm` what the meanders added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_skew_before_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_meander_mm: Option<f64>,
+    /// Whether the track skew is within the tolerance, where there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_within: Option<bool>,
+    /// Why the skew is over the tolerance and was not lengthened, or what
+    /// the lengthening lacked.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub skew_note: String,
 }
 
 /// The pads at the unmatched end of a two-terminal differential pair.

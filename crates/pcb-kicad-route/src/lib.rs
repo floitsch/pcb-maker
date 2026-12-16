@@ -66,11 +66,12 @@ use pcb_router::mem_profile;
 pub use board_router::{
     KiCadBoardRouterConfig, KiCadBoardRouterNet, KiCadBoardRouterResult, KiCadBoardRouterViolation,
     KiCadClosedPads, KiCadDiffPair, KiCadDiffPairRule, KiCadDiffPairs, KiCadExistingTracks,
-    KiCadKeepWhole, KiCadKeptCopper, KiCadNetLength, KiCadPairPass, KiCadPourMode,
-    KiCadPourQuality, KiCadRouterTuning, KiCadViaInPad, KiCadViaInPadEntry, KiCadViaInPadFootprint,
-    KiCadViaInPadReport, KiCadViaSpanEntry, admit_length_rule_layers, admit_reference_via_spans,
-    admit_reference_vias_in_pads, blind_vias_override, couple_pairs_after_route,
-    dump_kicad_pour_map, keep_whole_input_warnings, measure_pours, route_kicad_board,
+    KiCadKeepWhole, KiCadKeptCopper, KiCadLengthGroup, KiCadLengthPass, KiCadNetLength,
+    KiCadPairPass, KiCadPourMode, KiCadPourQuality, KiCadRouterTuning, KiCadViaInPad,
+    KiCadViaInPadEntry, KiCadViaInPadFootprint, KiCadViaInPadReport, KiCadViaSpanEntry,
+    admit_length_rule_layers, admit_reference_via_spans, admit_reference_vias_in_pads,
+    blind_vias_override, couple_pairs_after_route, dump_kicad_pour_map, keep_whole_input_warnings,
+    length_groups, match_lengths_after_route, measure_pours, route_kicad_board,
     write_kicad_board_without_tracks, write_kicad_board_without_tracks_except,
 };
 pub use cost::{KiCadCost, KiCadFabQuote};

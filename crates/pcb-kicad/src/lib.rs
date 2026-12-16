@@ -88,13 +88,14 @@ pub use work_rate::{
 pub use board_router::{
     KiCadBoardRouterConfig, KiCadBoardRouterNet, KiCadBoardRouterResult, KiCadBoardRouterViolation,
     KiCadClosedPads, KiCadDiffPair, KiCadDiffPairRule, KiCadDiffPairs, KiCadExistingTracks,
-    KiCadKeepWhole, KiCadKeptCopper, KiCadNetLength, KiCadPourMode, KiCadPourQuality,
-    KiCadRouterTuning, KiCadViaInPad, KiCadViaInPadEntry, KiCadViaInPadFootprint,
+    KiCadKeepWhole, KiCadKeptCopper, KiCadLengthGroup, KiCadNetLength, KiCadPourMode,
+    KiCadPourQuality, KiCadRouterTuning, KiCadViaInPad, KiCadViaInPadEntry, KiCadViaInPadFootprint,
     KiCadViaInPadReport, KiCadViaSpanEntry, KiCadWalledGraphic, KiCadWalledPad,
     admit_length_rule_layers, admit_reference_via_spans, admit_reference_vias_in_pads,
     bga_second_ring_open_pads, blind_vias_override, couple_pairs_after_route, dump_kicad_pour_map,
-    keep_whole_input_warnings, measure_pours, route_kicad_board, walled_pads_of,
-    walled_pads_of_file, write_kicad_board_without_tracks, write_kicad_board_without_tracks_except,
+    keep_whole_input_warnings, length_groups, match_lengths_after_route, measure_pours,
+    route_kicad_board, walled_pads_of, walled_pads_of_file, write_kicad_board_without_tracks,
+    write_kicad_board_without_tracks_except,
 };
 pub use board_router::{
     KiCadRouteReuse, KiCadRouteReuseFinding, KiCadRouteReuseFindingItem, KiCadRouteReusePartialNet,

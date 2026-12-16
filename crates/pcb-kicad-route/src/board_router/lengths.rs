@@ -527,13 +527,13 @@ pub fn match_lengths(
                     let counted = counted_of(member);
                     let routed = result.routes[id as usize].clone();
                     let (added, made) = meander_net(
-                        board,
-                        config.net_rules.as_deref(),
+                        (board, config.net_rules.as_deref()),
                         &mut result.routes,
                         id,
                         need,
                         &counted,
                         bounds,
+                        None,
                     );
                     entry.meander_mm = added;
                     patterns.extend(made);
@@ -774,13 +774,13 @@ fn reroute_shorts(
         let need = short.bounds[0] - again;
         let (more, more_made) = if need > ENOUGH {
             meander_net(
-                board,
-                config.net_rules.as_deref(),
+                (board, config.net_rules.as_deref()),
                 &mut routes,
                 short.net,
                 need,
                 &short.counted,
                 short.bounds,
+                None,
             )
         } else {
             (0.0, Vec::new())
@@ -881,13 +881,13 @@ fn reroute_each(
         let need = short.bounds[0] - again;
         let (more, made) = if need > ENOUGH {
             meander_net(
-                board,
-                config.net_rules.as_deref(),
+                (board, config.net_rules.as_deref()),
                 &mut result.routes,
                 short.net,
                 need,
                 &short.counted,
                 short.bounds,
+                None,
             )
         } else {
             (0.0, Vec::new())
@@ -1150,14 +1150,17 @@ fn reroute_with_room(
 /// Adds meanders of `need` millimetres in all to the route of `net`, on
 /// its straight tracks on the layers the rule counts (`counted`), the
 /// longest first; returns what they add and the patterns.
-fn meander_net(
-    board: &core::Board,
-    rules: Option<&core::NetRules>,
+///
+/// `first`: the tracks tried before the others, where the caller has a
+/// place for the meander (a pair's lead outside its coupled run).
+pub(super) fn meander_net(
+    (board, rules): (&core::Board, Option<&core::NetRules>),
     routes: &mut [core::NetRoute],
     net: core::NetId,
     need: f64,
     counted: &[bool],
     target: [f64; 3],
+    first: Option<&dyn Fn(&core::Segment) -> bool>,
 ) -> (f64, Vec<LengthPattern>) {
     let clearance = board.classes[board.nets[net as usize].class].clearance;
     let mut patterns = Vec::new();
@@ -1174,6 +1177,9 @@ fn meander_net(
         core::geometry::distance(y.start, y.end)
             .total_cmp(&core::geometry::distance(x.start, x.end))
     });
+    if let Some(first) = first {
+        candidates.sort_by_key(|segment| !first(segment));
+    }
     // The board near the net's route (the check's obstacles).
     let mut bounds = core::geometry::Aabb {
         minimum: [f64::INFINITY; 2],
@@ -1872,13 +1878,13 @@ mod tests {
         };
         routes[a].segments = vec![leg([4.0, 5.0], [14.0, 5.0]), leg([14.0, 5.0], [14.0, 15.0])];
         let (added, patterns) = meander_net(
-            &board,
-            None,
+            (&board, None),
             &mut routes,
             a as core::NetId,
             30.0,
             &[true, true],
             [50.0, 49.0, 51.0],
+            None,
         );
         assert!((added - 30.0).abs() < 0.01, "{added}");
         let horizontal = patterns

@@ -1063,7 +1063,16 @@ recognised pairs are tried on it:
    says which pairs have two parts that hold their pads side by side (a
    link) and which couple between the tracks that are there. Without a
    link on any pair nothing more is tried.
-3. **The board again** (`WHOLE_LEAST_WORK`): with 30 s of work or more left,
+3. **The board again** (`WHOLE_LEAST_WORK`), only where that can gain
+   (`open_to_another_route`; docs/experiments/pair-rows.md): the routed
+   board has no unconnected item (pairs negotiated with every net cost
+   connections; none of nine such boards routed again was kept), and a
+   pair has a link that coupled in the probe or failed between the other
+   tracks. A link the planner refuses at the pair's own pads ("no launch
+   clear of the pads", "the launches are too close", "a launch leads
+   away", "the pin between its pads would be walled in") is refused in any
+   route of the placement; the summary says why the board was not routed
+   again. With 30 s of work or more left,
    and where the caller knows the route's work no more than that, a copy
    of the routed board without its tracks is routed from nothing with the
    recognised pairs as negotiated links (`pair_filter`) and checked by
@@ -1091,7 +1100,9 @@ KiCad's check of the board (`skip_native_verification`). A board without
 a recognised pair is not touched and its report says nothing new.
 Measured yield and cost: docs/experiments/pairs-default.md (on the tool's
 own placements a pair's series parts often stand apart and few pairs
-couple; the placer's `pair_rows` helps and is not on by default).
+couple; the placer's `pair_rows` helps and is not on by default: as a
+default for the recognised pairs it left more connections open on two
+boards, docs/experiments/pair-rows.md).
 
 `diff_pairs` in board-router.json and the verdict then has `default`
 `recognised`, per pair `interface`, `recognised_by`, `outcome` (by the
@@ -1442,6 +1453,61 @@ A rule limited to some layers (`length_rule_layers`: `designer` by default,
 or the rule's layers. A step off them costs `layer_preference_cost` (10)
 times more, a soft disallow. Without designer tracks nothing is admitted.
 Cost 10 took Sisu's skew findings from 7 to 3.
+
+### Length matching by default
+
+`board_router/length_pass.rs`, `pair_recognition::skew_tolerance`
+(docs/experiments/length-match.md has the measurements and the judged list
+of interfaces). Everything above needs a custom rule. Without one, after
+the route and the pairs' pass (route mode: after the ladder; a layout:
+before its fill is saved), on the board as written:
+
+1. **Within a pair.** Each recognised pair gets the track skew its
+   interface tolerates: USB 2.0 1.1 mm, HDMI 0.75 mm, Ethernet 0.25 mm,
+   USB 3, PCI Express, SATA, MIPI, LVDS, DisplayPort and a lane or clock
+   of unknown speed 0.15 mm (the Toradex Layout Design Guide's "max
+   intra-pair skew", at 150 um/ps); CAN, RS-485 and DisplayPort's AUX
+   channel none (a bit is 100 ns and more). A pair that runs side by side
+   (`coupled` or `partly coupled` by the copper), whose two nets each join
+   the same two parts by two pads, and whose track lengths are further
+   apart than that, gets a meander on the shorter net (`meander_net`, as
+   for a rule: bumps of at most 1 mm, their height bisected to the
+   length, every clearance checked): on its lead outside the coupled run
+   first, which is where the two lengths part, else on the run, to half
+   the tolerance. The meanders are written as KiCad tuning patterns.
+2. **KiCad judges.** The lengthened board is checked by KiCad (a route
+   with every track kept), and replaces the routed one only where KiCad
+   reports no more unconnected items and no more errors of any type
+   (`pair_pass::no_worse`) and the pairs came out nearer. Refused with
+   several pairs lengthened, they are tried one at a time (four checks at
+   most). So a board never loses a connection or gains an error to a
+   meander.
+3. **Groups are reported, not lengthened.** `length_groups` recognises by
+   name the groups whose interface needs its lines matched: the recognised
+   MIPI, LVDS or HDMI pairs of one link (lanes and clock), an SD or eMMC
+   bus (a word that says it, `CLK`, `CMD` and four data lines or more), an
+   RGMII direction (the word, its clock and four data lines). The verdict's
+   `length_groups` has per group the members' lengths, the longest
+   (`target_mm`), the `spread_mm` and the interface's `tolerance_mm` with
+   its source; a group over it gets a next action with the `skew` rule
+   that makes `match_lengths` meander it. Names say the interface, not the
+   speed it runs at (an SD bus at 25 MHz tolerates ten times what SDR104
+   does), so matching by default would spend area on buses that do not
+   need it.
+
+A pair or net under a custom `length` or `skew` rule is the rule's
+(`match_lengths` above; the pair's `skew_note` says so).
+`"length_matching": false` leaves the report and adds no meander;
+`"diff_pairs": false` and `diff_pair_exclusions` take a pair out. Not
+lengthened, and said in the pair's `skew_note`: a pair routed
+single-ended (its skew is the placement's and the route's), a pair with
+a branch to a third part (track lengths are no path lengths there), a
+board KiCad did not check or that reuses an earlier route. The verdict's
+`diff_pairs.pairs[]` has `skew_tolerance_mm`, `skew_tolerance_source`,
+`skew_within`, and where a meander was kept `track_skew_before_mm` and
+`skew_meander_mm` (`track_skew_mm` is the board's). Lengths are track
+lengths; vias are not counted (a pair's two nets mostly change layers
+together). A board without a recognised pair or group is not touched.
 
 ## Prepared planar launches for a pad row
 
