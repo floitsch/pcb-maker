@@ -1099,9 +1099,10 @@ left nothing is tried and the pairs' `why` says so, and likewise without
 KiCad's check of the board (`skip_native_verification`). A board without
 a recognised pair is not touched and its report says nothing new.
 Measured yield and cost: docs/experiments/pairs-default.md (on the tool's
-own placements few pairs couple) and docs/experiments/pair-rows.md (a
-layout places the recognised pairs' series parts as rows of two, the
-placer's `pair_rows`, so that those pairs have a link).
+own placements a pair's series parts often stand apart and few pairs
+couple; the placer's `pair_rows` helps and is not on by default: as a
+default for the recognised pairs it left more connections open on two
+boards, docs/experiments/pair-rows.md).
 
 `diff_pairs` in board-router.json and the verdict then has `default`
 `recognised`, per pair `interface`, `recognised_by`, `outcome` (by the

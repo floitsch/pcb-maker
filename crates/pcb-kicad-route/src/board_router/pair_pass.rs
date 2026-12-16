@@ -36,7 +36,7 @@ const GAIN: f64 = 0.25;
 const SKEW_LIMIT: f64 = 3.8;
 /// The pair router's word for a pair without a link, and what helps.
 const SIDE_BY_SIDE: &str = "fewer than two parts with the pair's pads side by side";
-const SIDE_BY_SIDE_LEVER: &str = " (its series parts stand apart, or its pins at one part do): a layout places a recognised pair's two series parts side by side where they are free and of one footprint (constraints[] has each as pair_row); a row of the two in the constraints does it for the others";
+const SIDE_BY_SIDE_LEVER: &str = " (its series parts stand apart, or its pins at one part do): \"pair_rows\": true in the layout's placer config places a pair's series parts side by side";
 /// The planner's words for a link that fails at the pair's own pads
 /// (`diff_pairs/plan_link.rs`): it fails so in any route of the placement.
 const AT_THE_PADS: [&str; 4] = [
@@ -199,20 +199,12 @@ fn shares(pcb: &Expr, pairs: &[RecognisedPair]) -> f64 {
         .sum()
 }
 
-/// Whether the recognised pairs are coupled after the route (the default):
-/// not where the settings or the project's rules decide the pairs
-/// (`diff_pairs_choice`). A layout places the recognised pairs' series
-/// parts as rows of two where this holds (docs/placer.md, "Pair rows").
-pub fn pairs_coupled_by_default(config: &KiCadBoardRouterConfig) -> bool {
-    let choice = config.diff_pairs_choice();
-    choice.default != "explicit" && !choice.on
-}
-
 /// The recognised pairs a default route couples after routing: none where
 /// the settings or the project's rules decide (`diff_pairs_choice`), and
 /// not the pairs the settings exclude.
 pub fn pairs_for_pass(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Vec<RecognisedPair> {
-    if !pairs_coupled_by_default(config) {
+    let choice = config.diff_pairs_choice();
+    if choice.default == "explicit" || choice.on {
         return Vec::new();
     }
     let names = NetNames::of(pcb);

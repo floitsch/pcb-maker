@@ -113,8 +113,7 @@ pub(crate) type PadNet = (String, String, [f64; 2], [f64; 4]);
 /// part. Face assignments have already taken effect. Both row parts must
 /// share a face.
 /// `geometry`: the pairs' widths and gaps (`pair_geometry`; empty: the
-/// rows at the bodies' width). `recognised`: the pairs whose chains get
-/// rows (`None`: every chain).
+/// rows at the bodies' width).
 pub(crate) fn implicit_pair_rows(
     problem: &core::Problem,
     references: &[String],
@@ -122,7 +121,7 @@ pub(crate) fn implicit_pair_rows(
     explicitly_held: &[bool],
     constraints: Option<&crate::placement_constraints::KiCadPlacementConstraints>,
     geometry: &BTreeMap<String, PairGeometry>,
-    (router_rules, recognised): (Option<&KiCadBoardRouterConfig>, Option<&[[String; 2]]>),
+    router_rules: Option<&KiCadBoardRouterConfig>,
 ) -> Vec<PairRow> {
     let mut named: Vec<String> = Vec::new();
     if let Some(serde_json::Value::Object(brief)) =
@@ -165,7 +164,7 @@ pub(crate) fn implicit_pair_rows(
             candidate
         })
         .collect();
-    let rows = pair_rows(&candidates, geometry, router_rules, recognised);
+    let rows = pair_rows(&candidates, geometry, router_rules);
     if !rows.is_empty() {
         eprintln!(
             "placer: pair rows: {} pairs' series parts as rows of two ({})",
@@ -334,25 +333,11 @@ pub(crate) fn chains_of<'a>(
 /// of their first parts' references, at their pairs' pitch (`geometry` by
 /// positive net): the two series parts between two stages of a pair chain
 /// (`chains_of`), where both are free, of one footprint and on one side.
-/// With `recognised` (pairs of nets, by name with or without the sheet's
-/// slash) only the chains with one of those pairs as a stage.
 pub(crate) fn pair_rows(
     candidates: &[PairCandidate],
     geometry: &BTreeMap<String, PairGeometry>,
     router_rules: Option<&KiCadBoardRouterConfig>,
-    recognised: Option<&[[String; 2]]>,
 ) -> Vec<PairRow> {
-    let bare = |net: &str| net.trim_start_matches('/').to_string();
-    let recognised: Option<std::collections::BTreeSet<[String; 2]>> = recognised.map(|pairs| {
-        pairs
-            .iter()
-            .map(|pair| {
-                let mut nets = [bare(&pair[0]), bare(&pair[1])];
-                nets.sort();
-                nets
-            })
-            .collect()
-    });
     let chains = chains_of(
         candidates
             .iter()
@@ -367,15 +352,6 @@ pub(crate) fn pair_rows(
     };
     let mut rows = Vec::new();
     for chain in &chains {
-        if let Some(recognised) = &recognised
-            && !chain.stages.iter().any(|stage| {
-                let mut nets = [bare(&stage.nets[0]), bare(&stage.nets[1])];
-                nets.sort();
-                recognised.contains(&nets)
-            })
-        {
-            continue;
-        }
         for series in &chain.series {
             let (Some(positive), Some(negative)) = (
                 by_reference(&series.parts[0]),
@@ -560,7 +536,7 @@ mod tests {
     }
 
     fn rows_of(parts: &[PairCandidate]) -> Vec<KiCadRowConstraint> {
-        pair_rows(parts, &BTreeMap::new(), None, None)
+        pair_rows(parts, &BTreeMap::new(), None)
             .into_iter()
             .map(|row| row.row)
             .collect()
@@ -577,7 +553,7 @@ mod tests {
             capacitor("C153", ["/TCP2_TX1_N", "/HDMI/D1_N"], 90.0),
             capacitor("C152", ["/TCP2_TX1_P", "/HDMI/D1_P"], 90.0),
         ];
-        let pair_rows = pair_rows(&parts, &BTreeMap::new(), None, None);
+        let pair_rows = pair_rows(&parts, &BTreeMap::new(), None);
         let rows: Vec<_> = pair_rows.iter().map(|row| row.row.clone()).collect();
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert_eq!(rows[0].parts, vec!["C150", "C151"]);
@@ -610,7 +586,7 @@ mod tests {
             excluded_pair_connections: vec![["Power+".into(), "Power-".into()]],
             ..Default::default()
         };
-        let rows = pair_rows(&parts, &BTreeMap::new(), Some(&router), None);
+        let rows = pair_rows(&parts, &BTreeMap::new(), Some(&router));
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].row.parts, ["C3", "C4"]);
     }
@@ -639,7 +615,6 @@ mod tests {
             &pair("TX", "HDMI", capacitor),
             &geometry(0.1521, 0.254, 0.15),
             None,
-            None,
         );
         assert_eq!(rows[0].row.pitch_mm, 0.93);
         assert!(
@@ -663,12 +638,7 @@ mod tests {
             }
             part
         }
-        let rows = pair_rows(
-            &pair("TX", "Y", small),
-            &geometry(0.3, 0.5, 0.2),
-            None,
-            None,
-        );
+        let rows = pair_rows(&pair("TX", "Y", small), &geometry(0.3, 0.5, 0.2), None);
         assert_eq!(rows[0].row.pitch_mm, 0.8);
         assert!(
             rows[0]
@@ -682,7 +652,6 @@ mod tests {
             &pair("TX", "Y", capacitor),
             &geometry(0.15, 0.2, 0.37),
             None,
-            None,
         );
         assert_eq!(rows[0].row.pitch_mm, 0.99);
         assert!(
@@ -691,7 +660,7 @@ mod tests {
             rows[0].detail
         );
         // Without the pair's geometry: the courtyards.
-        let rows = pair_rows(&pair("TX", "Y", capacitor), &BTreeMap::new(), None, None);
+        let rows = pair_rows(&pair("TX", "Y", capacitor), &BTreeMap::new(), None);
         assert_eq!(rows[0].row.pitch_mm, 0.93);
         assert!(rows[0].detail.contains("unknown"), "{}", rows[0].detail);
     }
@@ -731,19 +700,5 @@ mod tests {
         // Without a part that carries both lines behind the resistors
         // (two lines that part ways there) they are no pair's.
         assert!(rows_of(&parts[..2]).is_empty());
-        // Told the recognised pairs, only their chains get rows: by either
-        // stage of the chain, the names with or without the sheet's slash.
-        let only = |positive: &str, negative: &str| {
-            pair_rows(
-                &parts,
-                &BTreeMap::new(),
-                None,
-                Some(&[[positive.to_string(), negative.to_string()]]),
-            )
-            .len()
-        };
-        assert_eq!(only("/USB_DP", "/USB_DN"), 1);
-        assert_eq!(only("Net-(U1-DN)", "Net-(U1-DP)"), 1);
-        assert_eq!(only("C1P", "C1N"), 0);
     }
 }

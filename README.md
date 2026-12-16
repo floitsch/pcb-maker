@@ -258,12 +258,12 @@ with; it is not a board a designer would sign off without review (see
   no completed length-matched bus has been measured against a designer's
   board. Treat such a board as unsupported.
 - **Differential pairs** couple only where the placement lets them:
-  between two parts whose pads of the pair lie side by side. A layout
-  places a recognised pair's two series resistors or capacitors side by
-  side for that; a pair whose pins stand apart at a part, or whose
-  coupled route would leave its two lengths too far apart, stays
-  single-ended (the verdict says so per pair;
-  [docs/experiments/pair-rows.md](docs/experiments/pair-rows.md)).
+  between two parts whose pads of the pair lie side by side. On the
+  tool's own placements a pair's series resistors often stand apart and
+  the pair then stays single-ended (the verdict says so per pair);
+  `"pair_rows": true` in the layout's placer config places them side by
+  side, which took one keyboard from 0 to 2 of its 3 USB pairs coupled
+  ([docs/experiments/pairs-default.md](docs/experiments/pairs-default.md)).
   The impedance is not controlled: width and gap are the project's, and
   no stackup is read. Pairs whose names do not say the interface (an
   FPGA bank's `Z0_P`/`Z0_N`) are not recognised.

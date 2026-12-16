@@ -1,32 +1,30 @@
-# Pair rows by default, and when the board is routed again (2026-12-16)
+# Pair rows by default (not kept), and when the board is routed again (2026-12-16)
 
 [pairs-default.md](pairs-default.md) made coupling the recognised pairs a
 default and found two things: few pairs couple because a pair's series
 parts stand apart on the tool's placements, and a board with a linkable
 pair pays about one more whole route whether or not anything couples.
-This package turns the placer's pair rows on for the recognised pairs and
-routes the board again only where that can gain.
+This package tried the placer's pair rows as a default for the recognised
+pairs, and made the pass route the board again only where that can gain.
+
+**Outcome.** The second-route criterion is in. The rows as a default are
+not: they coupled more pairs (3 coupled and 8 partly of 34 before, 6 and
+9 with rows), but over seven boards and two further seeds on the two
+that got worse they lost one completion and left more connections open
+in two more comparisons, with no completion won. `pair_rows` is as on
+main: on where the router's `diff_pairs` is on, or set by hand.
 
 Branch `pair-rows` from main `b2144eea`. Tools and outputs:
-`build/scratch/pair-rows/` (`scripts/layout1.sh`, `collect.py` the
-layouts; `night.py`, `again.py` the pair pass over a night's sweep logs;
-`place1.sh` the placement identity; `ends.py` a pair's pads). Binaries:
-`build/bin/pcb-maker-main-526be5ee` (before; its code is the base's),
-`pcb-maker-x1951` (after; the commits after it change comments and docs).
+`build/scratch/pair-rows/` (`scripts/layout1.sh`, `seed1.sh`,
+`collect.py` the layouts; `night.py`, `again.py` the pair pass over a
+night's sweep logs; `place1.sh` the placement identity; `ends.py` a
+pair's pads). Binaries: `build/bin/pcb-maker-main-526be5ee` (before; its
+code is the base's), `pcb-maker-x1951` (the trial: rows for the
+recognised pairs by default and the second-route criterion, commit
+`d14b38bb`). The branch's tip has x1951's pass and main's placer.
 
 ## What changed
 
-- **Rows.** In a layout (and `place-kicad-board`), with the placer's
-  `pair_rows` unset and the router's pairs left to its default, the
-  chains (`pair_chains`) that have a recognised pair
-  (`pair_recognition`, the recognition the router's pass uses) as one of
-  their stages get their series parts as rows of two
-  (`pair_rows_recognised`, set by `layout_placer_config`). `pair_rows`
-  true rows every chain KiCad's name rule gives, as before; false none;
-  the router's `"diff_pairs": false` also leaves the rows off (the pairs
-  are not coupled then), and `true` rows every chain as before. A part a
-  constraint names, a fixed or locked part and parts of two footprints
-  stay out of a row, as before. No new setting.
 - **The board again.** The pass routes the whole board again with the
   pairs only where (`open_to_another_route`, `pair_pass.rs`)
   1. KiCad reports no unconnected item on the routed board, and
@@ -40,6 +38,14 @@ layouts; `night.py`, `again.py` the pair pass over a night's sweep logs;
   The summary line and `diff_pairs.summary` say why the board was not
   routed again. The probe and the commit of the pairs the probe coupled
   are unchanged.
+- **Rows, tried and taken out.** In x1951 a layout (and
+  `place-kicad-board`), with the placer's `pair_rows` unset and the
+  router's pairs left to its default, gave the chains (`pair_chains`)
+  with a recognised pair (`pair_recognition`) as one of their stages
+  their series parts as rows of two; an explicit `pair_rows`, the
+  router's `diff_pairs` and constraints naming the parts decided as
+  before. The code is in commits `16566950` to `674db6ed` of the branch
+  and removed at its tip.
 
 ## The criterion: the night's 41 boards routed again
 
@@ -118,11 +124,11 @@ What it says:
   route replaces them), so "none of the kept" rests on the second route
   having coupled a link on each of them, which a pad-refused link cannot.
 
-## Layouts before and after
+## The rows trial: layouts before and after
 
 Layouts of the night's sweep projects as the night ran them (its
 `layout.json`, `router.json` and budget; 2 threads, a cold cache, three
-side by side), main's binary against the branch's. Seven boards whose
+side by side), main's binary against x1951 (rows and the criterion). Seven boards whose
 recognised pairs have series parts and three with pairs and none. `work`
 is the log's `in all`; the pairs are counted by the copper (coupled from
 half of each net's track beside the other, partly from a fifth).
@@ -159,36 +165,87 @@ half of each net's track beside the other, partly from a fifth).
   the first route against 9, 4 unconnected items at the ladder's first
   attempt against 7) and the ladder then stopped at one open with 460 s
   unused. Sisu_SSE-9, incomplete both times, goes from 1 unconnected item
-  to 4 (all on `+3.3V` at U7 and U4). On both boards the row "lies to one
-  side of the pair's two ends" (it could not be turned to face them) and
-  nothing coupled through it; on the four boards that gained the row
-  faces the ends. That is two boards and known only after the placement:
-  no rule was made of it. Whether a row costs near-miss boards their last
-  connection is for the nightly to say; these two runs do not settle it,
-  and by the package's rule (a lever that loses completions goes) the
-  coordinator should read WLED_Matrix as a loss until the night shows
-  otherwise.
+  to 4 (all on `+3.3V` at U7 and U4).
 - **Work.** Where the second route is left out the pass costs its probe
   (WLED_Matrix, Sisu_SSE-9: a few seconds); where it runs, as before.
   zpn and MokyaLora use more work with the row (878 to 1406 s, 1012 to
   1406 s): the placement differs and the route takes longer, not the pass.
 
+### Two further seeds on the two boards that got worse
+
+The same layouts with the placer's `tuning.seed` 101 and 201 (default 1),
+four side by side:
+
+| board | seed | main: status, unconnected, work; coupled / partly / apart | rows (x1951) | the row |
+|---|---:|---|---|---|
+| WLED_Matrix | 1 | complete, 0, 1460 s; 0 / 0 / 6 | incomplete, 1, 1037 s; 0 / 0 / 6 | to one side of the pair's ends |
+| WLED_Matrix | 101 | incomplete, 1, 1446 s; 0 / 1 / 5 | incomplete, 1, 1212 s; 0 / 0 / 6 | to one side of the pair's ends |
+| WLED_Matrix | 201 | incomplete, 1, 1413 s; 0 / 0 / 6 | incomplete, 2, 1042 s; 0 / 0 / 6 | to one side of the pair's ends |
+| Sisu_SSE-9 | 1 | incomplete, 1, 1462 s; 0 / 2 / 3 | incomplete, 4, 1294 s; 0 / 0 / 5 | to one side of the pair's ends |
+| Sisu_SSE-9 | 101 | incomplete, 2, 1410 s; 1 / 1 / 3 | incomplete, 2, 1419 s; 1 / 0 / 4 | faces the pair's ends |
+| Sisu_SSE-9 | 201 | incomplete, 1, 1419 s; 0 / 0 / 5 | incomplete, 1, 1458 s; 1 / 0 / 4 | faces the pair's ends |
+
+Every unconnected item is on a supply net (`+3.3V`, `Net-(LDO1-Vin)`,
+`+1V1`, `Net-(U7-VREG_LX)`), none on a pair. The lower work on
+WLED_Matrix with rows is the second route left out (its board has an
+unconnected item), not the rows.
+
+**The decision.** The rule set beforehand: rows are not a safe default if
+any of the four further comparisons is worse again and rows win no
+completion in them. WLED_Matrix at seed 201 has two unconnected items
+with rows and one without; the other three are equal; no completion is
+won. With the first runs that is three comparisons of six worse (one of
+them a completion), three equal, none better, and on these two boards no
+pair coupled more for it (WLED_Matrix none either way; Sisu 0, 1, 0
+coupled without and 0, 1, 1 with, and fewer partly). The default is off
+again and its plumbing removed.
+
+**What would make rows safe to try again.** The row is a rigid body of
+two parts that the placement must put somewhere; where it cannot stand
+between the pair's two ends it costs room and gives the router nothing.
+
+- *A row only where it faces both ends.* On all three WLED_Matrix
+  placements and on Sisu's first the row "lies to one side of the pair's
+  two ends" and nothing coupled through it; on the four boards that
+  gained, and on Sisu's two further seeds (equal in connections, one more
+  pair coupled at seed 201), it faces them. Facing is known after the
+  placement only: the row would have to be released (the two parts placed
+  freely again, or the placement without rows kept) where it does not
+  face its ends, which makes the row a candidate the placement race
+  judges and not a constraint.
+- *Row mirroring.* A row's first part is the positive net's; it turns but
+  cannot swap its two parts, so where a part at one end has the pair's
+  pins in the other order the pair crosses behind the row ("a launch
+  leads away from the link's other end").
+- *The pair's order as a term of the placement* (which side of a part a
+  pair leaves, and in which order: capybully below), so that the ends
+  agree before a row is put between them.
+- And a judge over more than seven boards: the eight complete boards of
+  the sweep that get a row, on pooled seeds.
+
 ## Identity
 
-`place-kicad-board` on the short tier's twelve boards (the night's
-`short/*/source`, `layout.json`, `router.json`; 1 thread, cold caches),
-sha256 of the placed board, main's binary against `x1951`: the nine
-boards without a row are identical (the four without a recognised pair:
-spell_tome_bottom `0ccd779e3cbf4b7b`, eternal-keypad `181c5e5a6f564d94`,
-urchin `0adff202ac80c2ff`, CharlieBoard Blue_Line `974acb4192f02704`; and
-USB_Cable_Tester, USB_Keypad, MIDAS-MK1.1, OpenFC, reCamera, which have
-pairs and no series parts to row); 1337-v4.0, WLED_Matrix and
-framework_mobo_lefthalf get rows and differ. On a board without a
-recognised pair the pass returns before it reads anything, as before, so
-its route is the placement's.
+With the rows out the placer is main's: every placement is main's, and a
+board without a recognised pair is not touched by the pass (it returns
+before it reads anything, as before). What the tip changes is the pass on
+boards with recognised pairs: where the second route is left out, the
+board stays as routed.
 
-Over the night's 58 boards with up to 20 recognised pairs, 17 get rows
-(1 to 6 each).
+- Layouts, main against x1951, the three boards without series parts on
+  their pairs (so without rows; x1951's pass is the tip's): the placed
+  and the routed boards are byte-identical (table above).
+- For the trial: `place-kicad-board` on the short tier's twelve boards
+  (the night's `short/*/source`, `layout.json`, `router.json`; 1 thread,
+  cold caches), sha256 of the placed board, main against x1951: the nine
+  boards without a row identical (the four without a recognised pair:
+  spell_tome_bottom `0ccd779e3cbf4b7b`, eternal-keypad
+  `181c5e5a6f564d94`, urchin `0adff202ac80c2ff`, CharlieBoard Blue_Line
+  `974acb4192f02704`; and USB_Cable_Tester, USB_Keypad, MIDAS-MK1.1,
+  OpenFC, reCamera, with pairs and no series parts to row); 1337-v4.0,
+  WLED_Matrix and framework_mobo_lefthalf got rows and differed.
+
+Over the night's 58 boards with up to 20 recognised pairs, 17 would get
+rows (1 to 6 each).
 
 ## The pairs' ends
 
@@ -220,8 +277,12 @@ Seen in these runs, not built:
 
 ## Not verified, and what is left
 
-- No tier was run. Seven layouts with rows, one run each: five complete
-  boards stay complete, one does not (above).
+- No tier was run. The tip's binary (x1951's pass with main's placer) was
+  gated and not run on boards again: its pass was measured in x1951, its
+  placer is main's.
+- The yield problem of pairs-default.md stands: without rows a pair's
+  series parts stand apart and the pair has no link. `"pair_rows": true`
+  remains the lever for an agent, at the risk measured here.
 - The second route is a whole ladder (four or more attempts, 200 to 400 s
   where the layout's first route took 20 to 250 s). It goes on after its
   first attempt has coupled none of the links, when it can no longer be

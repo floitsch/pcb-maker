@@ -1330,18 +1330,11 @@ pub fn layout_placer_config(
         placer_config.router_rules = Some(std::sync::Arc::new(router_config.clone()));
     }
     // The pair rows as the placer config sets them, else with the
-    // router's pairs (`pair_rows_with`): every pair's where the router
-    // plans the pairs, the recognised pairs' where it couples those after
-    // the route (its default). With the pairs' widths and gaps for their
-    // pitch.
-    let planned = crate::board_router::pairs_planned(router_config);
-    placer_config.pair_rows_recognised = placer_config.pair_rows.is_none()
-        && !planned
-        && crate::board_router::pairs_coupled_by_default(router_config);
-    placer_config.pair_rows = Some(placer_config.pair_rows_with(planned));
-    if (placer_config.pair_rows_on() || placer_config.pair_rows_recognised)
-        && placer_config.pair_geometry.is_empty()
-    {
+    // router's pairs (`pair_rows_with`), with the pairs' widths and gaps
+    // for their pitch.
+    placer_config.pair_rows =
+        Some(placer_config.pair_rows_with(crate::board_router::pairs_planned(router_config)));
+    if placer_config.pair_rows_on() && placer_config.pair_geometry.is_empty() {
         placer_config.pair_geometry = crate::board_placer::pair_geometry(router_config);
     }
     Ok(placer_config)
@@ -2744,9 +2737,8 @@ mod budget_tests {
         assert_eq!((pairs.found, pairs.links), (1, 1), "{pairs:?}");
     }
 
-    /// `pair_rows` unset follows the router's pairs (every pair's where the
-    /// router plans them, `diff_pairs`; the recognised pairs' where it
-    /// couples those by default); the placer config's true or false wins.
+    /// `pair_rows` unset follows the router's pairs (on where the router
+    /// plans them, `diff_pairs`); the placer config's true or false wins.
     #[test]
     fn pair_rows_follow_the_routers_diff_pairs_unless_set() {
         let f1 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/f1");
@@ -2778,22 +2770,6 @@ mod budget_tests {
         assert_eq!(rows(Some(false), &paired), Some(false));
         assert_eq!(rows(Some(true), &router), Some(true));
         assert_eq!(rows(Some(true), &paired), Some(true));
-        // Unset and the router's pairs left to its default (the recognised
-        // pairs coupled after the route): the recognised pairs' rows only.
-        let recognised = |pair_rows: Option<bool>, router: &KiCadBoardRouterConfig| {
-            layout_placer_config(&layout(pair_rows), router, &f1)
-                .unwrap()
-                .pair_rows_recognised
-        };
-        let unpaired = KiCadBoardRouterConfig {
-            diff_pairs: Some(false),
-            ..router.clone()
-        };
-        assert!(recognised(None, &router));
-        assert!(!recognised(None, &paired));
-        assert!(!recognised(None, &unpaired));
-        assert!(!recognised(Some(false), &router));
-        assert!(!recognised(Some(true), &router));
         // The place check places as the layout does.
         let check = placement_check_config(&f1, "f1", &layout(None), &paired).unwrap();
         assert_eq!(check.pair_rows, Some(true));
