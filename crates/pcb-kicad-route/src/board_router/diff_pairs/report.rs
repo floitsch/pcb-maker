@@ -286,7 +286,8 @@ pub struct KiCadDiffPair {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coupled_share: Option<f64>,
     /// The two nets' track lengths apart in millimetres, vias not
-    /// counted: what the review's `emc.pair-skew` judges.
+    /// counted: what the review's `emc.pair-skew` judges against
+    /// `skew_tolerance_mm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_skew_mm: Option<f64>,
     /// The track skew its interface tolerates (`skew_tolerance`), and the

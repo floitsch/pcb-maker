@@ -27,12 +27,13 @@ const PROBE_MOST_WORK: f64 = 30.0;
 /// The share of each net's track beside the other from which a pair
 /// counts as coupled, and as partly coupled.
 const COUPLED_SHARE: f64 = 0.5;
-const PARTLY_SHARE: f64 = 0.2;
+pub(crate) const PARTLY_SHARE: f64 = 0.2;
 /// What a coupled route must add to that share to replace the pair's
 /// route.
 const GAIN: f64 = 0.25;
 /// The track lengths' difference a coupled pair may have where it had
-/// less before: the review's `emc.pair-skew` limit.
+/// less before (the review's `emc.pair-skew` limit until it took the
+/// interfaces' tolerances).
 const SKEW_LIMIT: f64 = 3.8;
 /// The pair router's word for a pair without a link, and what helps.
 const SIDE_BY_SIDE: &str = "fewer than two parts with the pair's pads side by side";
@@ -139,7 +140,7 @@ fn beside(of: &Tracks, other: &Tracks) -> f64 {
 
 /// A pair as the board has it: (coupled length, the share of each net's
 /// track beside the other (the smaller), the track lengths' difference).
-fn measured(pcb: &Expr, positive: &str, negative: &str) -> Option<(f64, f64, f64)> {
+pub(crate) fn measured(pcb: &Expr, positive: &str, negative: &str) -> Option<(f64, f64, f64)> {
     let (p, n) = (tracks_of(pcb, positive), tracks_of(pcb, negative));
     let (long_p, long_n) = (length(&p), length(&n));
     if long_p <= 0.0 || long_n <= 0.0 {

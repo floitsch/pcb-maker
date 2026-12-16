@@ -468,57 +468,101 @@ pub(super) fn antenna_not_at_edge(context: &Context, out: &mut Vec<Raw>) {
     }
 }
 
-/// The length difference within a pair that is a finding: three times the
-/// 50 mil TI's SPRAAR7 gives for USB 2.0 high speed. Loose on purpose:
-/// most pairs on these boards are full-speed USB, where the skew does not
-/// matter, and the tight limits are the project's own rules to set
-/// (KiCad checks a skew rule where the project has one).
-const PAIR_SKEW_MM: f64 = 3.8;
+/// An interface whose tolerated skew is under this is a fast one: its
+/// lanes are routed as coupled pairs (HDMI, Ethernet, the gigabit lanes;
+/// not USB 2.0, whose full-speed pairs on a small board run apart without
+/// harm).
+const FAST_TOLERANCE_MM: f64 = 1.0;
 
-pub(super) fn pair_skew(context: &Context, out: &mut Vec<Raw>) {
-    let mut lengths: BTreeMap<&String, f64> = BTreeMap::new();
-    for track in &context.tracks {
-        if let Some(net) = &track.net {
-            let length = match track.mid {
-                Some(mid) => distance(track.start, mid) + distance(mid, track.end),
-                None => distance(track.start, track.end),
+/// A recognised pair between two parts as the board has it: the
+/// interface's tolerated skew and its source, the share of the lines that
+/// runs side by side, and the track lengths' difference. `None` for a
+/// pair that fans out to other parts, one without track on both lines,
+/// and one whose interface is too slow for either to matter (CAN,
+/// RS-485).
+fn measured_pairs(
+    context: &Context,
+) -> Vec<(
+    crate::pair_recognition::RecognisedPair,
+    f64,
+    &'static str,
+    f64,
+    f64,
+)> {
+    crate::pair_recognition::recognised_pairs(context.pcb)
+        .into_iter()
+        .filter_map(|pair| {
+            // Both lines between the same two parts: a pair that fans out
+            // to different parts is not matched as one.
+            let ends = |net: &String| -> BTreeSet<&str> {
+                context
+                    .pads_of(net)
+                    .map(|(part, _)| part.reference.as_str())
+                    .collect()
             };
-            *lengths.entry(net).or_default() += length;
-        }
-    }
-    for (positive, negative) in pairs_of(context) {
-        // Both lines between the same two parts: a pair that fans out to
-        // different parts is not matched as one.
-        let ends = |net: &String| -> BTreeSet<&str> {
-            context
-                .pads_of(net)
-                .map(|(part, _)| part.reference.as_str())
-                .collect()
-        };
-        if ends(&positive) != ends(&negative) || ends(&positive).len() != 2 {
-            continue;
-        }
-        let (Some(a), Some(b)) = (lengths.get(&positive), lengths.get(&negative)) else {
-            continue;
-        };
-        let skew = (a - b).abs();
-        if skew <= PAIR_SKEW_MM {
+            if ends(&pair.positive) != ends(&pair.negative) || ends(&pair.positive).len() != 2 {
+                return None;
+            }
+            let (tolerance, source) = crate::pair_recognition::skew_tolerance(&pair)?;
+            let (_, share, skew) =
+                crate::board_router::pair_measured(context.pcb, &pair.positive, &pair.negative)?;
+            Some((pair, tolerance, source, share, skew))
+        })
+        .collect()
+}
+
+/// A pair that runs side by side (a fifth of its track or more, what the
+/// route's verdict calls coupled or partly coupled) with its two track
+/// lengths further apart than its interface tolerates: the tolerance the
+/// route matches the pair to and reports it against
+/// (`verdict.diff_pairs.pairs[].skew_within`).
+pub(super) fn pair_skew(context: &Context, out: &mut Vec<Raw>) {
+    for (pair, tolerance, source, share, skew) in measured_pairs(context) {
+        if share < crate::board_router::PAIR_PARTLY_SHARE || skew <= tolerance + 1.0e-6 {
             continue;
         }
         out.push(
             Raw::new(
                 "emc.pair-skew",
                 Note,
-                positive.clone(),
+                pair.positive.clone(),
                 format!(
-                    "{positive} has {} mm of track and {negative} {} mm: {} mm apart (over {} mm)",
-                    mm(*a),
-                    mm(*b),
-                    mm(skew),
-                    mm(PAIR_SKEW_MM)
+                    "{} and {} ({}) differ by {} mm of track, over the {} mm the interface tolerates ({source})",
+                    pair.positive,
+                    pair.negative,
+                    pair.interface,
+                    fine(round(skew)),
+                    fine(tolerance),
                 ),
             )
-            .nets([positive.clone(), negative.clone()]),
+            .nets([pair.positive.clone(), pair.negative.clone()]),
+        );
+    }
+}
+
+/// A pair of a fast interface whose lines run apart (under a fifth of
+/// their track side by side: the verdict's "single-ended").
+pub(super) fn pair_apart(context: &Context, out: &mut Vec<Raw>) {
+    for (pair, tolerance, _, share, skew) in measured_pairs(context) {
+        if share >= crate::board_router::PAIR_PARTLY_SHARE || tolerance >= FAST_TOLERANCE_MM {
+            continue;
+        }
+        out.push(
+            Raw::new(
+                "emc.pair-apart",
+                WorthALook,
+                pair.positive.clone(),
+                format!(
+                    "{} and {} ({}) run side by side for {:.0} % of their track and differ by {} mm: a pair of this interface is routed coupled and matched to {} mm",
+                    pair.positive,
+                    pair.negative,
+                    pair.interface,
+                    share * 100.0,
+                    fine(round(skew)),
+                    fine(tolerance),
+                ),
+            )
+            .nets([pair.positive.clone(), pair.negative.clone()]),
         );
     }
 }
@@ -859,28 +903,62 @@ mod tests {
         assert!(objects(&review(&module(105.5), Personal), "emc.antenna-not-at-edge").is_empty());
     }
 
+    /// A pair `positive`/`negative` from U1 to J1 over 25 mm: side by
+    /// side 0.4 mm apart, or the negative line on the other layer; the
+    /// negative line `extra` mm longer.
+    fn pair(positive: &str, negative: &str, extra: f64, beside: bool) -> String {
+        let layer = if beside { "F.Cu" } else { "B.Cu" };
+        board(
+            &(mcu(105.0, 110.0, [positive, negative, "GND", "A"])
+                + &two_pads(
+                    "Connector:Conn",
+                    "J1",
+                    "CONN",
+                    130.0,
+                    110.0,
+                    [positive, negative],
+                )
+                + &track(positive, "F.Cu", [105.0, 111.0], [130.0, 111.0], 0.2)
+                + &track(negative, layer, [105.0, 111.4], [130.0 + extra, 111.4], 0.2)),
+        )
+    }
+
     #[test]
-    fn a_pair_with_unequal_lines_is_noted() {
-        let pair = |extra: f64| {
-            board(
-                &(mcu(105.0, 110.0, ["TX_P", "TX_N", "GND", "A"])
-                    + &two_pads(
-                        "Connector:Conn",
-                        "J1",
-                        "CONN",
-                        130.0,
-                        110.0,
-                        ["TX_P", "TX_N"],
-                    )
-                    + &track("TX_P", "F.Cu", [105.0, 111.0], [130.0, 111.0], 0.2)
-                    + &track("TX_N", "F.Cu", [105.0, 112.0], [130.0 + extra, 112.0], 0.2)),
-            )
-        };
-        assert!(objects(&review(&pair(1.0), Personal), "emc.pair-skew").is_empty());
-        assert_eq!(
-            objects(&review(&pair(6.0), Personal), "emc.pair-skew"),
-            ["TX_P"]
+    fn a_pair_is_judged_by_its_interfaces_tolerance() {
+        let skew = |board: &str| objects(&review(board, Personal), "emc.pair-skew");
+        // USB 2.0: 1.1 mm.
+        assert!(skew(&pair("USB_D+", "USB_D-", 1.0, true)).is_empty());
+        assert_eq!(skew(&pair("USB_D+", "USB_D-", 2.0, true)), ["USB_D+"]);
+        // HDMI: 0.75 mm.
+        assert!(skew(&pair("HDMI_D0_P", "HDMI_D0_N", 0.5, true)).is_empty());
+        let hdmi = review(&pair("HDMI_D0_P", "HDMI_D0_N", 1.0, true), Personal);
+        assert_eq!(objects(&hdmi, "emc.pair-skew"), ["HDMI_D0_P"]);
+        let what = &hdmi
+            .findings
+            .iter()
+            .find(|finding| finding.rule == "emc.pair-skew")
+            .unwrap()
+            .what;
+        assert!(
+            what.contains("(HDMI) differ by 1 mm of track, over the 0.75 mm"),
+            "{what}"
         );
+        // CAN: too slow for the skew to matter.
+        assert!(skew(&pair("CAN_P", "CAN_N", 6.0, true)).is_empty());
+    }
+
+    #[test]
+    fn a_pair_routed_apart_is_a_finding_for_a_fast_interface_only() {
+        // USB 2.0 apart: neither its skew nor its running apart is named.
+        let usb = review(&pair("USB_D+", "USB_D-", 6.0, false), Personal);
+        assert!(objects(&usb, "emc.pair-skew").is_empty());
+        assert!(objects(&usb, "emc.pair-apart").is_empty());
+        // An HDMI lane apart: one finding, which carries the skew.
+        let hdmi = review(&pair("HDMI_D0_P", "HDMI_D0_N", 6.0, false), Personal);
+        assert!(objects(&hdmi, "emc.pair-skew").is_empty());
+        assert_eq!(objects(&hdmi, "emc.pair-apart"), ["HDMI_D0_P"]);
+        let side_by_side = review(&pair("HDMI_D0_P", "HDMI_D0_N", 0.0, true), Personal);
+        assert!(objects(&side_by_side, "emc.pair-apart").is_empty());
     }
 
     fn usb_board(extra: &str) -> String {
