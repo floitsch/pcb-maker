@@ -1063,7 +1063,16 @@ recognised pairs are tried on it:
    says which pairs have two parts that hold their pads side by side (a
    link) and which couple between the tracks that are there. Without a
    link on any pair nothing more is tried.
-3. **The board again** (`WHOLE_LEAST_WORK`): with 30 s of work or more left,
+3. **The board again** (`WHOLE_LEAST_WORK`), only where that can gain
+   (`open_to_another_route`; docs/experiments/pair-rows.md): the routed
+   board has no unconnected item (pairs negotiated with every net cost
+   connections; none of nine such boards routed again was kept), and a
+   pair has a link that coupled in the probe or failed between the other
+   tracks. A link the planner refuses at the pair's own pads ("no launch
+   clear of the pads", "the launches are too close", "a launch leads
+   away", "the pin between its pads would be walled in") is refused in any
+   route of the placement; the summary says why the board was not routed
+   again. With 30 s of work or more left,
    and where the caller knows the route's work no more than that, a copy
    of the routed board without its tracks is routed from nothing with the
    recognised pairs as negotiated links (`pair_filter`) and checked by
@@ -1091,7 +1100,9 @@ KiCad's check of the board (`skip_native_verification`). A board without
 a recognised pair is not touched and its report says nothing new.
 Measured yield and cost: docs/experiments/pairs-default.md (on the tool's
 own placements a pair's series parts often stand apart and few pairs
-couple; the placer's `pair_rows` helps and is not on by default).
+couple; the placer's `pair_rows` helps and is not on by default: as a
+default for the recognised pairs it left more connections open on two
+boards, docs/experiments/pair-rows.md).
 
 `diff_pairs` in board-router.json and the verdict then has `default`
 `recognised`, per pair `interface`, `recognised_by`, `outcome` (by the

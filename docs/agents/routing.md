@@ -348,7 +348,10 @@ Entry point and cookbook: [../agents.md](../agents.md).
     then). The commonest reason is the placement: a pair couples between
     two parts whose pads of the pair lie side by side, so keep a pair's
     series resistors or capacitors side by side (a row of the two in
-    constraints.json) and near one end.
+    constraints.json) and near one end. The board is routed a second
+    time with the pairs only where that can gain (no unconnected item on
+    it, and a pair whose coupled run does not fail at its own pads); else
+    the line says why not.
     **Width and gap** are the project's: a custom rule's, else the net
     class's differential pair width and gap, else the net's track width
     and clearance. The impedance is not controlled (`diff_pairs.impedance`
