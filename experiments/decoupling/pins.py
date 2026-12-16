@@ -323,4 +323,5 @@ def main():
                       f"{'%.2f %s' % (best[0], best[1].reference) if best else None}")
 
 
-main()
+if __name__ == '__main__':
+    main()
