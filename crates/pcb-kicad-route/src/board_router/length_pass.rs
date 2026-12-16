@@ -112,7 +112,8 @@ pub fn length_groups(pcb: &Expr, pairs: &[RecognisedPair]) -> Vec<KiCadLengthGro
             .map(|nets| {
                 let sum: f64 = nets.iter().map(|net| long(net)).sum();
                 KiCadLengthGroupMember {
-                    length_mm: (sum / nets.len() as f64 * 1000.0).round() / 1000.0,
+                    // (An empty sum is -0.)
+                    length_mm: (sum / nets.len() as f64 * 1000.0).round() / 1000.0 + 0.0,
                     nets,
                 }
             })
@@ -174,22 +175,12 @@ pub fn length_groups(pcb: &Expr, pairs: &[RecognisedPair]) -> Vec<KiCadLengthGro
                 .map_or("", |(sheet, _)| sheet);
             let name = leaf_upper(&pair.positive);
             let mut words = tokens(&name);
-            // The polarity and the lane are the last words.
-            while words.len() > 1
-                && words.last().is_some_and(|word| {
-                    matches!(*word, "P" | "N" | "CLK" | "CK" | "CLOCK")
-                        || word
-                            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-                            .chars()
-                            .all(|c| c.is_ascii_digit())
-                            && word.len() <= 6
-                            && word.chars().any(|c| c.is_ascii_digit())
-                        || matches!(
-                            word.trim_end_matches(['P', 'N']),
-                            "D" | "CLK" | "CK" | "DATA" | "LANE"
-                        )
-                })
-            {
+            // The polarity is the last word or its last letter, the lane
+            // the word before it (`CSI_A_D0_P`, `CSI_A_D0P`, `TMDS_CLK_N`).
+            if words.len() > 1 && matches!(words.last(), Some(&"P" | &"N")) {
+                words.pop();
+            }
+            if words.len() > 1 {
                 words.pop();
             }
             links
