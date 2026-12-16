@@ -1920,10 +1920,20 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_cli(directory: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let program = directory.join("fake-kicad-cli");
-        fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        // Written by a child process: a script this process had open for
+        // writing cannot be run while another test's forked child still holds
+        // the descriptor (ETXTBSY), and the child's descriptor is gone when it
+        // has exited.
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("printf '%s\\n' \"$1\" > \"$2\" && chmod 700 \"$2\"")
+            .arg("sh")
+            .arg(format!("#!/bin/sh\n{body}"))
+            .arg(&program)
+            .status()
+            .unwrap();
+        assert!(status.success());
         program
     }
 
