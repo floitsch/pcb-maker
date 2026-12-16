@@ -28,7 +28,7 @@ The environment variables are indexed in the hand-over
 
 | Table | Fields | File keys | Internal | With a doc comment | Named in router.md or placer.md |
 |---|---|---|---|---|---|
-| [Router settings](#router-settings) | 84 | 53 | 31 | 84 | 47 |
+| [Router settings](#router-settings) | 85 | 53 | 32 | 85 | 47 |
 | [Router settings: tuning](#router-settings-tuning) | 45 | 45 | 0 | 45 | 34 |
 | [Router settings: tuning.topological](#router-settings-tuningtopological) | 8 | 8 | 0 | 8 | 1 |
 | [Router settings: tuning.pin_swap](#router-settings-tuningpin_swap) | 5 | 5 | 0 | 5 | 1 |
@@ -87,6 +87,7 @@ The router config file of `route-kicad-board` and `layout-kicad-board`: the sett
 | `diff_pairs_by_need` (internal) | `bool` | `false` (internal) | - | Route mode: `diff_pairs` defaults by need (`diff_pairs_choice`); set by route-kicad-board, not read from a file (a layout's routes keep the default off). |
 | `pair_filter` (internal) | `Option<Vec<[String; 2]>>` | unset (internal) | - | The pairs planned, by their two nets (positive, negative; as connection IDs), in place of those KiCad's name rule finds: the recognised pairs of the pass after the route (`pair_pass`). Set by that pass, not read from a file. |
 | `pair_pass` (internal) | `bool` | `false` (internal) | - | This route is the pass that couples the recognised pairs on a routed board (`pair_pass`): the board's copper is kept as it is and the pass's caller judges the result against the board it had, so the kept-input trial and the open repair are left out. |
+| `pair_target` (internal) | `Option<KiCadPairTarget>` | unset (internal) | - | The pass's route of the whole board again: what the routed board has, which this route must reach to replace it. The ladder ends once an attempt reaches it (`Ladder::pair_gate`). Set by that pass, not read from a file. |
 | `diff_pair_rules` (internal) | `BTreeMap<String, KiCadDiffPairRule>` | `{}` (internal) | - | The project's rules for the nets of differential pairs, keyed by normalized net name like `connection_rules` (set by the project's rules, not read from a file). |
 | `track_disallowed` (internal) | `BTreeMap<String, pcb_router::LayerMask>` | `{}` (internal) | - | Per net (normalized like `connection_rules`): the copper layers (bits in the router's order) where a custom rule surely disallows its tracks (`disallow track`: ducktop2's solid ground layers, no track but GND's on In1, In3 and In6). Every lowering keeps the net's class off them (`RuleClass::layers`), on every rung of the ladder whatever it does with the pours (set by the project's rules, not read from a file). |
 | `ruled_widths` (internal) | `std::collections::BTreeSet<String>` | `{}` (internal) | - | The nets whose track width a custom rule gives (a `track_width` opt that holds for the net on every layer; a differential pair's width from a rule on `inDiffPair()`, `with_pairs`): the narrow-signal step keeps their width and narrows only nets at their class's (set by the project's rules, not read from a file). |

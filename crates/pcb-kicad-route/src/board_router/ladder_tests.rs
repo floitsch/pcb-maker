@@ -2148,7 +2148,10 @@ fn a_board_routed_again_for_its_pairs_runs_its_ladder_until_an_attempt_reaches_t
         let mut ladder = ladder(&config, &out, 2);
         ladder.run(&fake).unwrap();
         assert!(
-            !ladder.skipped.iter().any(|why| why.contains("for its pairs")),
+            !ladder
+                .skipped
+                .iter()
+                .any(|why| why.contains("for its pairs")),
             "{:?}",
             ladder.skipped
         );

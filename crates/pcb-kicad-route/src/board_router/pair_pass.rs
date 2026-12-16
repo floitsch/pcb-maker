@@ -765,7 +765,9 @@ pub fn couple_pairs_after_route(
                         let report = native_report::read_kicad_report(&trial.join("drc.json")).ok();
                         blamed = committing
                             .iter()
-                            .filter(|pair| report.as_ref().is_some_and(|report| named_in(report, pair)))
+                            .filter(|pair| {
+                                report.as_ref().is_some_and(|report| named_in(report, pair))
+                            })
                             .copied()
                             .collect();
                         Err(reason)

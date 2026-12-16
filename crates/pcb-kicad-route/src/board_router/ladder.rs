@@ -2682,11 +2682,7 @@ impl<'a> Ladder<'a> {
             return Ok(Flow::Stop);
         }
         let flow = self.pitch_rungs(runner, pitch, candidates, sharing, after, seed_retry)?;
-        Ok(if self.pair_gate() {
-            Flow::Stop
-        } else {
-            flow
-        })
+        Ok(if self.pair_gate() { Flow::Stop } else { flow })
     }
 
     /// The rungs of `pitch` (`pitch`).
