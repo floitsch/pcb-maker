@@ -117,25 +117,22 @@ Limits carries the date it was measured.
   places and routes **75 of 109** to a clean KiCad verdict under the
   strict rule (0 unconnected, no copper error beyond what the designer's
   board has at the same place; 74 under the per-type rule) within 1500 s
-  of work each, every board placed from stacked parts (sweep v63, the
-  nightly of 2026-12-16). Per board against the designer's own board
-  (medians): 0.63 times the vias, 0.95 times the track length, 1.00
+  of work each, every board placed from stacked parts (sweep v64, the
+  nightly of 2026-12-17). Per board against the designer's own board
+  (medians): 0.63 times the vias, 0.94 times the track length, 1.03
   times the bends per connection, nothing left open on more than half
-  the boards (4 % of the connections open on average), no via in a small
-  SMD pad. Of the 34 that fail, 18 are within five connections and five
-  errors of clean, 10 leave more than 20 connections open, and 1 has no
-  result (1 the panel's 2 boards' parts are mixed: 392 movable parts
-  belong to no sub-board). Routed by the same binary on the designer's
-  own placement at the layout's routing budget, on all 100 target boards
-  our placement accounts for 52 % of the open connections and our router
-  for 48 % (61 % and 39 % without MegaDrive, whose designer placement
-  leaves as much open as ours or more)
-  ([results](docs/benchmarks.md#layout-sweep-v63-2026-12-16)).
+  the boards (7 % of the connections open on average), no via in a small
+  SMD pad. Of the 34 that fail, 14 are within five connections and five
+  errors of clean, 14 leave more than 20 connections open, and 0 have no
+  result. Routed by the same binary on the designer's own placement at
+  the layout's routing budget, on all 100 target boards our placement
+  accounts for 69 % of the open connections and our router for 31 %
+  ([results](docs/benchmarks.md#layout-sweep-v64-2026-12-17)).
 
 | Run | Boards | Result |
 | --- | --- | --- |
-| Layout from stacked parts and constraints, 1500 s of work (v63, nightly 2026-12-16, main 526be5e) | 109 | 75 clean (strict rule 5; 74 per type), 1087 connections open in all (1087 on the 108 boards with a result in v62 too, which left 1088 there), no row cut or killed |
-| Routing the designer's placement at the layout's routing budget, 904.5 s of work (matched designer tier, nightly 2026-12-16) | 109 | 75 clean (strict rule 5; 74 per type), 222 open on the 100 target boards, against 462 of the v63 layout there |
+| Layout from stacked parts and constraints, 1500 s of work (v64, nightly 2026-12-17, main 135248d) | 109 | 75 clean (strict rule 5; 74 per type), 1820 connections open in all (1345 on the 108 boards with a result in v63 too, which left 1087 there), no row cut or killed |
+| Routing the designer's placement at the layout's routing budget, 904.5 s of work (matched designer tier, nightly 2026-12-17) | 109 | 74 clean (strict rule 5; 74 per type), 223 open on the 100 target boards, against 724 of the v64 layout there |
 
 Against other open-source autorouters (measured 2026-10-15 to 23 with
 the binary of that time, not rerun since; routing only, on the designers'
@@ -226,11 +223,11 @@ with; it is not a board a designer would sign off without review (see
   2026-12-03 a change request (`--reuse-routes`) continues on such a
   board instead of falling back to a layout from nothing.
 - **Placement is the larger gap.** On the designers' placements the same
-  router passes 75 of 109 against 75, and of the connections our layouts
-  leave open, 52 % go back to our placement and 48 % to our router
-  (nightly 2026-12-16). The worst boards: Batch_1 136 open against 2 on
-  the designer's placement, OpenESC-30x30 4in1 84 against 15, glasgow
-  revC3 53 against 17.
+  router passes 74 of 109 against 75, and of the connections our layouts
+  leave open, 69 % go back to our placement and 31 % to our router
+  (nightly 2026-12-17). The worst boards: Batch_1 137 open against 2 on
+  the designer's placement, video 135 against 0, OpenESC-30x30 4in1 108
+  against 15.
 - **The designer's board size is often not reached.** The outline the
   tool sizes from the parts is tried compact first and grows when the
   compact layout does not complete: on 22 boards laid out from their
