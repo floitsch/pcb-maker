@@ -91,6 +91,11 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
   verdict's `decoupling_at_pins` says per IC how far they ended
   ([verdict.md](verdict.md), [../placer.md](../placer.md), "Constraints
   and automatic relations").
+- **Protection.** Nothing to write for it either: the placement pulls
+  an ESD protector (by its value: `USBLC6`, `PRTR5V0`, `TPD4E`, `TVS`,
+  ...) to the connector whose lines it guards. An entry in
+  `constraints.json` that names the part replaces this. The review's
+  `emc.esd-far` says where one still ended far.
 - **Output.** `<out-dir>/result/` holds the finished project, copied, with
   the placement and the copper. `<out-dir>/placed/board-placer.json`
   describes the placement in the adjacent board. Each footprint row

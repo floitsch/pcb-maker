@@ -310,7 +310,8 @@ the placer also pulls:
 - every inductor between a rail and an IC pin (a switcher's switch node)
   to within 3 mm of that pin;
 - every ESD or surge protector (TVS, USBLC6, TPD4E001, ... by value) to
-  within 3 mm of a connector pin it guards.
+  within 3 mm of a connector pin on a line it guards (a connector pin
+  on its supply only where it guards no line).
 
 These are soft, like `near`, and are not reported among the constraints.
 The decoupling capacitors are reported apart: per IC in the verdict's

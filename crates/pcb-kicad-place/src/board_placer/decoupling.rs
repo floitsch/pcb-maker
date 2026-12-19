@@ -140,15 +140,10 @@ pub(super) fn decoupling_relations(
                 )
             })
             .collect();
-        let value = footprint
-            .children()
-            .iter()
-            .find(|item| {
-                item.head() == Some("property")
-                    && item.children().get(1).and_then(Expr::atom) == Some("Value")
-            })
-            .and_then(|item| item.children().get(2).and_then(Expr::atom))
-            .unwrap_or("")
+        // The value in either spelling: read as a property alone, no
+        // protector of a board of KiCad 6 or 7 (`fp_text value`) was one.
+        let value = pcb_kicad_file::kicad_nets::footprint_value(footprint)
+            .unwrap_or_default()
             .to_ascii_uppercase();
         let protector = crate::quality::esd_protector(&reference, &value)
             && !problem.components[index].fixed
@@ -363,11 +358,20 @@ pub(super) fn decoupling_relations(
     // ESD protection at the connector pins it guards: a surge should meet
     // it before anything else.
     for (index, nets) in protectors {
-        let anchors: Vec<Anchor> = nets
-            .iter()
-            .flat_map(|net| connector_pads.get(net).into_iter().flatten())
-            .map(|(connector, offset)| Anchor::Point(*connector, *offset))
-            .collect();
+        // The lines it guards before its supply: pulled to any connector
+        // with a pin on its rail, a protector of an older board ended 59 mm
+        // from the connector whose data lines it is on (stm32_hotswap_chiffre).
+        let at = |rails: bool| -> Vec<Anchor> {
+            nets.iter()
+                .filter(|net| rail_name(net) == rails)
+                .flat_map(|net| connector_pads.get(net).into_iter().flatten())
+                .map(|(connector, offset)| Anchor::Point(*connector, *offset))
+                .collect()
+        };
+        let mut anchors = at(false);
+        if anchors.is_empty() {
+            anchors = at(true);
+        }
         if !anchors.is_empty() {
             relations.push(Relation::NearAny {
                 part: index,

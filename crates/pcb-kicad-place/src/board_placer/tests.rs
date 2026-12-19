@@ -2140,6 +2140,69 @@ fn the_decoupling_report_names_each_capacitors_nearest_pin_and_the_ic_without_on
 }
 
 #[test]
+fn a_protector_of_an_older_board_is_pulled_to_the_connector_on_its_lines() {
+    // A board as KiCad 6 and 7 wrote it (`fp_text value`): U1, a
+    // PRTR5V0U2X on J1's data lines and on VBUS, is recognised by its
+    // value and pulled to J1's pin on the line it guards, not to J2, a
+    // header with a pin on its supply only. U2, a protector on a rail
+    // alone, is pulled to the connectors' pins on that rail.
+    let pcb = parse(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+        (gr_rect (start 0 0) (end 60 30) (layer "Edge.Cuts"))
+        (footprint "USB" (layer "F.Cu") (at 2 10)
+            (fp_text reference "J1" (at 0 0) (layer "F.SilkS"))
+            (fp_text value "USB_B" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1 -1) (end 1 2) (layer "F.CrtYd"))
+            (pad "1" smd rect (at 0 0) (size 0.6 0.7) (layers "F.Cu") (net 1 "D+"))
+            (pad "2" smd rect (at 0 1) (size 0.6 0.7) (layers "F.Cu") (net 2 "GND")))
+        (footprint "Header" (layer "F.Cu") (at 55 10)
+            (fp_text reference "J2" (at 0 0) (layer "F.SilkS"))
+            (fp_text value "Conn_01x02" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1 -1) (end 1 2) (layer "F.CrtYd"))
+            (pad "1" smd rect (at 0 0) (size 0.6 0.7) (layers "F.Cu") (net 4 "VBUS"))
+            (pad "2" smd rect (at 0 1) (size 0.6 0.7) (layers "F.Cu") (net 2 "GND")))
+        (footprint "SOT-143" (layer "F.Cu") (at 20 10)
+            (fp_text reference "U1" (at 0 0) (layer "F.SilkS"))
+            (fp_text value "PRTR5V0U2X" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1.5 -1.5) (end 1.5 1.5) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -1 0) (size 0.6 0.7) (layers "F.Cu") (net 2 "GND"))
+            (pad "2" smd rect (at 1 0) (size 0.6 0.7) (layers "F.Cu") (net 1 "D+"))
+            (pad "3" smd rect (at 0 1) (size 0.6 0.7) (layers "F.Cu") (net 3 "D-"))
+            (pad "4" smd rect (at 0 -1) (size 0.6 0.7) (layers "F.Cu") (net 4 "VBUS")))
+        (footprint "SOD-323" (layer "F.Cu") (at 40 20)
+            (fp_text reference "U2" (at 0 0) (layer "F.SilkS"))
+            (fp_text value "TVS" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1.5 -1) (end 1.5 1) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -1 0) (size 0.6 0.7) (layers "F.Cu") (net 2 "GND"))
+            (pad "2" smd rect (at 1 0) (size 0.6 0.7) (layers "F.Cu") (net 4 "VBUS"))))"#,
+    )
+    .unwrap();
+    let lowered = lower_placement(&pcb, &KiCadBoardPlacerConfig::default()).unwrap();
+    let constraints = &lowered.problem.constraints;
+    use core::constraints::Relation;
+    // (part, the part it is pulled to): J1 0, J2 1, U1 2, U2 3.
+    let pulls: BTreeSet<(usize, usize)> = constraints
+        .relations
+        .iter()
+        .flat_map(|relation| match relation {
+            Relation::NearAny { part, anchors, .. } => anchors
+                .iter()
+                .map(|anchor| (*part, anchor.part()))
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        pulls,
+        BTreeSet::from([(2, 0), (3, 1)]),
+        "{:?}",
+        constraints.relations
+    );
+    assert_eq!(constraints.automatic, constraints.relations.len());
+}
+
+#[test]
 fn a_capacitor_named_after_its_protector_is_pulled_to_its_ic_not_the_connector() {
     // J1 (USB, VBUS), U1 a TPD1S514 on VBUS, C1 "1u TPD1S514 stability"
     // between VBUS and GND (fresh-agent trial 5's ducktop2 right_io C1771),
