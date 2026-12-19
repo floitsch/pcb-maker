@@ -273,6 +273,11 @@ pub const ENVIRONMENT: &[(&str, Kind, &str)] = &[
         "`N`: at most N probes of the probe ladder at once (1: one after the other).",
     ),
     (
+        "PCB_LADDER_PAIR_RACE",
+        Kind::Switch,
+        "`take`: a probed ladder continues its probe with the recognised pairs' coupled runs whatever it left (docs/experiments/pairs-race.md: what the race gives up).",
+    ),
+    (
         "PCB_ROUTER_LINK_TRACE",
         Kind::Diagnostic,
         "differential pairs: per negotiation iteration and after the hard repair, each link's state, conflicts and search work, and the links given up or standing again (docs/router.md, \"Giving up on a link\").",

@@ -188,6 +188,15 @@ pub struct KiCadBoardRouterConfig {
     /// read from a file.
     #[serde(skip)]
     pub pairs_first: bool,
+    /// A board whose ladder probes its rungs: the recognised pairs
+    /// (as `pair_filter` names them) that the leading rung is probed with
+    /// once more, planned as coupled runs (`Ladder::pairs_probe`;
+    /// docs/router.md "Pairs first"). Where that probe leaves fewer nets
+    /// unfinished than the leader's, or none, the ladder goes on as the
+    /// route with the pairs planned. Set by `pair_pass::route_pairs_first`, not read
+    /// from a file.
+    #[serde(skip)]
+    pub pair_race: Option<Vec<[String; 2]>>,
     /// This route is the pass that couples the recognised pairs on a
     /// routed board (`pair_pass`): the board's copper is kept as it is and
     /// the pass's caller judges the result against the board it had, so

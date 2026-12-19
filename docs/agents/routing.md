@@ -333,15 +333,20 @@ Entry point and cookbook: [../agents.md](../agents.md).
     a pair's (a display's `C1P`/`C1N`, a crystal's, a battery's `PACK+`/`PACK-`)
     are not coupled. `route-kicad-board` routes the pairs' coupled runs
     with the board from the start where the board is routed from nothing
-    (`--strip`, or a board without tracks) and is not a large multilayer
-    one (four copper layers and 120 connections, whose route takes the
-    whole budget in one attempt): a run that finds no room there is
-    given up and its pair routed single-ended in the same route, and
-    where that route's first attempt leaves any unconnected item the
-    board is routed as it is without pairs with the work that is left,
-    and that board is kept unless it leaves more (the run says so:
-    `differential pairs: the route with the recognised pairs' coupled
+    (`--strip`, or a board without tracks): a run that finds no room
+    there is given up and its pair routed single-ended in the same
+    route, and where that route's first attempt leaves any unconnected
+    item the board is routed as it is without pairs with the work that
+    is left, and that board is kept unless it leaves more (the run says
+    so: `differential pairs: the route with the recognised pairs' coupled
     runs left 4 unconnected items: the board is routed without them`).
+    On a large multilayer board (four copper layers and 120 connections,
+    whose route takes the whole budget in one attempt) the tool decides
+    at its opening probes instead: the leading probe is run once more
+    with the pairs' coupled runs, and the route goes on with them only
+    where that probe leaves fewer nets unfinished, or none (`probe ... with the
+    recognised pairs' coupled runs: 0 nets unfinished ...: it leads (0
+    without)`; else `the probe without them leads`). You set nothing.
     After the route, on every board, the tool
     tries the pairs coupled once more (with work left in the budget and no
     connection open, the whole board again with the pairs as coupled

@@ -54,7 +54,7 @@ const AT_THE_PADS: [&str; 4] = [
 ];
 /// Why the route with the recognised pairs planned ends before it began
 /// on a large multilayer board (`Ladder::probes`).
-pub(super) const PROBED_LADDER: &str = "a large multilayer board's ladder gives its leading rung the rest of the budget, which leaves no work to route the board without the pairs where their coupled runs cost connections";
+pub(super) const PROBED_LADDER: &str = "a large multilayer board's ladder probes its rungs: the recognised pairs' coupled runs race the leading rung there, and are routed with the board where their probe leaves fewer nets unfinished, or none";
 /// What the report says of the width and gap.
 const IMPEDANCE: &str = "not controlled: the width and gap are the project's (a custom rule, the net class's pair values, else the net's track width and clearance); the tool has no stackup solver";
 
@@ -310,16 +310,25 @@ pub(super) fn route_pairs_first(
     };
     let routed = match route_kicad_board(source_directory, board_id, output_directory, first) {
         Ok(routed) => routed,
+        Err(error) if error == PROBED_LADDER => {
+            eprintln!("differential pairs: {error}");
+            let _ = fs::remove_dir_all(output_directory);
+            // One ladder decides: the leading rung's probe with the
+            // pairs against its probe without (`Ladder::pairs_probe`).
+            return route_kicad_board(
+                source_directory,
+                board_id,
+                output_directory,
+                &KiCadBoardRouterConfig {
+                    pair_race: first.pair_filter.clone(),
+                    ..plain
+                },
+            );
+        }
         Err(error) => {
-            if error == PROBED_LADDER {
-                eprintln!(
-                    "differential pairs: the recognised pairs' coupled runs are not routed with the board ({error}); they are tried after the route"
-                );
-            } else {
-                eprintln!(
-                    "differential pairs: the route with the recognised pairs' coupled runs failed ({error}); the board is routed without them"
-                );
-            }
+            eprintln!(
+                "differential pairs: the route with the recognised pairs' coupled runs failed ({error}); the board is routed without them"
+            );
             let _ = fs::remove_dir_all(output_directory);
             return route_kicad_board(source_directory, board_id, output_directory, &plain);
         }

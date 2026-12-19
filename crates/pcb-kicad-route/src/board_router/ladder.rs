@@ -528,7 +528,12 @@ struct StepWork {
 
 /// The attempt ladder's state (see the module).
 pub(crate) struct Ladder<'a> {
-    config: &'a KiCadBoardRouterConfig,
+    /// The route's settings. Where the pairs' rung led the probes
+    /// (`pairs_probe`) they are `pair_config` from there on.
+    pub(crate) config: &'a KiCadBoardRouterConfig,
+    /// The settings of the route with the recognised pairs planned as
+    /// coupled runs, for the race at the probes (`pair_race`).
+    pub(crate) pair_config: Option<&'a KiCadBoardRouterConfig>,
     /// Whether equally open attempts rank by their pours first
     /// (`pour_integrity` above 0 on a board with pours).
     ranks_pours: bool,
@@ -658,6 +663,9 @@ pub(crate) struct Ladder<'a> {
     /// (`pair_gate`: where the route plans the recognised pairs, the
     /// ladder ends with it unless it has none).
     first_open: Option<usize>,
+    /// The race for the pairs at the probes (`pairs_probe`): the nets the
+    /// leader's probe left unfinished, and the probe's with the pairs.
+    pub(crate) pair_probe: Option<(usize, usize)>,
 }
 
 impl<'a> Ladder<'a> {
@@ -820,6 +828,8 @@ impl<'a> Ladder<'a> {
             started_by_kind: Default::default(),
             ledger: Vec::new(),
             selected: None,
+            pair_config: None,
+            pair_probe: None,
             pair_reached: false,
             first_open: None,
             pair_stopped: false,
@@ -925,7 +935,14 @@ impl<'a> Ladder<'a> {
         // ends with its first attempt where that one has unconnected
         // items: the rest of the budget is the route's without them
         // (`pair_pass::route_pairs_first`).
+        // Not where the pairs' rung led a probed ladder (`pairs_probe`):
+        // there the rungs are probed already and the ladder goes on from
+        // its first attempt as any ladder does (zpn_devboard's first
+        // attempt leaves one item either way and its narrow-signal step
+        // closes it; routed again without the pairs on what was left, the
+        // board stayed open).
         if self.config.pairs_first_on()
+            && self.pair_config.is_none()
             && self.first_open.is_some_and(|open| open > 0)
             && self.best.is_some()
         {
@@ -1785,6 +1802,140 @@ impl<'a> Ladder<'a> {
         )
     }
 
+    /// The race for the recognised pairs (`pair_race`, docs/router.md
+    /// "Pairs first"): the leader's rung is probed once more with the
+    /// pairs planned as coupled runs, for the same search as every probe.
+    /// Where that probe leaves fewer nets unfinished than the leader's, or
+    /// none (fewer open first; the pairs take a tie only between complete
+    /// probes), it leads and the
+    /// continuation and the rest of the ladder are the route with the
+    /// pairs planned (`pair_config`); else the ladder goes on as without
+    /// them. The probe runs where its work fits `LINES_PROBE_SHARE` of
+    /// what is left under the bound, as the probe with lines does.
+    fn pairs_probe<R: LadderRunner>(
+        &mut self,
+        runner: &R,
+        leader: (usize, usize, R::Probe, R::Board, KiCadBoardRouterConfig),
+        probe_work: f64,
+    ) -> (usize, usize, R::Probe, R::Board, KiCadBoardRouterConfig) {
+        let Some(pair_config) = self.pair_config else {
+            return leader;
+        };
+        let left = self.bound_left();
+        if !left.is_some_and(|left| probe_work <= LINES_PROBE_SHARE * left) {
+            eprintln!(
+                "ladder: no probe with the recognised pairs' coupled runs (its work is more than a third of what is left under the bound): the pairs are tried after the route"
+            );
+            return leader;
+        }
+        let (unfinished, mode, router, board, attempt) = leader;
+        // The leader's own attempt (its rung, its lines) with the pairs.
+        let mut pairs_attempt = attempt.clone();
+        pairs_attempt
+            .pair_filter
+            .clone_from(&pair_config.pair_filter);
+        pairs_attempt.pairs_first = pair_config.pairs_first;
+        pairs_attempt.pair_race = None;
+        pairs_attempt
+            .connection_rules
+            .clone_from(&pair_config.connection_rules);
+        pairs_attempt
+            .ruled_widths
+            .clone_from(&pair_config.ruled_widths);
+        pairs_attempt
+            .project_rules
+            .clone_from(&pair_config.project_rules);
+        let name = format!(
+            "the probe of rung {} with the recognised pairs' coupled runs",
+            self.rung_name(mode)
+        );
+        let lowered = isolate(|| runner.lower(&pairs_attempt, self.modes[mode].0));
+        let Some(Ok(pairs_board)) = self.survived(&name, lowered) else {
+            return (unfinished, mode, router, board, attempt);
+        };
+        // No coupled run is planned (no pair has two parts that hold its
+        // pads side by side, or the planner refuses its runs at the
+        // pads: katia's six): the board is the leader's own and its probe
+        // would say what the leader's said. Nothing is charged: the
+        // ladder is the one without the race. (Probed all the same,
+        // katia tied at 5, was routed as a board with pairs and ended
+        // with 11 unconnected items against 6.)
+        if runner.size(&pairs_board) == runner.size(&board) {
+            eprintln!(
+                "ladder: no probe with the recognised pairs' coupled runs (none is planned on this placement): the pairs are tried after the route"
+            );
+            return (unfinished, mode, router, board, attempt);
+        }
+        if self.charges_all {
+            self.charge(0.0, 0.0, 0.0, runner.lowering_work(&pairs_board));
+        }
+        let panics = self.panic_due("probe");
+        let started = std::time::Instant::now();
+        let probed = isolate(|| {
+            let mut pairs_router = runner.build(&pairs_board, &pairs_attempt, false);
+            if panics {
+                test_panic("probe");
+            }
+            let pairs_unfinished = runner.probe(&mut pairs_router, probe_work, mode);
+            (pairs_unfinished, pairs_router)
+        });
+        let Some((pairs_unfinished, mut pairs_router)) = self.survived(&name, probed) else {
+            return (unfinished, mode, router, board, attempt);
+        };
+        let work = runner.work(&pairs_router);
+        let lattice = if self.charges_all {
+            let lattice = self.lattice_charge(work.build, work.shared, 1.0);
+            self.charge(work_of(work.expansions), work.pour, lattice, 0.0);
+            lattice
+        } else {
+            self.charge(work_of(work.expansions), 0.0, 0.0, 0.0);
+            0.0
+        };
+        // An experiment's hook: `take` continues the pairs' probe
+        // whatever it left (what the race would have given up).
+        let forced = std::env::var("PCB_LADDER_PAIR_RACE").is_ok_and(|value| value == "take");
+        // Fewer nets unfinished, or none: a tie with nets unfinished says
+        // nothing for the pairs and goes to the rung without them, as a
+        // tie between rungs goes to the earlier one.
+        let pairs_lead = pairs_unfinished < unfinished || pairs_unfinished == 0 || forced;
+        eprintln!(
+            "probe {} with the recognised pairs' coupled runs: {pairs_unfinished} nets unfinished after {:.0} s (work: search {:.2} s, pour {:.2} s, lattice {:.2} s): {}",
+            self.probe_name(mode),
+            started.elapsed().as_secs_f64(),
+            work_of(work.expansions),
+            work.pour,
+            lattice,
+            if pairs_lead {
+                format!(
+                    "it leads ({unfinished} without); the continuation and the rest of the ladder plan the pairs"
+                )
+            } else {
+                format!(
+                    "the probe without them leads ({unfinished}); the pairs are tried after the route"
+                )
+            }
+        );
+        self.pair_probe = Some((unfinished, pairs_unfinished));
+        if !pairs_lead {
+            self.skipped.push(format!(
+                "the recognised pairs' coupled runs were not routed with the board: their probe of rung {} left {pairs_unfinished} nets unfinished, the probe without them {unfinished}",
+                self.rung_name(mode)
+            ));
+            return (unfinished, mode, router, board, attempt);
+        }
+        drop(router);
+        runner.speak(&mut pairs_router, &pairs_attempt);
+        self.config = pair_config;
+        self.probe_counts[mode] = Some(pairs_unfinished);
+        (
+            pairs_unfinished,
+            mode,
+            pairs_router,
+            pairs_board,
+            pairs_attempt,
+        )
+    }
+
     /// Notes the first attempt's open count: the work kept for the
     /// narrow-signal step (`reserve` in a layout, `route_reserve` in route
     /// mode), once an attempt with `work` left connections open.
@@ -2163,6 +2314,7 @@ impl<'a> Ladder<'a> {
         let idle = core::router::release_idle_search_arrays();
         crate::mem_profile::note("the probes' idle search arrays freed:", idle);
         let leader = leader.map(|leader| self.lines_probe(runner, leader, probe_work));
+        let leader = leader.map(|leader| self.pairs_probe(runner, leader, probe_work));
         if let Some((_, mode, router, board, mut attempt)) = leader {
             // The continuation and the attempts that vary it count their
             // search (the ladder's shares by the proportion of search).
