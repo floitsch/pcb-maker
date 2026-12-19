@@ -264,3 +264,112 @@ What is left:
   changes its placement (another digest at the same work, the same 4
   unconnected items) and no other board's of the three compared; not
   looked into.
+
+## The half turn's cost, 2026-12-19: two narrower turns tried, neither kept
+
+The question left above: why a turned capacitor costs WLED_Matrix its
+last connection, and whether a narrower turn keeps the three gains
+without the four losses. Outcome: no capacitor is in the way on
+WLED_Matrix; the turn changes which of the placement race's three
+placements is kept. Two narrower turns were run on the thirteen boards
+and both are worse than main's turn; `facing::face_pins` is unchanged.
+Scratch: `build/scratch/face-cost/` (`run.sh`, `sum.sh`, `diag.py`, the
+binary with both variants behind a local switch, `pcb-maker-exp2`).
+
+### The cause on WLED_Matrix
+
+- Read from the logs: the layout probes three placements with the
+  router and keeps one (the placement race). The placer's first-ranked
+  placement (digest bf638987 with the turn, 5e252e8b without) is not
+  the one routed in either run. Without the turn the probes leave
+  32, 12 and 14 open terminals (placements 1, 4, 3) and placement 4 is
+  kept; it completes. With the turn they leave 15, 19 and 11, and after
+  the rip-up 8, 218 and 137: placement 1 is kept and ends one
+  connection short. So the result boards are two different placements
+  of all 137 parts, not one placement with capacitors turned.
+- Read from the result boards: the open connection is not at a turned
+  capacitor and not the same one from run to run. Main: +3.3V at LDO1
+  pad 3. The two narrower turns below (both keep placement 1, which
+  probes at 5 open terminals with them): /D+ from U3 pad 26 to the
+  connector's side, 33 mm away.
+- So on this board the turn makes placement 1 probe better (32, 15, 5
+  open terminals with no, all and some turns), the race takes it, and
+  it finishes at 1 where placement 4 finished at 0. The loss is the
+  race's choice between near-complete placements, not copper a
+  capacitor's pad blocks.
+- Which turns are made (`place-kicad-board` with a diagnostic line per
+  turn, all seeds' finishes counted): most turned capacitors are not at
+  the pin they turn to. On WLED_Matrix 7 of 56 turns are of a capacitor
+  within 2.5 mm of the pin and 7 of one whose pad on the rail then has
+  that pin as its nearest pin of the rail (corne 30 of 83, MIDAS-MK1 20
+  of 71, vaio_re 68 of 172; the 0xCB panel 11 of 12). In 22 of
+  WLED_Matrix's 56 the two pads' distances to their nearest pins of
+  their nets grow in sum. The others face a pin 3 to 8 mm away from
+  among the rail's other capacitors.
+- Inferred, not shown: that such turns cost routing. The probes of the
+  same placement number of the same seed with and without the turn (37
+  pairs; that the two differ by the turns alone was checked on
+  WLED_Matrix's first-ranked only) leave more open terminals with it on
+  23, fewer on 12; the two variants below, which leave these turns out,
+  do not route better.
+
+### The two variants
+
+Both keep the rule as it is and add one condition before the turn:
+
+- **at the pin**: only where, turned, the pad on the rail has no other
+  part's pin of the rail nearer than the pin it turns to.
+- **no longer in sum**: only where the two pads' distances to the
+  nearest pin of their nets on another part do not grow in sum (the
+  ground pad's way to ground counted with the rail's).
+
+`layout-kicad-board` on the nightly's inputs and `layout.json`,
+`RAYON_NUM_THREADS=2`, 13 side by side, one seed. KiCad's unconnected
+items; "no turn" is the code from before the merge
+(`build/scratch/bisect-1217/revert`), main is `decap-fix/branch`:
+
+| board | no turn | main (every turn) | at the pin | no longer in sum |
+| --- | --- | --- | --- | --- |
+| ecad-viewer video | 0 | 0 | 0 | 0 |
+| WLED_Matrix | 0 | 1 | 1 | 1 |
+| poly_corne_split42_right | 0 | 4 | 0 | 0 |
+| poly_kybd_split72_right | 0 | 1 | 8 | 1 |
+| SmartSpin2k_Panelized | 3 | 7 | 22 | 38 |
+| RP2040_base | 4 | 2 | 13 | 11 |
+| MegaDrive | 54 | 67 | 64 | 51 |
+| Quanta75_BareRP2040 | 3 | 2 | 5 | 4 |
+| eurorack-pmod | 10 | 4 | 11 | 18 |
+| 0xCB-1337 pcb-panel | 14 | 0 | 0 | 0 |
+| vaio_re | 5 | 2 | 2 | 2 |
+| MIDAS-MK1 | 1 | 0 | 1 | 1 |
+| MIDAS-MK1.1 | 1 | 0 | 0 | 1 |
+| all | 95 | 90 | 127 | 128 |
+| complete | 4 | 4 | 4 | 3 |
+
+- Neither variant holds. Each turns a subset of main's capacitors and
+  is worse than both ends on SmartSpin2k, RP2040_base and eurorack; a
+  subset doing worse than none and than all is not a property of the
+  capacitors turned. On eleven of the thirteen boards a variant's kept
+  placement is another than main's (another of the three probed, or
+  another seed's: SmartSpin2k, Quanta75, the 0xCB panel, vaio_re).
+- What repeats over all three ways of turning: the 0xCB panel 14 to 0
+  and vaio_re 5 to 2 (gains), WLED_Matrix 0 to 1 (the race's choice,
+  above). corne completes with either variant, the two MIDAS boards
+  move by their one connection.
+- The four columns are four draws of boards that move by whole
+  placements; the totals 95 and 90 do not tell the turn from no turn,
+  and 127 and 128 are carried by three boards.
+
+What is left:
+
+- The board-level cost is in the placement race: on WLED_Matrix it
+  keeps the placement with fewer open terminals in a 75 s probe, and
+  that one finishes worse. A probe that ranks near-complete placements
+  better (or the race's runner-up tried when the kept one ends one
+  short) is the lever, not the turn.
+- Whether the turn should be confined to capacitors at their pin on the
+  grounds of what it is for (it turns 49 of WLED_Matrix's 56 to pins
+  millimetres away) stays open: the boards here cannot judge it.
+- Not rerun: "no turn" on today's main (the column is the code before
+  the merge; the earlier package found the two equal on WLED_Matrix and
+  the totals 89 and 90).
