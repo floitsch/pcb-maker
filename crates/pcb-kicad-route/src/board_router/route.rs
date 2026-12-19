@@ -352,6 +352,16 @@ pub fn route_kicad_board(
     // (the OOM killer, a signal) leaves no board-router.json in the output,
     // so that its best attempt so far cannot pass for a result (review
     // 2026-10-21, H1: three such rows had `exit: -9` and a result).
+    // The race for the recognised pairs at the ladder's probes
+    // (`pair_race`): the settings of the route with them planned.
+    let race_config = config.pair_race.as_ref().map(|pairs| {
+        with_pairs(&KiCadBoardRouterConfig {
+            pair_filter: Some(pairs.clone()),
+            pairs_first: true,
+            pair_race: None,
+            ..config.clone()
+        })
+    });
     let final_directory = output_directory;
     let staging = temporary_next_to(output_directory);
     let output_directory = staging.as_path();
@@ -363,11 +373,15 @@ pub fn route_kicad_board(
         memory_at_start,
         memory_total_mb(),
     );
+    ladder.pair_config = race_config.as_ref();
     ladder.panic_at = TestPanic::from_env();
     ladder.work += prepared_escape_work;
     ladder.charged.lowering_seconds += prepared_escape_work;
     ladder.charge_checks(input_checks);
     ladder.run(&runner)?;
+    // The settings the ladder ended with: the route with the recognised
+    // pairs planned where their rung led the probes (`Ladder::pairs_probe`).
+    let config = ladder.config;
     let Some((final_open, mut result)) = ladder.best.take() else {
         return Err(if ladder.failed.is_empty() {
             "no attempt of the ladder produced a board".to_string()

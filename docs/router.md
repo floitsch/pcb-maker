@@ -854,7 +854,9 @@ compulsory pass can still take the run over budget.
 The fewest unfinished nets lead, with ties going to the earlier rung.
 Admitted probes run side by side as memory and the available work allow.
 The leader resumes negotiation from its existing state with the remaining
-budget.
+budget. In route mode a board with recognised differential pairs has its
+leader probed once more with the pairs planned as coupled runs ("Pairs
+first"): that probe leads where it leaves no more nets unfinished.
 
 ### The leader first
 
@@ -1060,15 +1062,27 @@ plans the recognised pairs as coupled runs from its first round, as
   without an unconnected item is the route's first attempt and the ladder
   goes on from it as always. So a board that completes without pairs in
   its first attempt completes, for that attempt's work more.
-- **Only where that fallback has work.** Not on a board whose ladder
-  probes its rungs (`Ladder::probes`: four copper layers and 120
-  connections): its leader takes the rest of the budget, so nothing would
-  be left to route the board without the pairs. That route ends before
-  any work (`PROBED_LADDER`) and the board is routed as before; jetson's
-  route with the pairs planned left 31 to 33 unconnected items where the
-  one without leaves 5. Not beside kept copper (a board with its tracks, a
-  repair's route), not with pin swaps, not without KiCad's check, not in a
-  layout's routes: there the pass after the route is the pairs' chance.
+- **Only where that fallback has work.** Not beside kept copper (a board
+  with its tracks, a repair's route), not with pin swaps, not without
+  KiCad's check, not in a layout's routes: there the pass after the route
+  is the pairs' chance.
+- **A probed ladder races them** (`Ladder::pairs_probe`,
+  docs/experiments/pairs-race.md). A board whose ladder probes its rungs
+  (`Ladder::probes`: four copper layers and 120 connections) gives its
+  leader the rest of the budget, so nothing would be left to route the
+  board without the pairs. There the leading rung (with its lines at the
+  pin rows, where they led) is probed once more with the pairs planned,
+  for the same search as every probe, where that fits a third of what is
+  left under the bound. The probe that leaves fewer nets unfinished leads;
+  the pairs take a tie, and only a tie. Where the pairs lead, the
+  continuation and the rest of the ladder plan them and the ladder runs
+  as any ladder does (no end at its first attempt, no second route: a
+  second route would probe again on what is left, and zpn_devboard, whose
+  first attempt leaves one item either way, stayed open that way). Where
+  they do not, the ladder is the one without them, less the probe's work,
+  and the pass after the route is the pairs' chance; an incomplete
+  board's `skipped` names the two counts. jetson's probe with the pairs
+  leaves 157 nets unfinished against 19.
 
 `diff_pairs.default` is `recognised` either way; a pair's `why` names the
 route's reason first (`in the route: ...`) and the pass's after it. Tried

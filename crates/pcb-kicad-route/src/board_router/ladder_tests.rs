@@ -20,6 +20,11 @@ enum Call {
         mode: usize,
         work: f64,
     },
+    /// A probe with the recognised pairs planned as coupled runs.
+    PairsProbe {
+        mode: usize,
+        work: f64,
+    },
     Resume {
         negotiation: f64,
         deadline_work: Option<f64>,
@@ -61,6 +66,8 @@ struct FakeProbe {
     counts_all: bool,
     /// On the lattice with lines at the pin rows.
     lines: bool,
+    /// With the recognised pairs planned as coupled runs.
+    pairs: bool,
 }
 
 /// A scripted attempt's outcome by what it routes (None: it panics).
@@ -104,6 +111,10 @@ struct Fake {
     missed: Vec<String>,
     probe_open: Vec<String>,
     lines_probes: Vec<usize>,
+    /// The nets a probe with the recognised pairs planned leaves
+    /// unfinished, and how many attempts routed with them planned.
+    pairs_probe: usize,
+    paired_routes: Mutex<usize>,
     /// KiCad's unconnected pads of every routed attempt ("Pad 1 [N] of
     /// U1 on F.Cu"), written to its drc.json (empty: none written).
     drc_open: Vec<String>,
@@ -155,6 +166,8 @@ impl Fake {
             missed: Vec::new(),
             probe_open: Vec::new(),
             lines_probes: Vec::new(),
+            pairs_probe: 0,
+            paired_routes: Mutex::new(0),
             drc_open: Vec::new(),
             ranked: BTreeMap::new(),
         }
@@ -301,6 +314,7 @@ impl LadderRunner for Fake {
             pour: 0.0,
             counts_all: attempt.limits_count_all,
             lines: attempt.pin_lines == Some(true),
+            pairs: attempt.pairs_first_on(),
         }
     }
 
@@ -326,7 +340,9 @@ impl LadderRunner for Fake {
     }
 
     fn probe(&self, probe: &mut FakeProbe, work: f64, mode: usize) -> usize {
-        self.calls.lock().unwrap().push(if probe.lines {
+        self.calls.lock().unwrap().push(if probe.pairs {
+            Call::PairsProbe { mode, work }
+        } else if probe.lines {
             Call::LinesProbe { mode, work }
         } else {
             Call::Probe { mode, work }
@@ -344,6 +360,9 @@ impl LadderRunner for Fake {
         let search = if probe.counts_all { work - pour } else { work }.max(self.probe_first_pass);
         probe.expansions = (search * core::router::expansions_per_second()).round() as u64;
         probe.pour = pour;
+        if probe.pairs {
+            return self.pairs_probe;
+        }
         if probe.lines && !self.lines_probes.is_empty() {
             return self.lines_probes[mode];
         }
@@ -425,6 +444,9 @@ impl LadderRunner for Fake {
             negotiation: attempt.tuning.negotiation_seconds,
             lines: attempt.pin_lines == Some(true),
         };
+        if attempt.pairs_first_on() {
+            *self.paired_routes.lock().unwrap() += 1;
+        }
         self.calls.lock().unwrap().push(Call::Route(routed.clone()));
         let Some(outcome) = (self.route)(&routed) else {
             panic!("a router assertion in rung {}", routed.rung);
@@ -2161,4 +2183,125 @@ fn a_board_routed_again_for_its_pairs_runs_its_ladder_until_an_attempt_reaches_t
         routes_with(Some(KiCadPairTarget::default()), "pairs-target"),
         routes_with(None, "pairs-none")
     );
+}
+
+/// A probed board's settings with recognised pairs to race at the probes
+/// (`pair_race`), and the settings of the route with them planned.
+fn raced(budget: f64) -> (KiCadBoardRouterConfig, KiCadBoardRouterConfig) {
+    let pairs = vec![["D+".to_string(), "D-".to_string()]];
+    let plain = KiCadBoardRouterConfig {
+        pair_race: Some(pairs.clone()),
+        ..route_mode(budget)
+    };
+    let paired = KiCadBoardRouterConfig {
+        pair_filter: Some(pairs),
+        pairs_first: true,
+        pair_race: None,
+        ..plain.clone()
+    };
+    (plain, paired)
+}
+
+/// The scripted board of the pairs' race: four layers, the connect rung
+/// leading its probes with 10 nets unfinished, `pairs` with the pairs.
+fn raced_board(pairs: usize) -> Fake {
+    let mut fake = Fake::new(|routed| {
+        Some(Outcome {
+            open: 3,
+            work: if routed.pitch.is_some() { 30.0 } else { 20.0 },
+        })
+    });
+    fake.layers = 4;
+    fake.connections = 200;
+    fake.probes = vec![30, 10, 25, 15];
+    fake.pairs_probe = pairs;
+    fake.continued = Outcome {
+        open: 3,
+        work: 40.0,
+    };
+    fake
+}
+
+/// The leader's rung is probed once more with the recognised pairs
+/// planned, for the same work; with no more nets unfinished than the
+/// leader's (a tie here) it leads, and its continuation and the rest of
+/// the ladder plan the pairs.
+#[test]
+fn route_mode_the_probe_with_the_pairs_leads_at_no_more_unfinished() {
+    for pairs in [10, 4] {
+        let (plain, paired) = raced(1000.0);
+        let out = output(&format!("pairs-probe-leads-{pairs}"));
+        let fake = raced_board(pairs);
+        let mut ladder = ladder(&plain, &out, 4);
+        ladder.pair_config = Some(&paired);
+        ladder.run(&fake).unwrap();
+        let work = bounded_probe_seconds(75.0, 1000.0, 4);
+        let calls = fake.calls();
+        let probes: Vec<&Call> = calls
+            .iter()
+            .filter(|call| matches!(call, Call::PairsProbe { .. }))
+            .collect();
+        assert_eq!(probes, vec![&Call::PairsProbe { mode: 1, work }]);
+        assert_eq!(ladder.pair_probe, Some((10, pairs)));
+        assert!(ladder.config.pairs_first_on());
+        assert_eq!(ladder.probe_counts[1], Some(pairs));
+        // Every attempt after the probes plans the pairs.
+        assert_eq!(*fake.paired_routes.lock().unwrap(), fake.routes().len());
+        assert!(ladder.work <= ladder_work_bound(1000.0) + 1e-6);
+    }
+}
+
+/// A probe with the pairs that leaves more nets unfinished is dropped:
+/// the leader without them is continued, no attempt plans the pairs, and
+/// an incomplete board's report says why.
+#[test]
+fn route_mode_the_probe_with_the_pairs_loses_at_more_unfinished() {
+    let (plain, paired) = raced(1000.0);
+    let out = output("pairs-probe-loses");
+    let fake = raced_board(11);
+    let mut ladder = ladder(&plain, &out, 4);
+    ladder.pair_config = Some(&paired);
+    ladder.run(&fake).unwrap();
+    assert_eq!(ladder.pair_probe, Some((10, 11)));
+    assert!(!ladder.config.pairs_first_on());
+    assert_eq!(ladder.probe_counts[1], Some(10));
+    assert_eq!(*fake.paired_routes.lock().unwrap(), 0);
+    assert!(
+        ladder
+            .skipped
+            .iter()
+            .any(|note| note.contains("left 11 nets unfinished, the probe without them 10")),
+        "{:?}",
+        ladder.skipped
+    );
+}
+
+/// Without recognised pairs to race (`pair_config` unset) the ladder is
+/// the one it was: the same calls, the same work.
+#[test]
+fn route_mode_no_pairs_to_race_pays_nothing() {
+    let run = |race: bool, name: &str| {
+        let (plain, paired) = raced(1000.0);
+        let out = output(name);
+        let fake = raced_board(11);
+        let mut ladder = ladder(&plain, &out, 4);
+        if race {
+            ladder.pair_config = Some(&paired);
+        }
+        ladder.run(&fake).unwrap();
+        (fake.calls(), ladder.work)
+    };
+    let (without, without_work) = run(false, "pairs-race-none");
+    let (with, with_work) = run(true, "pairs-race-lost");
+    assert!(
+        without
+            .iter()
+            .all(|call| !matches!(call, Call::PairsProbe { .. }))
+    );
+    assert!(
+        with.iter()
+            .any(|call| matches!(call, Call::PairsProbe { .. }))
+    );
+    // The lost race costs its probe's work.
+    assert!(with_work > without_work);
 }
