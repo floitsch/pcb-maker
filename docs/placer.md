@@ -328,7 +328,10 @@ capacitor between a rail and ground within 2.5 mm (`decoupling_mm`; bulk
 capacitors of 4.7 uF and more 5 mm) of a supply pin of an IC on its rail;
 a crystal within 3 mm of the IC pins it drives; a switcher's inductor
 within 3 mm of a pin whose function says it switches; ESD protection
-within 3 mm of the connector pins it guards. A fitted capacitor's
+(told by its value in either spelling, a property or the `fp_text value`
+of KiCad 6 and 7; `quality::esd_protector`) within 3 mm of a connector
+pin on the lines it guards, on its supply only where it guards no line
+([esd-recog.md](experiments/esd-recog.md)). A fitted capacitor's
 candidates leave out the ICs the board marks as not fitted (`dnp` in the
 footprint's `attr`) while a fitted IC has a supply pin on the rail; such
 an IC is placed and routed like any other and is no row of the reports
