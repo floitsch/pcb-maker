@@ -1852,6 +1852,16 @@ impl<'a> Ladder<'a> {
         let Some(Ok(pairs_board)) = self.survived(&name, lowered) else {
             return (unfinished, mode, router, board, attempt);
         };
+        // No coupled run is planned (no pair has two parts that hold its
+        // pads side by side: katia's six): the board is the leader's own
+        // and its probe would say what the leader's said. Nothing is
+        // charged: the ladder is the one without the race.
+        if runner.size(&pairs_board) == runner.size(&board) {
+            eprintln!(
+                "ladder: no probe with the recognised pairs' coupled runs (none is planned on this placement): the pairs are tried after the route"
+            );
+            return (unfinished, mode, router, board, attempt);
+        }
         if self.charges_all {
             self.charge(0.0, 0.0, 0.0, runner.lowering_work(&pairs_board));
         }

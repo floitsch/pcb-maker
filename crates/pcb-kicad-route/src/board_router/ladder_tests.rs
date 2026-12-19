@@ -115,6 +115,8 @@ struct Fake {
     /// unfinished, and how many attempts routed with them planned.
     pairs_probe: usize,
     paired_routes: Mutex<usize>,
+    /// The recognised pairs have no coupled run on this placement.
+    pairs_without_runs: bool,
     /// KiCad's unconnected pads of every routed attempt ("Pad 1 [N] of
     /// U1 on F.Cu"), written to its drc.json (empty: none written).
     drc_open: Vec<String>,
@@ -139,8 +141,17 @@ fn statics_key_of(attempt: &KiCadBoardRouterConfig, connect: bool) -> u128 {
         .iter()
         .position(|other| *other == rung)
         .unwrap_or(9) as u128;
-    1 + index * 100_000 + pitch
+    // A board with the pairs' coupled runs planned is another board.
+    let pairs = if attempt.pairs_first_on() {
+        PAIRS_KEY
+    } else {
+        0
+    };
+    1 + index * 100_000 + pitch + pairs
 }
+
+/// What `statics_key_of` adds for a board with the pairs' runs planned.
+const PAIRS_KEY: u128 = 1 << 100;
 
 impl Fake {
     fn new(route: impl Fn(&Routed) -> Option<Outcome> + Sync + 'static) -> Self {
@@ -168,6 +179,7 @@ impl Fake {
             lines_probes: Vec::new(),
             pairs_probe: 0,
             paired_routes: Mutex::new(0),
+            pairs_without_runs: false,
             drc_open: Vec::new(),
             ranked: BTreeMap::new(),
         }
@@ -302,8 +314,10 @@ impl LadderRunner for Fake {
         Ok(statics_key_of(attempt, connect))
     }
 
-    fn size(&self, _: &u128) -> (usize, usize) {
-        (self.layers, self.connections)
+    fn size(&self, board: &u128) -> (usize, usize) {
+        // A coupled run is a net of its own: a connection more.
+        let runs = usize::from(*board >= PAIRS_KEY && !self.pairs_without_runs);
+        (self.layers, self.connections + runs)
     }
 
     fn build(&self, board: &u128, attempt: &KiCadBoardRouterConfig, _: bool) -> FakeProbe {
@@ -2276,14 +2290,16 @@ fn route_mode_the_probe_with_the_pairs_loses_at_more_unfinished() {
     );
 }
 
-/// Without recognised pairs to race (`pair_config` unset) the ladder is
-/// the one it was: the same calls, the same work.
+/// Without recognised pairs to race (`pair_config` unset), or where none
+/// of them has a coupled run planned, the ladder is the one it was: the
+/// same calls, the same work.
 #[test]
 fn route_mode_no_pairs_to_race_pays_nothing() {
     let run = |race: bool, name: &str| {
         let (plain, paired) = raced(1000.0);
         let out = output(name);
-        let fake = raced_board(11);
+        let mut fake = raced_board(11);
+        fake.pairs_without_runs = name.ends_with("no-runs");
         let mut ladder = ladder(&plain, &out, 4);
         if race {
             ladder.pair_config = Some(&paired);
@@ -2304,4 +2320,7 @@ fn route_mode_no_pairs_to_race_pays_nothing() {
     );
     // The lost race costs its probe's work.
     assert!(with_work > without_work);
+    let (no_runs, no_runs_work) = run(true, "pairs-race-no-runs");
+    assert_eq!(no_runs, without);
+    assert_eq!(no_runs_work, without_work);
 }
