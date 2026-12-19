@@ -7,14 +7,11 @@ use super::*;
 use pcb_placer as core;
 
 /// Decoupling capacitors pulled to IC supply pins: every capacitor between
-/// a rail and ground goes near a supply pin of an IC on that rail; below
-/// 4.7 µF within `near_mm` (`decoupling_mm`: 1 mm with `decoupling_near`,
-/// else 2.5 mm) of the pin, bulk capacitors within 5 mm. One capacitor of
-/// a rail is dealt to each of its ICs (`deal`) and pulled to that IC's
-/// first supply pin on the rail; one that is not dealt may take the first
-/// supply pin of any IC of the rail. With `every_pin` (`decoupling_near`)
-/// nothing is dealt and the anchors are every supply pin of the rail on
-/// every IC. Crystals go within
+/// a rail and ground goes near a supply pin of an IC on that rail, whichever
+/// suits; below 4.7 µF within `near_mm` (`decoupling_mm`: 1 mm with
+/// `decoupling_near`, else 2.5 mm) of the pin, bulk capacitors within 5 mm.
+/// With `every_pin` (`decoupling_near`) the anchors are every supply pin of
+/// the rail on every IC, else each IC's first pin on it. Crystals go within
 /// 3 mm of the IC pins they drive. Capacitors that a user constraint names,
 /// fixed ones and ones a row carries keep to those. A fitted capacitor is
 /// not pulled to an IC the board marks as not fitted (`quality::unfitted`,
@@ -35,8 +32,6 @@ pub(super) fn decoupling_relations(
         offset: [f64; 2],
         net: String,
         fitted: bool,
-        /// The IC's first supply pin on the net.
-        first: bool,
     }
     let mut named_pads = DecouplingPads::default();
     let net_names = NetNames::of(pcb);
@@ -78,16 +73,6 @@ pub(super) fn decoupling_relations(
             .to_string()
     };
     let mut supplies: Vec<Supply> = Vec::new();
-    // The sheet each footprint's symbol is on (its path without the
-    // symbol's own id): a capacitor drawn on an IC's sheet is that IC's.
-    let sheets: Vec<&str> = footprints
-        .iter()
-        .map(|footprint| {
-            form_atom(footprint, "path", 1)
-                .and_then(|path| path.rsplit_once('/'))
-                .map_or("", |(sheet, _)| sheet)
-        })
-        .collect();
     // Capacitors between ground and another net: decoupling when that net
     // is a rail (by name, or an IC's supply pin is on it).
     // (part, rail, bulk, fitted)
@@ -192,16 +177,18 @@ pub(super) fn decoupling_relations(
                             .or_default()
                             .push((index, *offset));
                     }
-                    // Every supply pin; the first of an IC on a rail is
-                    // the one a capacitor nobody dealt is pulled to.
-                    if !ground(net) && (*power || rail_name(net)) {
+                    // Every supply pin (`decoupling_near`), else one anchor
+                    // per rail and IC: its first supply pin.
+                    if !ground(net)
+                        && (*power || rail_name(net))
+                        && (seen.insert(net.clone()) || every_pin)
+                    {
                         supplies.push(Supply {
                             part: index,
                             pin: (*name).to_string(),
                             offset: *offset,
                             net: net.clone(),
                             fitted: !unfitted(footprint),
-                            first: seen.insert(net.clone()),
                         });
                     }
                 }
@@ -271,38 +258,8 @@ pub(super) fn decoupling_relations(
             _ => {}
         }
     }
-    // Each capacitor near a supply pin of its rail. The netlist does not say
-    // which IC a capacitor serves, so one is dealt to every IC of the rail
-    // (`deal`); what is left over, and with `every_pin` every capacitor,
-    // may take whichever pin the placer finds best.
-    let dealt = if every_pin {
-        BTreeMap::new()
-    } else {
-        let held: BTreeMap<usize, usize> = problem
-            .constraints
-            .relations
-            .iter()
-            .filter_map(|relation| match relation {
-                Relation::Near {
-                    part,
-                    anchor: Anchor::Body(ic),
-                    ..
-                } => Some((*part, *ic)),
-                _ => None,
-            })
-            .collect();
-        let pins: Vec<DealPin> = supplies
-            .iter()
-            .filter(|supply| supply.first)
-            .map(|supply| DealPin {
-                part: supply.part,
-                offset: supply.offset,
-                net: &supply.net,
-                fitted: supply.fitted,
-            })
-            .collect();
-        deal(&pins, &capacitors, &sheets, &held)
-    };
+    // Each capacitor near whichever supply pin of its rail the placer finds
+    // best: the netlist does not say which IC a capacitor serves.
     let mut relations = Vec::new();
     for (index, rail, bulk, fitted) in capacitors {
         // The rail's pins on fitted ICs for a fitted capacitor, where
@@ -313,11 +270,9 @@ pub(super) fn decoupling_relations(
                 .any(|supply| supply.net == rail && supply.fitted);
         let targets: Vec<&Supply> = supplies
             .iter()
-            .filter(|supply| {
-                supply.net == rail && (supply.first || every_pin) && (supply.fitted || !fitted_only)
-            })
+            .filter(|supply| supply.net == rail && (supply.fitted || !fitted_only))
             .collect();
-        let mut anchors: Vec<Anchor> = targets
+        let anchors: Vec<Anchor> = targets
             .iter()
             .map(|supply| Anchor::Point(supply.part, supply.offset))
             .collect();
@@ -329,12 +284,6 @@ pub(super) fn decoupling_relations(
             named_pads
                 .pins
                 .push((supply.part, supply.offset, supply.pin.clone()));
-        }
-        if let Some(seat) = dealt.get(&index) {
-            // The report still measures against every IC of the rail: it
-            // says where the capacitor ended and which IC has none.
-            named_pads.candidates.insert(index, anchors);
-            anchors = vec![*seat];
         }
         relations.push(Relation::NearAny {
             part: index,
@@ -399,89 +348,6 @@ pub(super) fn decoupling_relations(
 pub struct DecouplingPads {
     pub capacitors: BTreeMap<usize, (String, [f64; 2])>,
     pub pins: Vec<(usize, [f64; 2], String)>,
-    /// For a capacitor dealt to one IC: the pins of its rail the report
-    /// measures it against (each IC's first).
-    pub candidates: BTreeMap<usize, Vec<pcb_placer::constraints::Anchor>>,
-}
-
-/// A supply pin as `deal` sees it: its IC, where it lies in the IC's frame,
-/// its rail and whether the IC is fitted.
-struct DealPin<'a> {
-    part: usize,
-    offset: [f64; 2],
-    net: &'a str,
-    fitted: bool,
-}
-
-/// The pin each dealt capacitor goes to. Per rail, one capacitor below
-/// 4.7 uF goes to each IC with a supply pin on the rail, at the IC's first
-/// pin on it, while capacitors are left: first the capacitors of the IC's
-/// own schematic sheet, then the others, each in the board's order. An IC
-/// a capacitor is held at by the user (near its body) has its capacitor:
-/// that one is dealt to it. A bulk capacitor goes to an IC of the rail the
-/// small ones did not reach. What is not in the result (the further
-/// capacitors of a rail, a capacitor that is not fitted) stays free among
-/// the rail's ICs: a capacitor at every further supply pin of an IC lost a
-/// board's completion (docs/experiments/decap-place.md). `pins`: each
-/// IC's first pin on each rail; `capacitors`: (part, rail, bulk, fitted);
-/// `sheets` by part; `held`: capacitor to IC.
-fn deal(
-    pins: &[DealPin],
-    capacitors: &[(usize, String, bool, bool)],
-    sheets: &[&str],
-    held: &BTreeMap<usize, usize>,
-) -> BTreeMap<usize, pcb_placer::constraints::Anchor> {
-    use pcb_placer::constraints::Anchor;
-    let mut dealt = BTreeMap::new();
-    let rails: BTreeSet<&str> = capacitors.iter().map(|(_, rail, _, _)| &**rail).collect();
-    for rail in rails {
-        let fitted_only = pins.iter().any(|pin| pin.net == rail && pin.fitted);
-        let ics: Vec<&DealPin> = pins
-            .iter()
-            .filter(|pin| pin.net == rail && (pin.fitted || !fitted_only))
-            .collect();
-        let mut free: Vec<(usize, bool)> = capacitors
-            .iter()
-            .filter(|(_, net, _, fitted)| net == rail && *fitted)
-            .map(|(part, _, bulk, _)| (*part, *bulk))
-            .collect();
-        let mut served = vec![false; ics.len()];
-        let mut seat =
-            |served: &mut [bool], free: &mut Vec<(usize, bool)>, at: usize, ic: usize| {
-                let (capacitor, _) = free.remove(at);
-                dealt.insert(capacitor, Anchor::Point(ics[ic].part, ics[ic].offset));
-                served[ic] = true;
-            };
-        // The user's "near that IC" first; a second one there stays free.
-        let mut at = 0;
-        while at < free.len() {
-            let ic = held
-                .get(&free[at].0)
-                .and_then(|ic| ics.iter().position(|pin| pin.part == *ic));
-            match ic {
-                Some(ic) if !served[ic] => seat(&mut served, &mut free, at, ic),
-                _ => at += 1,
-            }
-        }
-        for bulk in [false, true] {
-            for own_sheet in [true, false] {
-                for ic in 0..ics.len() {
-                    if served[ic] {
-                        continue;
-                    }
-                    let sheet = sheets[ics[ic].part];
-                    if let Some(at) = free.iter().position(|(capacitor, is_bulk)| {
-                        *is_bulk == bulk
-                            && held.get(capacitor).is_none_or(|to| *to == ics[ic].part)
-                            && (!own_sheet || sheets[*capacitor] == sheet)
-                    }) {
-                        seat(&mut served, &mut free, at, ic);
-                    }
-                }
-            }
-        }
-    }
-    dealt
 }
 
 /// How far a point in a part's own frame lies inside its body: the distance
@@ -543,7 +409,6 @@ pub fn decoupling_seats(
         let Some((pad, at)) = pads.capacitors.get(part) else {
             continue;
         };
-        let anchors = pads.candidates.get(part).unwrap_or(anchors);
         let mut candidates = Vec::new();
         let mut nearest: Option<(f64, usize)> = None;
         for anchor in anchors {

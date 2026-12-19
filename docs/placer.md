@@ -334,34 +334,23 @@ footprint's `attr`) while a fitted IC has a supply pin on the rail; such
 an IC is placed and routed like any other and is no row of the reports
 below.
 
-Which IC a capacitor goes to is dealt from the netlist (`deal`), per
-rail:
+Which IC of its rail a capacitor goes to is the placer's choice: the
+netlist does not say which IC a capacitor serves, and its relation names
+the first supply pin of every IC of the rail. One small capacitor dealt
+to every IC from the netlist (one relation to one pin, 2026-12-16) was
+removed on 2026-12-19: it lost connections on eight boards of the
+nightly sweep
+([decap-place.md](experiments/decap-place.md)).
 
-- One capacitor below 4.7 uF goes to each IC with a supply pin on the
-  rail, at the IC's first pin on it, while capacitors are left: first a
-  capacitor drawn on the IC's own schematic sheet (the footprints'
-  `path`), then the others, each in the board's order.
-- A bulk capacitor goes to an IC the small ones did not reach.
-- The other capacitors of the rail may take the first supply pin of any
-  IC of the rail, as every capacitor did before 2026-12-16. A capacitor
-  at every further supply pin of an IC was tried with it and lost a
-  board's completion
-  ([decap-place.md](experiments/decap-place.md)).
-- A capacitor a `near` entry holds at an IC's body is that IC's one; any
-  other constraint on a capacitor takes it out of the dealing. A
-  capacitor that is not fitted is not dealt.
-
-A dealt capacitor has one relation to one pin, so the placer cannot
-gather all of a rail's capacitors at one IC. After the refinement a
-two-pin part with an automatic relation whose other pad lies nearer to
-the pin it ended at makes a half turn about its body's centre where that
-is legal (`facing::face_pins`): the capacitor's pad on the rail faces the
-supply pin, its ground pad the open side. A board whose rails each have
-one IC and on which no capacitor ends turned away is placed as before.
+After the refinement a two-pin part with an automatic relation whose
+other pad lies nearer to the pin it ended at makes a half turn about its
+body's centre where that is legal (`facing::face_pins`): the capacitor's
+pad on the rail faces the supply pin, its ground pad the open side. A
+board on which no capacitor ends turned away is placed as before.
 
 The relations are soft (they cost wirelength where missed), so a
-capacitor can still end away from its pin, and a rail with fewer
-capacitors than ICs leaves ICs without. The placement reports it:
+capacitor can still end away from its pin, and the placer may gather a
+rail's capacitors at a few of its ICs and leave others without. The placement reports it:
 `board-placer.json`'s `decoupling` lists each capacitor with the pin of
 its rail it ended nearest to (each IC's first), the pad-to-pad
 distance and the closest the two footprints allow (`decoupling_seats`),
@@ -1496,6 +1485,16 @@ Decoupling:
   complete to 4 and 5 unconnected items at its DSP (with and without the
   half turn) and was complete with one capacitor per IC; the one per IC
   and the half turn were kept
+  ([decap-place.md](experiments/decap-place.md)).
+- One small capacitor dealt to every IC of its rail (2026-12-16 to
+  2026-12-19): each IC's capacitor from the netlist, a capacitor of the
+  IC's own schematic sheet first, one relation to one pin. ICs without a
+  capacitor near went from 53 to 12 on 14 boards, but in the nightly
+  sweep eight boards lost connections with it (video 0 to 135,
+  SmartSpin2k_Panelized 3 to 40, RP2040_base 4 to 24) and none of the
+  four boards the merge gained needed it: they gain by the half turn
+  alone. A looser limit for the dealt capacitor (5 mm) did not help. The
+  half turn was kept
   ([decap-place.md](experiments/decap-place.md)).
 
 Race and measurement:

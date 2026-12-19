@@ -247,8 +247,9 @@ What the table says about the rules:
   notes). On ours: 53 layouts and 193 findings for an IC, 20 and 34 for
   a rail with too few, 41 and 138 for a rail with none. The night's
   layouts are from before the placement dealt one small capacitor per IC
-  (merge e18ea68e, docs/experiments/decap-place.md), so the count per IC
-  on ours is that of the older placement. The rails without any
+  (merge e18ea68e, removed again on 2026-12-19:
+  docs/experiments/decap-place.md), so the count per IC on ours is that
+  of the placement without it. The rails without any
   capacitor are most of the designers' findings, nearly all with one
   IC on the rail (139 notes per rail against 148 per IC before): they
   are notes, and the first candidate to narrow.
