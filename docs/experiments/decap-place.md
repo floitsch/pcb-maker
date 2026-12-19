@@ -1,5 +1,11 @@
 # A decoupling capacitor at every IC (2026-12-16)
 
+**2026-12-19: the dealing is removed again, the half turn stays.** In the
+nightly sweep the merge lost connections on nine boards and gained four;
+taken apart, the dealing carries the losses and the half turn the gains
+("The nightly sweep, 2026-12-19", at the end). What follows is the record
+of 2026-12-16 as it was written.
+
 The design review's `power.decoupling-far` (an IC whose supply pins on a
 rail have no capacitor of the rail within 15 mm) fired on 15 of the
 tool's layouts where the designers' boards are clean
@@ -157,3 +163,104 @@ with its ground pad towards the pin is turned.
 - `docs/design-review.md`'s firing counts over the 109 boards were not
   measured again; the next nightly's layouts will show them.
 - One seed per board. The nightly is the broad judge.
+
+## The nightly sweep, 2026-12-19: the dealing removed
+
+The nights after the merge (e18ea68e) lost four strict passes and gained
+four; a bisect and a clean revert of the merge on main named it for
+thirteen boards. Each half was then switched off alone on those boards
+(`layout-kicad-board` on the nightly's inputs and `layout.json`,
+`RAYON_NUM_THREADS=2`, one seed; main's code with a local switch;
+`build/scratch/decap-fix/`). KiCad's unconnected items:
+
+| board | before the merge | main (dealing and half turn) | dealing only | half turn only (this branch) |
+| --- | --- | --- | --- | --- |
+| ecad-viewer video | 0 | 135 | 93 | 0 |
+| WLED_Matrix | 0 | 1 | 0 | 1 |
+| poly_corne_split42_right | 0 | 5 | 7 | 4 |
+| poly_kybd_split72_right | 0 | 6 | | 1 |
+| SmartSpin2k_Panelized | 3 | 40 | 41 | 7 |
+| RP2040_base | 4 | 24 | 37 | 2 |
+| MegaDrive | 54 | 89 | | 67 |
+| Quanta75_BareRP2040 | 3 | 6 | | 2 |
+| eurorack-pmod | 5 | 16 | 12 | 4 |
+| 0xCB-1337 pcb-panel | 14 | 0 | | 0 |
+| vaio_re | 4 | 0 | | 2 |
+| MIDAS-MK1 | 1 | 0 | | 0 |
+| MIDAS-MK1.1 | 1 | 0 | | 0 |
+| all | 89 | 322 | | 90 |
+| complete | 4 | 4 | | 4 |
+
+Before: the nightly of 2026-12-16; main: the nightly of 2026-12-19 (the
+merge reverted on main gives the "before" column again but for eurorack,
+10, and vaio_re, 5). The last column is this branch's binary on all
+thirteen boards; main's code with the dealing switched off gave the same
+thirteen numbers. "Dealing only" was run on six boards. One seed each:
+single boards moving by a few connections are not evidence, the columns'
+direction is.
+
+What the runs show:
+
+- **The dealing carries the losses.** On the six boards run with the
+  dealing alone it is as bad as main or worse (video 93, SmartSpin2k 41,
+  RP2040_base 37, eurorack 12, corne 7); without it video, SmartSpin2k,
+  RP2040_base, eurorack, Quanta75 and MegaDrive are back at or near
+  their numbers from before the merge.
+- **The half turn carries the gains.** The 0xCB panel and the two MIDAS
+  boards complete with the half turn alone; vaio_re goes from 4 to 2
+  with it and completed only with both.
+- **The half turn is not free.** WLED_Matrix has one IC, so nothing is
+  dealt there: its placement with the dealing off is main's byte for
+  byte (placement digest bf638987...) and with the half turn off the one
+  from before the merge (5e252e8b...); the turned capacitors alone make
+  its 0 a 1. corne (4) and kybd_split72 (1) stay incomplete with the half
+  turn alone and complete without the merge. Three boards lose their
+  completion by one to four connections, three gain it by one to
+  fourteen: near-miss boards moving both ways.
+- **How the dealing reaches a board, where it was followed.** On video
+  the first thing it changes is the skeleton, which has no capacitors in
+  it: a capacitor dealt to an IC that cannot grow (held at an edge,
+  hollow) has no part to keep its room, where before the rail's other
+  ICs kept it; that takes 0.66 mm2 (2.7 um of margin) from each of the
+  19 ICs of +3.3V, and with it two of three seeds' skeletons leave a
+  part without a place after their whole share of the work (302 s
+  against 23 to 81 s), the seeds are placed plain, and three seeds are
+  run instead of five. With the room shared as before the dealing the
+  skeleton's bodies are the same to the last digit. So video's collapse
+  is the skeleton's sensitivity (docs/placer.md, "A race over
+  skeletons"), set off by the dealing, not capacitors in the way. On
+  RP2040_base the dealing moves room the other way (three ICs of its
+  rails get none) and the skeleton that fell back before is kept; the
+  board is worse with it. On SmartSpin2k (nine copies with their own
+  nets, `Board_N-/3V3`: nothing is dealt across copies) the first copy's
+  placement takes twice the work (327 s against 164 s, four seeds
+  instead of six) and the open nets are four of the motor driver's
+  (A1, B1, BRB, DriverDIR) in each copy, at the IC that had no capacitor
+  before. That last one fits "a capacitor at an IC costs its signal
+  escapes" (above, and twice before); it was not tested further.
+- **A looser limit does not save it.** With the dealt capacitor held
+  within 5 mm instead of 2.5 mm: SmartSpin2k 66, RP2040_base 34,
+  eurorack 7.
+
+The dealing is removed (`board_placer/decoupling.rs` is the file from
+before the merge; the report measures against the relation's anchors
+again); `facing::face_pins` and the measuring script stay. The review's
+finding the dealing was built for (`power.decoupling-far`, 53 to 12 on
+the 14 boards above) is open again.
+
+What is left:
+
+- The half turn's own cost (WLED_Matrix, corne, kybd_split72) is not
+  explained. It turns on the distance to the pin alone; whether a turn
+  that lengthens the capacitor's ground connection on a board without a
+  ground pour is what costs was not tested.
+- A capacitor at every IC needs the room for it to be part of the
+  placement of the ICs (the skeleton's room is by area only, and a
+  dealt capacitor's seat is on the side of the IC's first supply pin):
+  dealing on top of the present skeleton lost on every dense board it
+  was followed on.
+- eurorack's "before" is not one number: 5 in the nightly of 2026-12-16
+  and 10 with the merge reverted on today's main. `PCB_PLACER_DEBUG`
+  changes its placement (another digest at the same work, the same 4
+  unconnected items) and no other board's of the three compared; not
+  looked into.
