@@ -350,6 +350,15 @@ other pad lies nearer to the pin it ended at makes a half turn about its
 body's centre where that is legal (`facing::face_pins`): the capacitor's
 pad on the rail faces the supply pin, its ground pad the open side. A
 board on which no capacitor ends turned away is placed as before.
+The turn is made for every such part, also one that ended millimetres
+from the pin among the rail's other capacitors. Two narrower turns (only
+a part whose turned pad has that pin as its nearest of the rail; only
+where the two pads' distances to their nets' nearest pins do not grow in
+sum) were run on 13 boards on 2026-12-19 and left more open (127 and 128
+unconnected items against 90), so the rule stayed; where a board loses a
+connection with the turn (WLED_Matrix) it is the placement race keeping
+another of its three placements, not a capacitor in the way
+([decap-place.md](experiments/decap-place.md)).
 
 The relations are soft (they cost wirelength where missed), so a
 capacitor can still end away from its pin, and the placer may gather a
