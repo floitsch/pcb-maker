@@ -2322,6 +2322,12 @@ fn route_mode_no_pairs_to_race_pays_nothing() {
     // The lost race costs its probe's work.
     assert!(with_work > without_work);
     let (no_runs, no_runs_work) = run(true, "pairs-race-no-runs");
-    assert_eq!(no_runs, without);
+    // The probes run side by side: their calls come in any order.
+    let sorted = |calls: &[Call]| {
+        let mut lines: Vec<String> = calls.iter().map(|call| format!("{call:?}")).collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(sorted(&no_runs), sorted(&without));
     assert_eq!(no_runs_work, without_work);
 }
