@@ -1854,9 +1854,12 @@ impl<'a> Ladder<'a> {
             return (unfinished, mode, router, board, attempt);
         };
         // No coupled run is planned (no pair has two parts that hold its
-        // pads side by side: katia's six): the board is the leader's own
-        // and its probe would say what the leader's said. Nothing is
-        // charged: the ladder is the one without the race.
+        // pads side by side, or the planner refuses its runs at the
+        // pads: katia's six): the board is the leader's own and its probe
+        // would say what the leader's said. Nothing is charged: the
+        // ladder is the one without the race. (Probed all the same,
+        // katia tied at 5, was routed as a board with pairs and ended
+        // with 11 unconnected items against 6.)
         if runner.size(&pairs_board) == runner.size(&board) {
             eprintln!(
                 "ladder: no probe with the recognised pairs' coupled runs (none is planned on this placement): the pairs are tried after the route"
@@ -1893,9 +1896,7 @@ impl<'a> Ladder<'a> {
         let forced = std::env::var("PCB_LADDER_PAIR_RACE").is_ok_and(|value| value == "take");
         // Fewer nets unfinished, or none: a tie with nets unfinished says
         // nothing for the pairs and goes to the rung without them, as a
-        // tie between rungs goes to the earlier one (katia's probes tied
-        // at 5 and the route with the pairs ended with 11 unconnected
-        // items against 6).
+        // tie between rungs goes to the earlier one.
         let pairs_lead = pairs_unfinished < unfinished || pairs_unfinished == 0 || forced;
         eprintln!(
             "probe {} with the recognised pairs' coupled runs: {pairs_unfinished} nets unfinished after {:.0} s (work: search {:.2} s, pour {:.2} s, lattice {:.2} s): {}",

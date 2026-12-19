@@ -1075,8 +1075,8 @@ plans the recognised pairs as coupled runs from its first round, as
   for the same search as every probe, where that fits a third of what is
   left under the bound, and where a coupled run is planned at all. The
   pairs lead where their probe leaves fewer nets unfinished than the
-  leader's, or none; any other tie goes to the rung without them (katia
-  tied at 5 and ended with 11 unconnected items against 6). Where the
+  leader's, or none; any other tie goes to the rung without them. A
+  board on which no run is planned (katia) is not probed again. Where the
   pairs lead, the
   continuation and the rest of the ladder plan them and the ladder runs
   as any ladder does (no end at its first attempt, no second route: a
