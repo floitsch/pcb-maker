@@ -344,7 +344,7 @@ Entry point and cookbook: [../agents.md](../agents.md).
     whose route takes the whole budget in one attempt) the tool decides
     at its opening probes instead: the leading probe is run once more
     with the pairs' coupled runs, and the route goes on with them only
-    where that probe leaves no more nets unfinished (`probe ... with the
+    where that probe leaves fewer nets unfinished, or none (`probe ... with the
     recognised pairs' coupled runs: 0 nets unfinished ...: it leads (0
     without)`; else `the probe without them leads`). You set nothing.
     After the route, on every board, the tool

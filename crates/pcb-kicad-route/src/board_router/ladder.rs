@@ -1805,8 +1805,9 @@ impl<'a> Ladder<'a> {
     /// The race for the recognised pairs (`pair_race`, docs/router.md
     /// "Pairs first"): the leader's rung is probed once more with the
     /// pairs planned as coupled runs, for the same search as every probe.
-    /// Where that probe leaves no more nets unfinished than the leader's
-    /// (fewer open first; the pairs decide a tie only), it leads and the
+    /// Where that probe leaves fewer nets unfinished than the leader's, or
+    /// none (fewer open first; the pairs take a tie only between complete
+    /// probes), it leads and the
     /// continuation and the rest of the ladder are the route with the
     /// pairs planned (`pair_config`); else the ladder goes on as without
     /// them. The probe runs where its work fits `LINES_PROBE_SHARE` of
@@ -1890,7 +1891,12 @@ impl<'a> Ladder<'a> {
         // An experiment's hook: `take` continues the pairs' probe
         // whatever it left (what the race would have given up).
         let forced = std::env::var("PCB_LADDER_PAIR_RACE").is_ok_and(|value| value == "take");
-        let pairs_lead = pairs_unfinished <= unfinished || forced;
+        // Fewer nets unfinished, or none: a tie with nets unfinished says
+        // nothing for the pairs and goes to the rung without them, as a
+        // tie between rungs goes to the earlier one (katia's probes tied
+        // at 5 and the route with the pairs ended with 11 unconnected
+        // items against 6).
+        let pairs_lead = pairs_unfinished < unfinished || pairs_unfinished == 0 || forced;
         eprintln!(
             "probe {} with the recognised pairs' coupled runs: {pairs_unfinished} nets unfinished after {:.0} s (work: search {:.2} s, pour {:.2} s, lattice {:.2} s): {}",
             self.probe_name(mode),

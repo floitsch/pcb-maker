@@ -2237,15 +2237,16 @@ fn raced_board(pairs: usize) -> Fake {
 }
 
 /// The leader's rung is probed once more with the recognised pairs
-/// planned, for the same work; with no more nets unfinished than the
-/// leader's (a tie here) it leads, and its continuation and the rest of
-/// the ladder plan the pairs.
+/// planned, for the same work; with fewer nets unfinished than the
+/// leader's, or none where the leader has none, it leads, and its
+/// continuation and the rest of the ladder plan the pairs.
 #[test]
-fn route_mode_the_probe_with_the_pairs_leads_at_no_more_unfinished() {
-    for pairs in [10, 4] {
+fn route_mode_the_probe_with_the_pairs_leads_at_fewer_unfinished_or_none() {
+    for (leader, pairs) in [(10, 4), (10, 0), (0, 0)] {
         let (plain, paired) = raced(1000.0);
-        let out = output(&format!("pairs-probe-leads-{pairs}"));
-        let fake = raced_board(pairs);
+        let out = output(&format!("pairs-probe-leads-{leader}-{pairs}"));
+        let mut fake = raced_board(pairs);
+        fake.probes[1] = leader;
         let mut ladder = ladder(&plain, &out, 4);
         ladder.pair_config = Some(&paired);
         ladder.run(&fake).unwrap();
@@ -2256,7 +2257,7 @@ fn route_mode_the_probe_with_the_pairs_leads_at_no_more_unfinished() {
             .filter(|call| matches!(call, Call::PairsProbe { .. }))
             .collect();
         assert_eq!(probes, vec![&Call::PairsProbe { mode: 1, work }]);
-        assert_eq!(ladder.pair_probe, Some((10, pairs)));
+        assert_eq!(ladder.pair_probe, Some((leader, pairs)));
         assert!(ladder.config.pairs_first_on());
         assert_eq!(ladder.probe_counts[1], Some(pairs));
         // Every attempt after the probes plans the pairs.
@@ -2265,29 +2266,29 @@ fn route_mode_the_probe_with_the_pairs_leads_at_no_more_unfinished() {
     }
 }
 
-/// A probe with the pairs that leaves more nets unfinished is dropped:
-/// the leader without them is continued, no attempt plans the pairs, and
-/// an incomplete board's report says why.
+/// A probe with the pairs that leaves more nets unfinished, or as many
+/// and not none, is dropped: the leader without them is continued, no
+/// attempt plans the pairs, and an incomplete board's report says why.
 #[test]
-fn route_mode_the_probe_with_the_pairs_loses_at_more_unfinished() {
-    let (plain, paired) = raced(1000.0);
-    let out = output("pairs-probe-loses");
-    let fake = raced_board(11);
-    let mut ladder = ladder(&plain, &out, 4);
-    ladder.pair_config = Some(&paired);
-    ladder.run(&fake).unwrap();
-    assert_eq!(ladder.pair_probe, Some((10, 11)));
-    assert!(!ladder.config.pairs_first_on());
-    assert_eq!(ladder.probe_counts[1], Some(10));
-    assert_eq!(*fake.paired_routes.lock().unwrap(), 0);
-    assert!(
-        ladder
-            .skipped
-            .iter()
-            .any(|note| note.contains("left 11 nets unfinished, the probe without them 10")),
-        "{:?}",
-        ladder.skipped
-    );
+fn route_mode_the_probe_with_the_pairs_loses_at_more_unfinished_or_a_tie() {
+    for pairs in [11, 10] {
+        let (plain, paired) = raced(1000.0);
+        let out = output(&format!("pairs-probe-loses-{pairs}"));
+        let fake = raced_board(pairs);
+        let mut ladder = ladder(&plain, &out, 4);
+        ladder.pair_config = Some(&paired);
+        ladder.run(&fake).unwrap();
+        assert_eq!(ladder.pair_probe, Some((10, pairs)));
+        assert!(!ladder.config.pairs_first_on());
+        assert_eq!(ladder.probe_counts[1], Some(10));
+        assert_eq!(*fake.paired_routes.lock().unwrap(), 0);
+        let note = format!("left {pairs} nets unfinished, the probe without them 10");
+        assert!(
+            ladder.skipped.iter().any(|line| line.contains(&note)),
+            "{:?}",
+            ladder.skipped
+        );
+    }
 }
 
 /// Without recognised pairs to race (`pair_config` unset), or where none

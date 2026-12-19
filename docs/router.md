@@ -856,7 +856,7 @@ Admitted probes run side by side as memory and the available work allow.
 The leader resumes negotiation from its existing state with the remaining
 budget. In route mode a board with recognised differential pairs has its
 leader probed once more with the pairs planned as coupled runs ("Pairs
-first"): that probe leads where it leaves no more nets unfinished.
+first"): that probe leads where it leaves fewer nets unfinished, or none.
 
 ### The leader first
 
@@ -1073,8 +1073,11 @@ plans the recognised pairs as coupled runs from its first round, as
   board without the pairs. There the leading rung (with its lines at the
   pin rows, where they led) is probed once more with the pairs planned,
   for the same search as every probe, where that fits a third of what is
-  left under the bound. The probe that leaves fewer nets unfinished leads;
-  the pairs take a tie, and only a tie. Where the pairs lead, the
+  left under the bound, and where a coupled run is planned at all. The
+  pairs lead where their probe leaves fewer nets unfinished than the
+  leader's, or none; any other tie goes to the rung without them (katia
+  tied at 5 and ended with 11 unconnected items against 6). Where the
+  pairs lead, the
   continuation and the rest of the ladder plan them and the ladder runs
   as any ladder does (no end at its first attempt, no second route: a
   second route would probe again on what is left, and zpn_devboard, whose

@@ -54,7 +54,7 @@ const AT_THE_PADS: [&str; 4] = [
 ];
 /// Why the route with the recognised pairs planned ends before it began
 /// on a large multilayer board (`Ladder::probes`).
-pub(super) const PROBED_LADDER: &str = "a large multilayer board's ladder probes its rungs: the recognised pairs' coupled runs race the leading rung there, and are routed with the board where their probe leaves no more nets unfinished";
+pub(super) const PROBED_LADDER: &str = "a large multilayer board's ladder probes its rungs: the recognised pairs' coupled runs race the leading rung there, and are routed with the board where their probe leaves fewer nets unfinished, or none";
 /// What the report says of the width and gap.
 const IMPEDANCE: &str = "not controlled: the width and gap are the project's (a custom rule, the net class's pair values, else the net's track width and clearance); the tool has no stackup solver";
 
