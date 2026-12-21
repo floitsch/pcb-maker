@@ -117,8 +117,8 @@ Limits carries the date it was measured.
   places and routes **75 of 109** to a clean KiCad verdict under the
   strict rule (0 unconnected, no copper error beyond what the designer's
   board has at the same place; 73 under the per-type rule) within 1500 s
-  of work each, every board placed from stacked parts (sweep v67, the
-  nightly of 2026-12-20). Per board against the designer's own board
+  of work each, every board placed from stacked parts (sweep v68, the
+  nightly of 2026-12-21). Per board against the designer's own board
   (medians): 0.65 times the vias, 0.94 times the track length, 1.07
   times the bends per connection, nothing left open on more than half
   the boards (4 % of the connections open on average), no via in a small
@@ -127,13 +127,15 @@ Limits carries the date it was measured.
   result (1 the panel's 2 boards' parts are mixed: 392 movable parts
   belong to no sub-board). Routed by the same binary on the designer's
   own placement at the layout's routing budget, on all 100 target boards
-  our placement accounts for 56 % of the open connections and our router
-  for 44 % ([results](docs/benchmarks.md#layout-sweep-v67-2026-12-20)).
+  our placement accounts for 53 % of the open connections and our router
+  for 47 % (63 % and 37 % without MegaDrive, whose designer placement
+  leaves as much open as ours or more)
+  ([results](docs/benchmarks.md#layout-sweep-v68-2026-12-21)).
 
 | Run | Boards | Result |
 | --- | --- | --- |
-| Layout from stacked parts and constraints, 1500 s of work (v67, nightly 2026-12-20, main 3643072) | 109 | 75 clean (strict rule 5; 73 per type), 1120 connections open in all (1120 on the 108 boards with a result in v66 too, which left 1345 there), no row cut or killed |
-| Routing the designer's placement at the layout's routing budget, 901.5 s of work (matched designer tier, nightly 2026-12-20) | 109 | 74 clean (strict rule 5; 74 per type), 228 open on the 100 target boards, against 518 of the v67 layout there |
+| Layout from stacked parts and constraints, 1500 s of work (v68, nightly 2026-12-21, main 504b706) | 109 | 75 clean (strict rule 5; 73 per type), 1120 connections open in all (1120 on the 108 boards with a result in v67 too, which left 1120 there), no row cut or killed |
+| Routing the designer's placement at the layout's routing budget, 792 s of work (matched designer tier, nightly 2026-12-21) | 109 | 73 clean (strict rule 5; 73 per type), 241 open on the 100 target boards, against 518 of the v68 layout there |
 
 Against other open-source autorouters (measured 2026-10-15 to 23 with
 the binary of that time, not rerun since; routing only, on the designers'
@@ -224,9 +226,9 @@ with; it is not a board a designer would sign off without review (see
   2026-12-03 a change request (`--reuse-routes`) continues on such a
   board instead of falling back to a layout from nothing.
 - **Placement is the larger gap.** On the designers' placements the same
-  router passes 74 of 109 against 75, and of the connections our layouts
-  leave open, 56 % go back to our placement and 44 % to our router
-  (nightly 2026-12-20). The worst boards: Batch_1 120 open against 2 on
+  router passes 73 of 109 against 75, and of the connections our layouts
+  leave open, 53 % go back to our placement and 47 % to our router
+  (nightly 2026-12-21). The worst boards: Batch_1 120 open against 2 on
   the designer's placement, OpenESC-30x30 4in1 85 against 15, 4in1-mini
   83 against 37.
 - **The designer's board size is often not reached.** The outline the
