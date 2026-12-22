@@ -2953,8 +2953,7 @@ mod narrow_step_tests {
             };
             let config = crate::net_classes::with_net_classes(&config, &pcb).unwrap();
             let board = lower(&pcb, &config, false).unwrap().board;
-            let mut result = core::route(&board, &core_config(&config));
-            widen_necks(&board, &mut result.routes, &config, &Default::default());
+            let result = core::route(&board, &core_config(&config));
             let net = board.nets.iter().position(|net| net.name == "VCC").unwrap();
             let least = result.routes[net]
                 .segments
