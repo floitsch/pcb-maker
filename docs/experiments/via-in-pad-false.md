@@ -141,3 +141,36 @@ its way to the back is 25 mm of pour. The tool adds no thermal
 mechanism: one via carried these pads before too, and with `false` the
 heat's way is the pour on the pad's layer.
 
+## Unset, the list and `true`: identity
+
+`result/*.kicad_pcb`, main against this branch, compared byte for byte.
+The first six are boards of the nightly sweep of 2026-12-22 with its
+source and layout.json; "list" is that sweep's own router.json (the
+designer's parts), `auto` leaves the setting unset. The last three are the
+user's inputs with the `via_in_pad` line removed: they complete with vias
+in their exposed pads, and main gives the same boards with the line and
+without it, which is the reported fault itself.
+
+| Board | setting | status (both) | result |
+| --- | --- | --- | --- |
+| 0xCB 1337 | unset | complete | identical |
+| 0xCB 1337 | list | complete | identical |
+| framework_mobo_lefthalf | unset | incomplete | identical |
+| framework_mobo_lefthalf | list | incomplete | identical |
+| framework_mobo_lefthalf | `true` | incomplete | identical |
+| MIDAS-MK1.1 | unset | incomplete (5 opens) | identical |
+| esp32-s2 | unset | complete | identical |
+| esp32-s3 | unset | complete | identical |
+| esp32-c3 | unset | complete | identical |
+
+## What is left
+
+- The heat of a pad under `false` has no measure. The review's note says
+  that it stays on one layer; whether that is enough is the user's call.
+- esp32-s2's U2.61 has its nearest way to the back 25 mm off (above).
+- The two searches off the lattice (plane escape, plane landing) run on
+  boards with planes; the escape has a unit test under `false`, the
+  landing shares its search, and no whole board with `false` exercised
+  them.
+- The other finding of the same report, power tracks at 0.127 mm, is
+  another package.
