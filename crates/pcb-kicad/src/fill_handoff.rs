@@ -3,10 +3,11 @@
 //! Publish the board KiCad actually checked after refilling its zones.
 
 use crate::{KiCadRunStatus, fs_util, native_report};
+use pcb_kicad_file::kicad_sexpr::Expr;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -375,18 +376,64 @@ pub(crate) fn compare_reports(
     Ok(inherited_findings(before, saved))
 }
 
-/// `compare_reports` without the items of one-net findings
-/// (`pcb_kicad_check::net_witness`): which copper of a joint KiCad names
-/// for a narrow connection follows the path of the checked file, so two
-/// checks of the same copper in different directories differ in them.
+/// The identifiers `board` stores, in lower case.
+fn stored_ids(board: &Expr) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    let mut pending = vec![board];
+    while let Some(node) = pending.pop() {
+        if matches!(node.head(), Some("uuid" | "tstamp"))
+            && let Some(id) = node.children().get(1).and_then(Expr::atom)
+        {
+            ids.insert(id.to_ascii_lowercase());
+        }
+        pending.extend(
+            node.children()
+                .iter()
+                .filter(|item| matches!(item, Expr::List(_))),
+        );
+    }
+    ids
+}
+
+/// `report` as two checks of `board` agree on it:
+///
+/// - without the items of one-net findings (`pcb_kicad_check::net_witness`):
+///   which copper of a joint KiCad names for a narrow connection follows
+///   the path of the checked file;
+/// - without the identifiers the board does not store. KiCad makes one up
+///   for such an item (the outline a layout draws, a derived teardrop) at
+///   every load. Its description and position are its identity.
+pub(crate) fn comparable_report(board: &Expr, report: &Value) -> Value {
+    let mut report = pcb_kicad_check::net_witness::net_witness_neutral(board, report);
+    let stored = stored_ids(board);
+    for field in ["violations", "unconnected_items"] {
+        for item in report[field]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter_map(|finding| finding["items"].as_array_mut())
+            .flatten()
+        {
+            let made_up = item["uuid"]
+                .as_str()
+                .is_some_and(|id| !stored.contains(&id.to_ascii_lowercase()));
+            if made_up && let Some(fields) = item.as_object_mut() {
+                fields.remove("uuid");
+            }
+        }
+    }
+    report
+}
+
+/// `compare_reports` of the reports as `comparable_report` rewrites them.
 pub(crate) fn compare_board_reports(
-    board: &pcb_kicad_file::kicad_sexpr::Expr,
+    board: &Expr,
     before: &Value,
     filled: &Value,
     saved: &Value,
 ) -> Result<BTreeMap<&'static str, BTreeMap<String, usize>>, String> {
-    let [before, filled, saved] = [before, filled, saved]
-        .map(|report| pcb_kicad_check::net_witness::net_witness_neutral(board, report));
+    let [before, filled, saved] =
+        [before, filled, saved].map(|report| comparable_report(board, report));
     compare_reports(&before, &filled, &saved)
 }
 
@@ -572,9 +619,8 @@ pub fn save_filled_kicad_board(
                     .into(),
             );
         }
-        // The stored board is compared without the items of one-net
-        // findings (`net_witness`): which of a joint's tracks KiCad names
-        // follows the checked path. The witness replays keep KiCad's items.
+        // The stored board is compared as `comparable_report` rewrites the
+        // reports. The witness replays keep KiCad's items.
         let source_pcb = pcb_kicad_file::kicad_sexpr::parse(
             std::str::from_utf8(&original).map_err(|error| error.to_string())?,
         )?;
@@ -991,5 +1037,41 @@ mod tests {
         assert!(
             compare_reports(&refilled, &refilled, &report("b14e8708", "other", 104.6)).is_err()
         );
+    }
+
+    /// The quick start's board (2026-12-22): the outline a layout draws is
+    /// stored without an identifier, so the refill's and the stored board's
+    /// checks named it by two, and no fill was saved.
+    #[test]
+    fn an_item_the_board_stores_without_an_identifier_is_told_by_its_place() {
+        let board = pcb_kicad_file::kicad_sexpr::parse(
+            r#"(kicad_pcb
+            (gr_rect (start 0 0) (end 40 27) (layer "Edge.Cuts"))
+            (gr_line (start 5 5) (end 6 5) (layer "Edge.Cuts") (uuid "AB"))
+            (gr_line (start 5 5) (end 6 5) (layer "Edge.Cuts") (tstamp "cd")))"#,
+        )
+        .unwrap();
+        let report = |field: &str, id: &str, x: f64| {
+            let mut report = json!({
+                "violations": [], "unconnected_items": [], "schematic_parity": []
+            });
+            report[field] = json!([{
+                "type": "copper_edge_clearance",
+                "severity": "error",
+                "items": [{"description": "Rectangle on Edge.Cuts", "uuid": id,
+                           "pos": {"x": x, "y": 0.0}}]
+            }]);
+            report
+        };
+        let same = |a: &Value, b: &Value| compare_board_reports(&board, a, a, b).is_ok();
+        for field in ["violations", "unconnected_items"] {
+            let refilled = report(field, "5c09e165", 0.0);
+            assert!(same(&refilled, &report(field, "678c0bde", 0.0)));
+            assert!(!same(&refilled, &report(field, "678c0bde", 0.1)));
+            // Stored identifiers still tell two items at one place apart.
+            assert!(same(&report(field, "ab", 0.0), &report(field, "ab", 0.0)));
+            assert!(!same(&report(field, "ab", 0.0), &report(field, "cd", 0.0)));
+            assert!(!same(&report(field, "ab", 0.0), &refilled));
+        }
     }
 }
