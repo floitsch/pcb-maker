@@ -1892,6 +1892,23 @@ copper (`board_router/neck_widen.rs`, before the supplies; route mode's
   a pocket.
 - length-tuned nets and coupled pairs stay as routed.
 
+**A minimum per net class** (`net_classes[].min_track_width_mm`) is a
+rule: it is the class's nets' `NetRules::width_floor`, as a custom
+`track_width` minimum of the project is
+(`KiCadBoardRouterConfig::net_width_floor`). The neck class of such a net
+has that width, and so has every other pass that draws or narrows a track:
+the narrow-signal step, a ball grid's fan-out, a pair's coupled run, copper
+reuse (a narrower track is not kept), the neck repair and its hatch and
+round-contact variants, the terminal launches, pad bridges and plane
+escapes of the open repairs. Clean-up, compaction, the length pass and the
+supplies' widening take a routed track's width or a wider one. The result's
+project gets a custom rule per class (`net_classes.rs`,
+`write_width_floors`), so KiCad's DRC holds the minimum too. KiCad takes
+the last rule that matches a track: ours stand behind the project's, but
+ahead of them where one sets a track width of its own (an opt, a maximum, a
+larger minimum), which then holds in the DRC as before. A minimum at or
+below the board setup's gets no rule, which would lower it.
+
 The log's `necks:` line counts the track under its class's width, what
 took the class's width and what was widened in part
 ([experiments/neck-width.md](experiments/neck-width.md)).

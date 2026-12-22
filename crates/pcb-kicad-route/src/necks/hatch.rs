@@ -422,7 +422,8 @@ fn candidate_bridges(
         .filter(|(_, layer, _)| *layer == finding.layer)
         .map(|(_, _, outline)| outline)
         .collect();
-    let width = ((minimum + 0.01) * 1_000.0).round() / 1_000.0;
+    let width = (((minimum + 0.01) * 1_000.0).round() / 1_000.0)
+        .max(config.net_width_floor(names.normalize(&finding.net)));
     let mut bridges: Vec<SupplementalSegment> = Vec::new();
     // A dense cluster of vertices can put most of a polygon in one cell.
     // Keep the optional geometry search bounded in that case as well.

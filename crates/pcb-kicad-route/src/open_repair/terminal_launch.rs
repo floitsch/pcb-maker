@@ -270,7 +270,10 @@ fn plan(
             if class.layers != 0 && class.layers & layer == 0 {
                 return None;
             }
-            let width = board.neck_width.min(class.trace_width);
+            let width = board
+                .neck_width
+                .max(rules.net_width_floor(&board.nets[index].name))
+                .min(class.trace_width);
             if width <= 0.0 || !width.is_finite() {
                 return None;
             }

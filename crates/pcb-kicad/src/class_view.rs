@@ -20,7 +20,7 @@ mod wide_tracks;
 pub use wide_tracks::{KiCadClassTrackWidths, KiCadReferenceTrackWidths, KiCadSupplyTrackWidths};
 pub(crate) use wide_tracks::{
     SUPPLY_WIDTHS_LINE, board_power_widths_action, class_track_widths, power_widths_action,
-    supply_track_widths, supply_widths_action, wide_track_actions,
+    set_track_width_floors, supply_track_widths, supply_widths_action, wide_track_actions,
 };
 
 fn reported_rules<'a>(

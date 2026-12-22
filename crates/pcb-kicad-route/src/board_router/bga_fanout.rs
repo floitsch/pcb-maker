@@ -919,7 +919,11 @@ pub(crate) fn plan(
             let sv = sign(grid.toward[position][1], target[1]);
             let class = classes[nets[net as usize].class];
             let mut widths = vec![class.trace_width];
-            if let Some(neck) = neck.filter(|neck| *neck < class.trace_width) {
+            let floor = config.net_width_floor(&nets[net as usize].name);
+            if let Some(neck) = neck
+                .map(|neck| neck.max(floor))
+                .filter(|neck| *neck < class.trace_width)
+            {
                 widths.push(neck);
             }
             let start = shapes[position].0;

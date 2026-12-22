@@ -20,6 +20,14 @@ pub struct KiCadNetClassRequest {
     /// Track width of the class's nets (unset: what each net had).
     #[serde(default)]
     pub track_width_mm: Option<f64>,
+    /// The narrowest track the class's nets may have anywhere, their
+    /// neck-downs at narrow pads too: a rule, not a preference. A pad no
+    /// track of this width reaches stays open, and the verdict's reason
+    /// names it. At most the class's track width (exit 2 otherwise);
+    /// written as a custom rule into the result's `.kicad_dru`, so KiCad's
+    /// DRC holds it too (unset: the board's `neck_width_mm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_track_width_mm: Option<f64>,
     /// Clearance of the class's nets (unset: what each net had).
     #[serde(default)]
     pub clearance_mm: Option<f64>,
@@ -63,6 +71,7 @@ fn assign(pcb: &Expr, classes: &[KiCadNetClassRequest]) -> Result<Vec<Vec<String
         }
         for value in [
             class.track_width_mm,
+            class.min_track_width_mm,
             class.clearance_mm,
             class.via_diameter_mm,
             class.via_drill_mm,
@@ -73,6 +82,12 @@ fn assign(pcb: &Expr, classes: &[KiCadNetClassRequest]) -> Result<Vec<Vec<String
             {
                 return Err(format!("net class {}: sizes must be positive", class.name));
             }
+        }
+        if class.min_track_width_mm.is_some() && class.name.contains(['\'', '"', '\\']) {
+            return Err(format!(
+                "net class {:?}: min_track_width_mm is written as a custom rule that names the class, so the name may hold no quote and no backslash",
+                class.name
+            ));
         }
         let mut members = Vec::new();
         for pattern in &class.nets {
@@ -134,15 +149,126 @@ pub fn with_net_classes(
             {
                 project.supply_widths.retain(|supply| supply.net != key);
             }
+            if let Some(floor) = class.min_track_width_mm {
+                if floor > rules.trace_width_mm + 1.0e-9 {
+                    return Err(format!(
+                        "net class {}: min_track_width_mm {floor} is above the track width {} of {}{}",
+                        class.name,
+                        rules.trace_width_mm,
+                        unescape(&net),
+                        if class.track_width_mm.is_some() {
+                            ""
+                        } else {
+                            " (the class names no track_width_mm, so the net keeps its own)"
+                        }
+                    ));
+                }
+                set_width_floor(&mut config, &key, floor);
+            }
             config.connection_rules.insert(key, rules);
         }
     }
     Ok(config)
 }
 
+/// Holds every track of the net `key` at `floor` or wider, as a custom
+/// `track_width` rule of the project with a minimum does
+/// (`pcb_router::NetRules::width_floor`), also on a layer where the
+/// project's rules allow less.
+fn set_width_floor(config: &mut KiCadBoardRouterConfig, key: &str, floor: f64) {
+    if let Some(project) = config.project_rules.as_mut() {
+        project.class_width_floors.insert(key.to_string(), floor);
+    }
+    if floor <= config.neck_width_mm.unwrap_or(0.0) {
+        return;
+    }
+    let mut rules = config.net_rules.as_deref().cloned().unwrap_or_default();
+    let known = rules.width_floor.entry(key.to_string()).or_insert(floor);
+    *known = known.max(floor);
+    for bounds in rules.layer_widths.get_mut(key).into_iter().flatten() {
+        bounds.min = bounds.min.max(floor);
+    }
+    config.net_rules = Some(std::sync::Arc::new(rules));
+}
+
+/// How the name of the custom rule starts that holds a class's
+/// `min_track_width_mm` in the project; the class's name follows.
+pub(crate) const FLOOR_RULE: &str = "pcb-maker min_track_width ";
+
+/// Writes the classes' `min_track_width_mm` into the project's custom rules
+/// (`<directory>/<board_id>.kicad_dru`), a rule a class on a line of its
+/// own; a rule of ours for one of `classes` that was there is replaced.
+/// KiCad takes the last rule that matches: ours stand last, over a fab's
+/// general minimum, but ahead of the project's where one of those sets a
+/// track width of its own (an opt, a maximum, a larger minimum), which
+/// then holds in KiCad's DRC as before. No rule for a minimum the board
+/// setup (`board_minimum`) holds already: KiCad would take the rule's.
+fn write_width_floors(
+    directory: &Path,
+    board_id: &str,
+    classes: &[KiCadNetClassRequest],
+    board_minimum: f64,
+) -> Result<(), String> {
+    let path = directory.join(format!("{board_id}.kicad_dru"));
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("failed to read {}: {error}", path.display())),
+    };
+    let start = |class: &KiCadNetClassRequest| format!("(rule \"{FLOOR_RULE}{}\" ", class.name);
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| !classes.iter().any(|class| line.starts_with(&start(class))))
+        .collect();
+    let floors: Vec<(f64, String)> = classes
+        .iter()
+        .filter_map(|class| Some((class, class.min_track_width_mm?)))
+        .filter(|(_, floor)| *floor > board_minimum + 1.0e-9)
+        .map(|(class, floor)| {
+            let rule = format!(
+                "{}(condition \"A.hasNetclass('{}')\") (constraint track_width (min {floor}mm)))",
+                start(class),
+                class.name,
+            );
+            (floor, rule)
+        })
+        .collect();
+    if floors.is_empty() && kept.len() == text.lines().count() {
+        return Ok(());
+    }
+    let least = floors
+        .iter()
+        .map(|(floor, _)| *floor)
+        .fold(f64::INFINITY, f64::min);
+    let mut lines: Vec<String> = kept.iter().map(|line| line.to_string()).collect();
+    let own_widths = crate::project_rules::sets_track_widths(&kept.join("\n"), least);
+    let rules = floors.into_iter().map(|(_, rule)| rule);
+    match lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("(version"))
+    {
+        // Right after the `(version ...)` form, which KiCad wants first (a
+        // rule may follow on its line).
+        Some(at) if own_widths => {
+            let end = lines[at].find(')').map_or(lines[at].len(), |end| end + 1);
+            let rest = lines[at].split_off(end);
+            let rest = (!rest.trim().is_empty()).then_some(rest);
+            lines.splice(at + 1..at + 1, rules.chain(rest));
+        }
+        Some(_) => lines.extend(rules),
+        None => {
+            lines.insert(0, "(version 1)".into());
+            lines.extend(rules);
+        }
+    }
+    fs::write(&path, lines.join("\n") + "\n")
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
+
 /// Writes the classes into `<directory>/<board_id>.kicad_pro` (created if
 /// missing): each class with the exact names of its nets as patterns, ahead
-/// of the project's own classes.
+/// of the project's own classes; their `min_track_width_mm` into the
+/// `.kicad_dru` beside it (`write_width_floors`).
 pub fn write_net_classes(
     directory: &Path,
     board_id: &str,
@@ -158,6 +284,8 @@ pub fn write_net_classes(
             serde_json::json!({"meta": {"filename": format!("{board_id}.kicad_pro"), "version": 1}})
         }
     };
+    let board_minimum = crate::project_rules::board_minimum_track_width(&project);
+    write_width_floors(directory, board_id, classes, board_minimum)?;
     if !project["net_settings"].is_object() {
         project["net_settings"] = serde_json::json!({"meta": {"version": 3}});
     }
@@ -294,6 +422,100 @@ mod tests {
                 "{bad} was accepted"
             );
         }
+    }
+
+    #[test]
+    fn a_class_with_a_minimum_width_floors_its_nets_and_kicads_rules() {
+        let pcb = parse(BOARD).unwrap();
+        let base = KiCadBoardRouterConfig {
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.2,
+                clearance_mm: 0.2,
+                via_size_mm: 0.6,
+                via_drill_mm: 0.3,
+            }),
+            neck_width_mm: Some(0.127),
+            ..KiCadBoardRouterConfig::default()
+        };
+        let with = |json: &str| {
+            with_net_classes(
+                &KiCadBoardRouterConfig {
+                    net_classes: classes(json),
+                    ..base.clone()
+                },
+                &pcb,
+            )
+        };
+        let power = r#"[{"name": "Power", "nets": ["VBUS", "GND"], "track_width_mm": 0.5, "min_track_width_mm": 0.3}]"#;
+        let config = with(power).unwrap();
+        assert_eq!(config.net_width_floor("VBUS"), 0.3);
+        assert_eq!(config.net_width_floor("SDA"), 0.0);
+        // A minimum above the class's width, or above the width a net keeps
+        // where the class names none, is an error.
+        let above = r#"[{"name": "Power", "nets": ["GND"], "track_width_mm": 0.5, "min_track_width_mm": 0.6}]"#;
+        let error = with(above).unwrap_err();
+        assert!(
+            error.contains("min_track_width_mm 0.6 is above the track width 0.5 of GND"),
+            "{error}"
+        );
+        let own = r#"[{"name": "Power", "nets": ["GND"], "min_track_width_mm": 0.3}]"#;
+        assert!(with(own).unwrap_err().contains("above the track width 0.2"));
+        assert!(with(r#"[{"name": "It's", "nets": ["GND"], "min_track_width_mm": 0.1}]"#).is_err());
+
+        // The rule goes behind the project's own minimum and ahead of a
+        // width of the project's, once however often it is written, and
+        // goes when the class drops it.
+        let directory =
+            std::env::temp_dir().join(format!("pcb-maker-width-floor-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let dru = directory.join("board.kicad_dru");
+        let rule = "(rule \"pcb-maker min_track_width Power\" (condition \"A.hasNetclass('Power')\") (constraint track_width (min 0.3mm)))";
+        let written = |text: &str| {
+            fs::write(&dru, text).unwrap();
+            for _ in 0..2 {
+                write_net_classes(&directory, "board", &pcb, &classes(power)).unwrap();
+            }
+            fs::read_to_string(&dru).unwrap()
+        };
+        let impedance = "(rule usb (constraint track_width (opt 0.16mm)))";
+        assert_eq!(
+            written(&format!("(version 1) {impedance}\n")),
+            format!("(version 1)\n{rule}\n {impedance}\n")
+        );
+        let own = "(version 1)\n# ours\n(rule fab (constraint track_width (min 0.1mm)))\n";
+        assert_eq!(written(own), format!("{own}{rule}\n"));
+        // Read back as the project's rules, it holds the same nets.
+        let board = BOARD.replace(
+            "(kicad_pcb ",
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) "#,
+        );
+        fs::write(directory.join("board.kicad_pcb"), board).unwrap();
+        let read = crate::resolve_project_rules(
+            &directory.join("board.kicad_pro"),
+            &directory.join("board.kicad_pcb"),
+        )
+        .unwrap();
+        let report = read.project_rules.as_ref().unwrap();
+        assert_eq!(
+            read.net_width_floor("GND"),
+            0.3,
+            "{:?} {:?}",
+            report.custom_rules,
+            report.custom_rules_error
+        );
+        let floors = &read.project_rules.as_ref().unwrap().class_width_floors;
+        assert_eq!(floors.keys().collect::<Vec<_>>(), ["GND", "VBUS"]);
+        let plain = r#"[{"name": "Power", "nets": ["VBUS", "GND"], "track_width_mm": 0.5}]"#;
+        write_net_classes(&directory, "board", &pcb, &classes(plain)).unwrap();
+        assert_eq!(fs::read_to_string(&dru).unwrap(), own);
+        fs::remove_file(&dru).unwrap();
+        write_net_classes(&directory, "board", &pcb, &classes(plain)).unwrap();
+        assert!(!dru.exists());
+        // KiCad's default minimum is 0.2 mm: a rule of 0.15 would lower it.
+        let low = r#"[{"name": "Power", "nets": ["GND"], "track_width_mm": 0.5, "min_track_width_mm": 0.15}]"#;
+        write_net_classes(&directory, "board", &pcb, &classes(low)).unwrap();
+        assert!(!dru.exists());
+        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

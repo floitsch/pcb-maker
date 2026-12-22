@@ -228,12 +228,26 @@ Entry point and cookbook: [../agents.md](../agents.md).
     `false` picks one.
   - `net_classes`: track widths and clearances for named nets, such as
     `[{"name": "Power", "nets": ["VBUS", "+5V", "GND"], "track_width_mm": 0.6,
-    "clearance_mm": 0.3}]`. The fields are `via_diameter_mm` and
-    `via_drill_mm` besides those two. Nets take KiCad wildcards (`*`, `?`)
+    "clearance_mm": 0.3}]`. The fields are `min_track_width_mm`,
+    `via_diameter_mm` and `via_drill_mm` besides those two. Nets take KiCad wildcards (`*`, `?`)
     and may leave out the sheet path's leading `/`. The first class naming
     a net wins. The classes go into the result's `.kicad_pro` ahead of the
     project's own, so KiCad and its DRC use the same rules. Without them,
     net classes come from the project.
+  - **Necks**: at a pad narrower than the class's track and clearance
+    together a track may be narrower than its class: as wide as the
+    clearances to the neighbours leave it there, and the class's width
+    again as soon as there is room. `min_track_width_mm` of a class
+    (experimental) sets the narrowest its nets may have anywhere, necks
+    included: `{"name": "Power", "nets": ["GND"], "track_width_mm": 0.5,
+    "min_track_width_mm": 0.25}`. It is a rule: a pad that no track of
+    that width reaches stays open, and the verdict's reason names the net,
+    the minimum and the pad (`GND is held to
+    net_classes[Power].min_track_width_mm 0.4: open at U2.30`); lower the
+    minimum or give the pad room. Above the class's `track_width_mm` it is
+    a config error (exit 2). The result's `.kicad_dru` gets a custom rule
+    for it (`pcb-maker min_track_width Power`), so KiCad's DRC checks it
+    too. Left out, the project's minimum track width holds.
   - **Supply widths**: a ground or supply net (a rail's name such as
     `+3V3` or `VBUS`, or a net on a power-input pin; three pads or more)
     that no class of the project gives a width is widened to twice its

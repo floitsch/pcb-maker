@@ -54,6 +54,7 @@ pub(crate) use parity::{
 mod retry;
 mod via_cost;
 mod via_in_pad;
+mod width_floor;
 pub use footprint_clearance::{KiCadFootprintClearance, KiCadFootprintClearancePad};
 pub use invalid_padstack::KiCadInvalidPadstack;
 pub use parity::{
@@ -1754,6 +1755,9 @@ pub struct KiCadRunFacts {
     pub dead_pads: usize,
     /// Router clearance witnesses on pads that KiCad identifies as open.
     pub native_blocked_pads: Vec<String>,
+    /// Per net with a `min_track_width_mm` and open connections: the
+    /// minimum, the net and its open pads (`width_floor::opens`).
+    pub width_floor_opens: Vec<String>,
     pub open_pad_concentration: Option<crate::KiCadOpenPadConcentration>,
     pub hot_spots: usize,
     pub constraints_missed: Vec<String>,
@@ -2972,6 +2976,7 @@ impl KiCadRunFacts {
             starved_thermals: 0,
             dead_pads: 0,
             native_blocked_pads: Vec::new(),
+            width_floor_opens: Vec::new(),
             open_pad_concentration: None,
             hot_spots: 0,
             constraints_missed: Vec::new(),
@@ -3642,6 +3647,7 @@ fn decide_with_padstacks(
                 problems.extend(parity::problems(native));
                 if native.unconnected > 0 {
                     problems.push(format!("{} unconnected items in KiCad", native.unconnected));
+                    problems.extend(facts.width_floor_opens.iter().cloned());
                 }
                 if invalid_padstacks > 0 {
                     problems.push(format!(
@@ -7416,6 +7422,11 @@ pub fn route_facts(
             crate::class_view::class_track_widths(rules, &board, facts.native.as_ref());
         facts.supply_widths =
             crate::class_view::supply_track_widths(&result.rules.project.supply_widths, &board);
+        crate::class_view::set_track_width_floors(&mut facts.supply_widths, rules);
+        if let Some(report) = &report {
+            facts.width_floor_opens =
+                width_floor::opens(report, rules, &result.diagnostics.dead_pads);
+        }
         if report
             .as_ref()
             .and_then(|report| report["unconnected_items"].as_array())

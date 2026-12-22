@@ -133,6 +133,11 @@ pub struct KiCadProjectRulesReport {
     /// a maximum: the smallest over its layers.
     #[serde(skip)]
     pub track_width_max: BTreeMap<String, f64>,
+    /// Per net (as the router names it) in a net class with a
+    /// `min_track_width_mm` (the router config's `net_classes`, or the rule
+    /// an earlier run wrote for it): that width.
+    #[serde(skip)]
+    pub class_width_floors: BTreeMap<String, f64>,
     /// The ground and supply nets no class of the project gives a width,
     /// each with the width its routed track is widened to where it has
     /// the room (`supply_widths::supply_widths`, docs/router.md "Supply
@@ -645,7 +650,7 @@ pub fn resolve_project_rules(
         let board = board_facts(net_facts, &keys, &pcb, pad_kinds, &resolved);
         let lowered = dru::lower(&rules, &board, &severities);
         let board_minimum = setup.minimum("min_track_width").max(floor.unwrap_or(0.0));
-        apply_lowered(&mut resolved, lowered, &board, &keys, board_minimum);
+        apply_lowered(&mut resolved, &rules, lowered, &board, &keys, board_minimum);
         pair_custom_rules = rules;
     }
     let copper = copper_layer_names(&pcb);
@@ -1300,6 +1305,29 @@ fn read_custom_rules(
     }
 }
 
+/// Whether a custom rule of `text` sets a track width of its own beside a
+/// minimum of `floor` mm: an opt, a maximum or a larger minimum (also where
+/// the text does not parse).
+pub(crate) fn sets_track_widths(text: &str, floor: f64) -> bool {
+    !dru::parse_rules(text).is_ok_and(|rules| {
+        rules
+            .iter()
+            .flat_map(|rule| &rule.constraints)
+            .all(|constraint| {
+                constraint.kind != "track_width"
+                    || constraint.opt.is_none()
+                        && constraint.max.is_none()
+                        && constraint.min.is_none_or(|min| min <= floor)
+            })
+    })
+}
+
+/// The board setup's minimum track width of a `.kicad_pro`, KiCad's default
+/// where it states none.
+pub(crate) fn board_minimum_track_width(project: &serde_json::Value) -> f64 {
+    DesignRules(&project["board"]["design_settings"]["rules"]).minimum("min_track_width")
+}
+
 /// Read the authored rules from the project selected for local repair.
 /// Modelled track rules alone cannot certify absent coupling constraints.
 pub(crate) struct LocalPairRequirements(Vec<dru::Rule>);
@@ -1416,6 +1444,7 @@ fn board_facts(
 /// width (with the connection width floor).
 fn apply_lowered(
     resolved: &mut Resolved,
+    rules: &[dru::Rule],
     lowered: dru::Lowered,
     board: &dru::BoardFacts,
     keys: &[String],
@@ -1471,6 +1500,22 @@ fn apply_lowered(
         for index in 0..board.nets.len() {
             if let Some(widths) = layer_widths(&lowered, board, index, board_minimum) {
                 resolved.net_rules.layer_widths.insert(key(index), widths);
+            }
+        }
+    }
+    for rule in rules {
+        let Some(class) = rule.name.strip_prefix(crate::net_classes::FLOOR_RULE) else {
+            continue;
+        };
+        let floor = rule
+            .constraints
+            .iter()
+            .find_map(|constraint| (constraint.kind == "track_width").then_some(constraint.min)?);
+        for (net, facts) in keys.iter().zip(&board.nets) {
+            if let Some(floor) = floor
+                && facts.classes.iter().any(|name| name == class)
+            {
+                report.class_width_floors.insert(net.clone(), floor);
             }
         }
     }

@@ -1202,8 +1202,7 @@ pub(crate) fn repair_connection_width(
         if !config.post_route_repairs_on() {
             return Ok(None);
         }
-        let Some(repair) =
-            round_contact::repair(directory, board_id, &report, max_checks, config.deadline)?
+        let Some(repair) = round_contact::repair(directory, board_id, &report, max_checks, config)?
         else {
             return Ok(None);
         };
@@ -1416,7 +1415,7 @@ fn repair_with(
     }
     let epsilon = 2.0 * (0.0005 + max_error(&pcb) + 0.0005);
     let limit = minimum - epsilon;
-    let width = (minimum * 1000.0).ceil() / 1000.0;
+    let connection_width = (minimum * 1000.0).ceil() / 1000.0;
     let fills = zone_fills(&filled);
     let drills = via_drills(&pcb);
     let mut targets: Vec<(String, String)> = before
@@ -1442,6 +1441,7 @@ fn repair_with(
         else {
             continue;
         };
+        let width = connection_width.max(config.net_width_floor(&board.nets[net as usize].name));
         let mut copper = Copper::default();
         for (fill_net, fill_layer, outline) in &fills {
             if fill_layer == &layer_name && net_matches(&net_names, fill_net, &net_name) {
