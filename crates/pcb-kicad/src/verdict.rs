@@ -1754,6 +1754,9 @@ pub struct KiCadRunFacts {
     pub dead_pads: usize,
     /// Router clearance witnesses on pads that KiCad identifies as open.
     pub native_blocked_pads: Vec<String>,
+    /// Exposed pads (`U1.39`) KiCad reports open on a board whose config
+    /// keeps vias out of every pad (`via_in_pad: false`).
+    pub exposed_pads_without_vias: Vec<String>,
     pub open_pad_concentration: Option<crate::KiCadOpenPadConcentration>,
     pub hot_spots: usize,
     pub constraints_missed: Vec<String>,
@@ -2113,6 +2116,22 @@ fn report_pad(description: &str) -> Option<(String, String)> {
     let reference = rest.split(" on ").next()?;
     (!number.is_empty() && !reference.is_empty())
         .then(|| (reference.to_string(), number.to_string()))
+}
+
+/// Those of `pads` (`U1.39`) that KiCad's unconnected items end at.
+fn open_among(report: &Value, pads: &[String]) -> Vec<String> {
+    let open: BTreeSet<String> = report["unconnected_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|open| open["items"].as_array().into_iter().flatten())
+        .filter_map(|item| report_pad(item["description"].as_str()?))
+        .map(|(part, number)| format!("{part}.{number}"))
+        .collect();
+    pads.iter()
+        .filter(|pad| open.contains(*pad))
+        .cloned()
+        .collect()
 }
 
 fn blocked_open_pads(report: &Value, blocked: &[crate::board_router::KiCadDeadPad]) -> Vec<String> {
@@ -2972,6 +2991,7 @@ impl KiCadRunFacts {
             starved_thermals: 0,
             dead_pads: 0,
             native_blocked_pads: Vec::new(),
+            exposed_pads_without_vias: Vec::new(),
             open_pad_concentration: None,
             hot_spots: 0,
             constraints_missed: Vec::new(),
@@ -3641,7 +3661,19 @@ fn decide_with_padstacks(
             Some(native) => {
                 problems.extend(parity::problems(native));
                 if native.unconnected > 0 {
-                    problems.push(format!("{} unconnected items in KiCad", native.unconnected));
+                    let pads = &facts.exposed_pads_without_vias;
+                    let why = if pads.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({} at exposed pads via_in_pad: false keeps vias out of)",
+                            pads.join(", ")
+                        )
+                    };
+                    problems.push(format!(
+                        "{} unconnected items in KiCad{why}",
+                        native.unconnected
+                    ));
                 }
                 if invalid_padstacks > 0 {
                     problems.push(format!(
@@ -4178,6 +4210,12 @@ fn next_actions(
             if where_.is_empty() { "the router's count; drc.json lists KiCad's unconnected items".to_string() } else { where_.join(", ") },
             open_evidence(facts)
         ));
+        if !facts.exposed_pads_without_vias.is_empty() {
+            actions.push(format!(
+                "KiCad reports opens at the exposed pads {}, which hold no via because the router config says via_in_pad: false: tracks and the pour on the pad's own layer are their only way out. Give the pad's net room there (move the parts around it, or pour the net on that layer); without the setting the router puts open vias into them.",
+                facts.exposed_pads_without_vias.join(", ")
+            ));
+        }
         if !facts.native_blocked_pads.is_empty() {
             actions.push(format!(
                 "KiCad reports an open at each of these pads, and the router found no way out of them (its access in parentheses: no_legal_access and off_lattice are walls by the router's rules, where no point of the pad keeps the clearances for the net's narrowest track or the pad lies off the routed area; no_lattice_node, stubs_blocked, start_blocked and escape_not_kept have a legal track end, which the router's lattice or stub rules did not use, so KiCad may accept a track there). Inspect the obstacles at these pads before changing the design. {}",
@@ -7453,6 +7491,9 @@ pub fn route_facts(
             .retain(|pair| pair.unmatched_end.is_some() || !pair.outcome.is_empty());
     }
     facts.vias_in_pads = result.vias_in_pads.clone();
+    if let (Some(report), Some(plan)) = (&report, &facts.vias_in_pads) {
+        facts.exposed_pads_without_vias = open_among(report, &plan.exposed);
+    }
     facts.open_nets = result
         .nets
         .iter()
@@ -9658,6 +9699,38 @@ mod tests {
             verdict.closed_pads[0]
                 .why
                 .starts_with("no track leaves, no via fits")
+        );
+    }
+
+    #[test]
+    fn an_open_exposed_pad_that_may_hold_no_via_is_the_reason() {
+        let report = json!({"unconnected_items": [{"items": [
+            {"description": "Pad 39 [/GND] of U1 on F.Cu"},
+            {"description": "Zone [/GND] on B.Cu"}
+        ]}]});
+        let exposed = ["U1.39".to_string(), "U2.41".to_string()];
+        let mut facts = routed(DrcTally {
+            unconnected: 1,
+            unconnected_nets: BTreeMap::from([("/GND".to_string(), 1)]),
+            ..Default::default()
+        });
+        assert!(!judge(&facts).reason.contains("via_in_pad"));
+        facts.exposed_pads_without_vias = open_among(&report, &exposed);
+        let verdict = judge(&facts);
+        assert!(
+            verdict.reason.contains(
+                "1 unconnected items in KiCad (U1.39 at exposed pads via_in_pad: false keeps vias out of)"
+            ),
+            "{}",
+            verdict.reason
+        );
+        assert!(
+            verdict
+                .next_actions
+                .iter()
+                .any(|action| action.contains("exposed pads U1.39, which hold no via")),
+            "{:?}",
+            verdict.next_actions
         );
     }
 

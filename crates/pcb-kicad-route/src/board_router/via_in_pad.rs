@@ -30,8 +30,8 @@ use pcb_router as core;
 #[serde(untagged)]
 pub enum KiCadViaInPad {
     /// `true`: vias may go into every SMD pad, and the enclosed pads of
-    /// every footprint get one; `false`: none, not even where the
-    /// designer's board has them.
+    /// every footprint get one; `false`: no via overlaps any SMD pad, not
+    /// an exposed pad nor where the designer's board has them.
     All(bool),
     /// These parts or footprints' enclosed pads, besides the designer's.
     Parts(Vec<KiCadViaInPadEntry>),
@@ -189,15 +189,23 @@ pub(crate) fn designer_entries(pcb: &Expr, board: &str) -> Vec<KiCadViaInPadEntr
 /// board-router.json).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct KiCadViaInPadReport {
+    /// The settings keep every via out of every SMD pad (`via_in_pad:
+    /// false`): the design review and the verdict read it here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forbidden: bool,
+    /// With `forbidden`, the exposed pads of the board's nets (`U1.39`),
+    /// which hold vias otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exposed: Vec<String>,
     /// Vias the rule put in pads (written filled and capped).
     pub placed: usize,
     /// The footprints admitted that have enclosed pads: the rule, the via
     /// and the pads.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footprints: Vec<KiCadViaInPadFootprint>,
     /// Footprints with enclosed pads that the rule does not admit: their
     /// pads (with their nets) have no way out but a via in the pad.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<KiCadClosedPads>,
 }
 
@@ -409,6 +417,22 @@ pub(super) fn board_pads(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<
     Ok((footprints, pads))
 }
 
+impl KiCadBoardRouterConfig {
+    /// Whether the settings keep every via out of every SMD pad
+    /// (`via_in_pad: false`), an exposed pad and a touch electrode too.
+    pub fn vias_out_of_every_pad(&self) -> bool {
+        self.via_in_pad == Some(KiCadViaInPad::All(false))
+    }
+
+    /// For the lowering of a repair or a pass over a routed board: no new
+    /// via is planned into a pad, and `true` opens no pad to the search.
+    /// What the user said stays readable: `false` keeps vias out of the
+    /// exposed pads here too, and unset leaves those open as in the route.
+    pub(crate) fn plan_no_pad_vias(&mut self) {
+        self.no_planned_pad_vias = true;
+    }
+}
+
 /// Whether the rule admits footprint `name` of part `reference`: why (the
 /// rule) and the via size it asks for, or `None`.
 fn admission(
@@ -416,6 +440,9 @@ fn admission(
     reference: &str,
     name: &str,
 ) -> Option<(String, Option<[f64; 2]>)> {
+    if config.no_planned_pad_vias {
+        return None;
+    }
     let listed: &[KiCadViaInPadEntry] = match &config.via_in_pad {
         Some(KiCadViaInPad::Parts(entries)) => entries,
         _ => &[],
@@ -456,6 +483,9 @@ fn admission(
 /// Whether the rule can admit any footprint: `via_in_pad: true`, a list,
 /// or the designer's vias in pads.
 pub fn admits_any(config: &KiCadBoardRouterConfig) -> bool {
+    if config.no_planned_pad_vias {
+        return false;
+    }
     match &config.via_in_pad {
         Some(KiCadViaInPad::All(admit)) => *admit,
         Some(KiCadViaInPad::Parts(entries)) if !entries.is_empty() => true,
@@ -807,7 +837,44 @@ fn plan_of(pcb: &Expr, config: &KiCadBoardRouterConfig) -> Result<ViaInPadPlan, 
         plan.report.footprints.push(entry);
     }
     plan.report.placed = plan.vias.len();
+    if config.vias_out_of_every_pad() {
+        plan.report.forbidden = true;
+        plan.report.exposed = exposed_labels(&footprints, &pads);
+    }
     Ok(plan)
+}
+
+/// The exposed pads of the board that have a net to connect, as KiCad's
+/// report names them (`U1.39`), each once however many pieces it has.
+fn exposed_labels(footprints: &[(String, String)], pads: &[BoardPad]) -> Vec<String> {
+    let mut labels = Vec::new();
+    for (footprint, (reference, _)) in footprints.iter().enumerate() {
+        let own: Vec<&BoardPad> = pads
+            .iter()
+            .filter(|pad| pad.footprint == footprint)
+            .collect();
+        for index in exposed_pad(&pad_boxes(&own)) {
+            let label = format!("{reference}.{}", own[index].number);
+            if own[index].net.is_some() && !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    labels
+}
+
+fn pad_boxes(pads: &[&BoardPad]) -> Vec<PadBox> {
+    pads.iter()
+        .map(|pad| {
+            let bounds = pad.shape.aabb();
+            PadBox {
+                number: pad.number.clone(),
+                center: pad.center,
+                smd: pad.smd,
+                bounds: [bounds.minimum, bounds.maximum],
+            }
+        })
+        .collect()
 }
 
 /// Whether another net's pad of pad `index`'s footprint touches its copper
@@ -1059,18 +1126,7 @@ fn enclosed_pads(
     own: &[usize],
     class: &dyn Fn(&str) -> (f64, f64, f64),
 ) -> Vec<usize> {
-    let boxes: Vec<PadBox> = own
-        .iter()
-        .map(|&index| {
-            let bounds = pads[index].shape.aabb();
-            PadBox {
-                number: pads[index].number.clone(),
-                center: pads[index].center,
-                smd: pads[index].smd,
-                bounds: [bounds.minimum, bounds.maximum],
-            }
-        })
-        .collect();
+    let boxes = pad_boxes(&own.iter().map(|&index| &pads[index]).collect::<Vec<_>>());
     let exposed: Vec<usize> = exposed_pad(&boxes)
         .into_iter()
         .map(|position| own[position])
@@ -2118,6 +2174,34 @@ mod tests {
         assert_eq!(enclosed_of(&narrow, &pads, 0), direct(&narrow, &pads, 0));
         assert!(direct(&narrow, &pads, 0).is_empty());
         assert!(!direct(&config, &pads, 0).is_empty());
+    }
+
+    #[test]
+    fn false_is_said_in_the_report_with_the_exposed_pads_and_read_back() {
+        let pcb = parse(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+              (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts"))
+              (footprint "qfn" (at 5 5) (property "Reference" "U1")
+                (pad "1" smd rect (at -1.5 0) (size 0.6 0.3) (layers "F.Cu") (net "A"))
+                (pad "2" smd rect (at 1.5 0) (size 0.6 0.3) (layers "F.Cu") (net "A"))
+                (pad "3" smd rect (at 0 -1.5) (size 0.3 0.6) (layers "F.Cu") (net "A"))
+                (pad "4" smd rect (at 0 1.5) (size 0.3 0.6) (layers "F.Cu") (net "GND"))
+                (pad "5" smd rect (at -0.5 0) (size 0.8 2) (layers "F.Cu") (net "GND"))
+                (pad "5" smd rect (at 0.5 0) (size 0.8 2) (layers "F.Cu") (net "GND"))))"#,
+        )
+        .unwrap();
+        assert_eq!(
+            plan(&pcb, &config(None, &pcb)).report,
+            KiCadViaInPadReport::default()
+        );
+        let report = plan(&pcb, &config(Some(KiCadViaInPad::All(false)), &pcb)).report;
+        assert!(report.forbidden);
+        assert_eq!(report.exposed, ["U1.5"]);
+        let text = serde_json::to_string(&report).unwrap();
+        assert_eq!(
+            serde_json::from_str::<KiCadViaInPadReport>(&text).unwrap(),
+            report
+        );
     }
 
     #[test]

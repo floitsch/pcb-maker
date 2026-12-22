@@ -2273,9 +2273,151 @@ mod pour_request_tests {
         );
         let allowed = KiCadBoardRouterConfig {
             via_in_pad: Some(KiCadViaInPad::All(true)),
-            ..config
+            ..config.clone()
         };
         assert!(listed(&allowed).is_empty());
+        // `false`: the exposed pad too, through-hole pads as ever not.
+        let mut forbidden = KiCadBoardRouterConfig {
+            via_in_pad: Some(KiCadViaInPad::All(false)),
+            ..config.clone()
+        };
+        let every = [
+            "U1.1", "U1.2", "U1.3", "U1.4", "U1.5", "C1.1", "C1.2", "U2.1", "U2.2", "U2.3", "U2.4",
+        ];
+        assert_eq!(listed(&forbidden), every);
+        // A repair's lowering keeps what the settings say: `false` the
+        // exposed pad's rule, unset the route's list, and `true` lets the
+        // repair's vias into no pad but an exposed one.
+        forbidden.plan_no_pad_vias();
+        assert_eq!(listed(&forbidden), every);
+        for via_in_pad in [None, Some(KiCadViaInPad::All(true))] {
+            let mut repair = KiCadBoardRouterConfig {
+                via_in_pad,
+                ..config.clone()
+            };
+            repair.plan_no_pad_vias();
+            assert_eq!(listed(&repair), listed(&config));
+        }
+    }
+
+    #[test]
+    fn via_in_pad_false_routes_an_exposed_pad_without_a_via_in_any_of_its_pieces() {
+        // U1: a ground pad (whole, or in four pieces 0.5 mm apart) between
+        // pins of other nets, J1 a header of the nets across the board, a
+        // ground pour on the back. Unset, the pad drops a via of its own;
+        // with `false` it leaves by a track, and the only vias inside its
+        // outline stand in the gap between its pieces.
+        let board = |pieces: &str| {
+            let pins: String = (0..6)
+                .map(|pin| {
+                    let y = pin as f64 * 0.8 - 2.0;
+                    let (left, right) = (pin % 3, (pin + 1) % 3);
+                    format!(
+                        r#"(pad "{}" smd rect (at -3 {y}) (size 0.8 0.4) (layers "F.Cu") (net "S{left}"))
+                           (pad "{}" smd rect (at 3 {y}) (size 0.8 0.4) (layers "F.Cu") (net "S{right}"))"#,
+                        pin + 1,
+                        pin + 7
+                    )
+                })
+                .collect();
+            parse(&format!(
+                r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+                  (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts"))
+                  (footprint "qfn" (layer "F.Cu") (at 8 10) (property "Reference" "U1") {pins} {pieces})
+                  (footprint "pins" (layer "F.Cu") (at 25 6) (property "Reference" "J1")
+                    (pad "1" thru_hole circle (at 0 0) (size 1.7 1.7) (drill 1) (layers "*.Cu") (net "S0"))
+                    (pad "2" thru_hole circle (at 0 2.54) (size 1.7 1.7) (drill 1) (layers "*.Cu") (net "S1"))
+                    (pad "3" thru_hole circle (at 0 5.08) (size 1.7 1.7) (drill 1) (layers "*.Cu") (net "S2"))
+                    (pad "4" thru_hole circle (at 0 7.62) (size 1.7 1.7) (drill 1) (layers "*.Cu") (net "GND")))
+                  (zone (net "GND") (net_name "GND") (layer "B.Cu") (connect_pads (clearance 0.2)) (min_thickness 0.2)
+                    (polygon (pts (xy 0.5 0.5) (xy 29.5 0.5) (xy 29.5 19.5) (xy 0.5 19.5)))))"#
+            ))
+            .unwrap()
+        };
+        let whole = r#"(pad "13" smd rect (at 0 0) (size 2.5 2.5) (layers "F.Cu") (net "GND"))"#;
+        let split: String = [[-0.75, -0.75], [0.75, -0.75], [-0.75, 0.75], [0.75, 0.75]]
+            .map(|[x, y]| {
+                format!(
+                    r#"(pad "13" smd rect (at {x} {y}) (size 1 1) (layers "F.Cu") (net "GND"))"#
+                )
+            })
+            .concat();
+        let config = |via_in_pad| KiCadBoardRouterConfig {
+            via_in_pad,
+            default_rules: Some(KiCadConnectionRoutingRules {
+                trace_width_mm: 0.2,
+                clearance_mm: 0.2,
+                via_size_mm: 0.4,
+                via_drill_mm: 0.2,
+            }),
+            ..KiCadBoardRouterConfig::default()
+        };
+        for pieces in [whole, split.as_str()] {
+            let pcb = board(pieces);
+            // The ground vias that overlap the pad, and whether all routed.
+            let route = |via_in_pad: Option<KiCadViaInPad>| {
+                let config = config(via_in_pad);
+                let board = lower(&pcb, &config, true).unwrap().board;
+                let result = core::route(&board, &core_config(&config));
+                let pad: Vec<&core::Obstacle> = board
+                    .obstacles
+                    .iter()
+                    .filter(|obstacle| {
+                        obstacle.label == "U1.13" && obstacle.kind == core::ObstacleKind::Copper
+                    })
+                    .collect();
+                assert!(!pad.is_empty());
+                let overlaps = result
+                    .routes
+                    .iter()
+                    .flat_map(|route| &route.vias)
+                    .filter(|via| {
+                        pad.iter().any(|piece| {
+                            piece.shape.distance_to_point(via.at) < via.diameter / 2.0 - 1.0e-6
+                        })
+                    })
+                    .count();
+                let open = result
+                    .status
+                    .iter()
+                    .filter(|status| {
+                        !matches!(status, core::NetStatus::Routed | core::NetStatus::Trivial)
+                    })
+                    .count();
+                (overlaps, open)
+            };
+            let (overlaps, open) = route(None);
+            assert!(overlaps > 0 && open == 0, "unset: {overlaps} {open}");
+            assert_eq!(route(Some(KiCadViaInPad::All(false))), (0, 0));
+            // The same rule, node by node: nowhere over a piece, and in
+            // the gap of the split pad where the via fits.
+            let config = config(Some(KiCadViaInPad::All(false)));
+            let board = lower(&pcb, &config, true).unwrap().board;
+            let grid = core::grid::Grid::choose(&board, &[0.05]);
+            let ground = board.nets.iter().position(|net| net.name == "GND").unwrap();
+            let statics =
+                core::grid::StaticMaps::build(&board, &grid, board.nets[ground].class, true);
+            let inside = (0..grid.cells())
+                .filter(|&cell| {
+                    let at = grid.center_of(cell);
+                    (at[0] - 8.0).abs() < 1.25
+                        && (at[1] - 10.0).abs() < 1.25
+                        && statics.via_allowed(cell, ground as core::NetId)
+                })
+                .map(|cell| grid.center_of(cell))
+                .collect::<Vec<_>>();
+            assert_eq!(!inside.is_empty(), pieces != whole, "{inside:?}");
+            for at in inside {
+                assert!(
+                    board
+                        .obstacles
+                        .iter()
+                        .filter(|obstacle| obstacle.label == "U1.13")
+                        .all(|piece| piece.shape.distance_to_point(at) >= 0.2 - 1.0e-6),
+                    "{at:?}"
+                );
+            }
+        }
     }
 
     #[test]

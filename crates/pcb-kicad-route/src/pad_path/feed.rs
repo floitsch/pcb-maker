@@ -199,7 +199,7 @@ fn try_feed(
             "enabled teardrops on the selected net or project track junctions prevent proving a separate feed",
         ));
     }
-    let mut rules = resolve_project_rules(&file.with_extension("kicad_pro"), &file)?;
+    let mut rules = crate::project_rules::rules_of_routed_board(&file)?;
     if rules.diff_pair_rules.contains_key(normalized)
         || rules
             .length_rules
@@ -210,7 +210,7 @@ fn try_feed(
             "the net has a differential or length requirement",
         ));
     }
-    rules.via_in_pad = Some(board_router::KiCadViaInPad::All(false));
+    rules.plan_no_pad_vias();
     rules.bga_fanout = Some(false);
     rules.tuning.sub_board_nets = Some(false);
     let mut board = board_router::lower(&pcb, &rules, false)?.board;

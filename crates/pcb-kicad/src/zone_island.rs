@@ -241,6 +241,27 @@ fn pads(board: &Expr, net: &str, codes: &BTreeMap<String, String>) -> Vec<Pad> {
     pads
 }
 
+/// Whether a via of `radius` at `at` overlaps an SMD pad's own copper: a
+/// custom pad's may reach past the circle `pads` keeps around its anchor.
+fn overlaps_smd_pad(board: &Expr, at: [f64; 2], radius: f64) -> bool {
+    board
+        .children()
+        .iter()
+        .filter(|item| item.head() == Some("footprint"))
+        .filter_map(|footprint| Some((footprint, form_at(footprint).ok()?)))
+        .flat_map(|(footprint, placed)| {
+            footprint
+                .children()
+                .iter()
+                .filter(|item| {
+                    item.head() == Some("pad")
+                        && item.children().get(2).and_then(Expr::atom) == Some("smd")
+                })
+                .filter_map(move |pad| pcb_kicad_file::copper_geometry::lower_pad(pad, placed).ok())
+        })
+        .any(|pad| pad.geometry.router_shape().distance_to_point(at) < radius)
+}
+
 fn clears_polygon_edges(at: [f64; 2], radius: f64, polygon: &[[f64; 2]]) -> bool {
     polygon
         .iter()
@@ -626,7 +647,11 @@ pub fn stitch_zone_island(
         };
         result.reason = "no overlapping fill sites with room for a through via";
         let report_path = scratch.join("trial.json");
+        let out_of_pads = native_report::keeps_vias_out_of_pads(source);
         for (at, intersecting_layers) in sites(filled_zone, &pcb, &net, diameter / 2.0) {
+            if out_of_pads && overlaps_smd_pad(&pcb, at, diameter / 2.0) {
+                continue;
+            }
             let candidate = with_via(&original, zone_net, &net, at, diameter, drill)?;
             fs::write(&trial_board, &candidate).map_err(|error| error.to_string())?;
             let after = kicad_drc_report(&scratch, board_id, &report_path, true)?;
@@ -732,6 +757,22 @@ mod tests {
             .unwrap()
             .push(json!({"items":[a,a]}));
         assert_eq!(zone_island_open(&two), None);
+    }
+
+    #[test]
+    fn a_custom_pads_copper_beyond_its_anchor_is_found() {
+        let board = parse(
+            r#"(kicad_pcb (footprint "F" (layer "F.Cu") (at 10 10)
+                (pad "1" smd custom (at 0 0) (size 0.5 0.5) (layers "F.Cu")
+                    (options (clearance outline) (anchor rect))
+                    (primitives (gr_poly (pts (xy 0 -0.25) (xy 3 -0.25) (xy 3 0.25) (xy 0 0.25))
+                        (width 0) (fill yes))))))"#,
+        )
+        .unwrap();
+        assert!(overlaps_smd_pad(&board, [12.5, 10.0], 0.2));
+        assert!(overlaps_smd_pad(&board, [13.1, 10.0], 0.2));
+        assert!(!overlaps_smd_pad(&board, [13.3, 10.0], 0.2));
+        assert!(!overlaps_smd_pad(&board, [8.0, 10.0], 0.2));
     }
 
     #[test]

@@ -109,7 +109,7 @@ pub(super) fn plan(
     let layers = board_router::LayerTable::from_pcb(initial)?;
     let mut rules = config.clone();
     rules.bga_fanout = Some(false);
-    rules.via_in_pad = Some(KiCadViaInPad::All(false));
+    rules.plan_no_pad_vias();
     rules.apply_width_floor();
     let board = board_router::lower(initial, &rules, true)?.board;
     let mut probes = 0;
@@ -187,7 +187,8 @@ pub(super) fn plan(
                     .copied()
                     .unwrap_or(0.0),
             );
-            let search = Pocket::new(&board, net, target, Some((other_net, &donor)), width);
+            let search = Pocket::new(&board, net, target, Some((other_net, &donor)), width)
+                .out_of_every_pad(config.vias_out_of_every_pad());
             let Some(path) = search.find(&mut probes, |_| true) else {
                 continue;
             };
@@ -360,6 +361,10 @@ pub(in crate::open_repair) struct Pocket<'a> {
     donor_clearance: f64,
     edge_clearance: Option<f64>,
     mask_margins: Option<&'a BTreeMap<String, f64>>,
+    /// The via keeps out of every listed pad of its own net
+    /// (`Board::no_via_pads`), not only the one it leaves
+    /// (`via_in_pad: false`).
+    out_of_every_pad: bool,
 }
 
 impl<'a> Pocket<'a> {
@@ -426,7 +431,13 @@ impl<'a> Pocket<'a> {
             }),
             edge_clearance: None,
             mask_margins: None,
+            out_of_every_pad: false,
         }
+    }
+
+    pub(in crate::open_repair) fn out_of_every_pad(mut self, forbidden: bool) -> Self {
+        self.out_of_every_pad = forbidden;
+        self
     }
 
     pub(in crate::open_repair) fn on_routed_board(
@@ -521,6 +532,10 @@ impl<'a> Pocket<'a> {
         plane_at(self.board, self.net, self.layer, at)
             && self.edge_gap(at, at, ring)
             && pad_clear
+            && (!self.out_of_every_pad
+                || self.board.no_via_pads.iter().all(|&pad| {
+                    self.board.obstacles[pad].shape.distance_to_point(at) + 1e-9 >= ring
+                }))
             && self.obstacles.iter().all(|&(obstacle, gap)| {
                 if !obstacle.blocks_vias {
                     return true;
@@ -725,5 +740,63 @@ mod tests {
         assert!(donor_escape(&original, &pad, &terminal, "F.Cu").is_none());
         terminal.anchor[0] += 0.001;
         assert!(donor_escape(&original, &pad, &terminal, "B.Cu").is_none());
+    }
+
+    #[test]
+    fn an_escape_keeps_out_of_the_nets_other_pads_where_no_pad_may_hold_a_via() {
+        // J1.1 on ground with another ground pad beside it, over a ground
+        // plane: the nearest place for its via on that side is in the pad.
+        let pcb = parse(
+            r#"(kicad_pcb (version 20260206)
+              (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal)
+                      (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+              (gr_rect (start 0 0) (end 20 20) (layer "Edge.Cuts"))
+              (footprint "a" (layer "F.Cu") (at 10 10) (property "Reference" "J1")
+                (pad "1" smd rect (at 0 0) (size 0.4 0.4) (layers "F.Cu") (net "GND")))
+              (footprint "b" (layer "F.Cu") (at 10.65 10) (property "Reference" "J2")
+                (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu") (net "GND")))
+              (zone (net "GND") (layer "In1.Cu")
+                (polygon (pts (xy 1 1) (xy 19 1) (xy 19 19) (xy 1 19)))))"#,
+        )
+        .unwrap();
+        let mut config = KiCadBoardRouterConfig {
+            default_rules: Some(crate::KiCadConnectionRoutingRules {
+                trace_width_mm: 0.2,
+                clearance_mm: 0.2,
+                via_size_mm: 0.5,
+                via_drill_mm: 0.25,
+            }),
+            ..Default::default()
+        };
+        let mut overlap = |forbidden: bool| {
+            config.via_in_pad = forbidden.then_some(crate::board_router::KiCadViaInPad::All(false));
+            let mut rules = config.clone();
+            rules.plan_no_pad_vias();
+            let board = board_router::lower(&pcb, &rules, true).unwrap().board;
+            let label = |name: &str| {
+                board
+                    .obstacles
+                    .iter()
+                    .position(|obstacle| obstacle.label == name)
+                    .unwrap()
+            };
+            let (own, other) = (label("J1.1"), label("J2.1"));
+            let pad = Terminal {
+                anchor: [10.0, 10.0],
+                layers: 1,
+                pad: own,
+                contact: None,
+                label: "J1.1".into(),
+            };
+            let net = board.nets.iter().position(|net| net.name == "GND").unwrap();
+            let path = Pocket::new(&board, net, &pad, None, 0.2)
+                .out_of_every_pad(config.vias_out_of_every_pad())
+                .find(&mut 0, |at| at[0] >= 10.3)
+                .unwrap();
+            let via = *path.last().unwrap();
+            board.obstacles[other].shape.distance_to_point(via) < 0.25 - 1.0e-6
+        };
+        assert!(overlap(false));
+        assert!(!overlap(true));
     }
 }

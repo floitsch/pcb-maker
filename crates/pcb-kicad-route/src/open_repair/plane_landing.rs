@@ -219,7 +219,8 @@ pub(super) fn propose(input: Inputs<'_>) -> Option<(Vec<Expr>, PlaneLanding)> {
                 input.config.edge_clearance_mm,
                 via,
                 &mask_margins,
-            );
+            )
+            .out_of_every_pad(input.config.vias_out_of_every_pad());
             let Some(path) = finder.find(&mut probes, |at| placed_fill(at).is_some()) else {
                 continue;
             };

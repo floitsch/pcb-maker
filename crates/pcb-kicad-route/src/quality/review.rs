@@ -266,7 +266,7 @@ pub static REVIEW_RULES: [KiCadReviewRule; 29] = [
     ),
     rule(
         "dfm.via-in-pad",
-        "an open via sits in a small SMD pad",
+        "an open via sits in a small SMD pad, or in any SMD pad where the router config forbids it",
         "Solder runs down the hole during reflow and leaves the joint starved or the part tilted.",
         "Move the via beside the pad, or have the fab fill and cap it (via_in_pad in the router config writes such vias).",
         dfm::via_in_pad,
@@ -360,7 +360,7 @@ pub(super) struct Raw {
     pub rule: &'static str,
     pub severity: KiCadReviewSeverity,
     /// What it is about, as the accepted entry names it: a part
-    /// (`U3`), a pin (`U3:5`), a net (`USB_D+`, a rail `+3V3`), a part
+    /// (`U3`), a pin (`U3:5`), a pad (`U1.39`), a net (`USB_D+`, a rail `+3V3`), a part
     /// and a net (`U3 +3V3`), `board`.
     pub object: String,
     pub what: String,
@@ -368,6 +368,8 @@ pub(super) struct Raw {
     pub parts: Vec<String>,
     pub layer: Option<String>,
     pub at: Option<[f64; 2]>,
+    /// This finding's own advice, for the rule's.
+    pub fix: Option<String>,
 }
 
 impl Raw {
@@ -386,7 +388,15 @@ impl Raw {
             parts: Vec::new(),
             layer: None,
             at: None,
+            fix: None,
         }
+    }
+
+    /// What to do about this finding, where the rule's own advice does not
+    /// hold for it.
+    pub(super) fn fix(mut self, fix: &str) -> Self {
+        self.fix = Some(fix.to_string());
+        self
     }
 
     pub(super) fn nets<S: Into<String>>(mut self, nets: impl IntoIterator<Item = S>) -> Self {
@@ -636,6 +646,8 @@ pub(super) struct Context<'a> {
     pub rails: BTreeSet<String>,
     pub zones: Vec<Zone>,
     pub profile: KiCadReviewProfile,
+    /// The run that routed the board had `via_in_pad: false`.
+    pub no_vias_in_pads: bool,
     /// Per net, its pads as (part, pad) indices.
     pub net_pads: BTreeMap<String, Vec<(usize, usize)>>,
     /// Rules that could not judge the board, noted while they ran.
@@ -745,7 +757,11 @@ fn copper_layers(pcb: &Expr) -> Vec<String> {
 }
 
 impl<'a> Context<'a> {
-    fn of(pcb: &'a Expr, profile: KiCadReviewProfile) -> Result<Self, String> {
+    fn of(
+        pcb: &'a Expr,
+        profile: KiCadReviewProfile,
+        no_vias_in_pads: bool,
+    ) -> Result<Self, String> {
         let names = NetNames::of(pcb);
         let parts = parts_of(pcb, &names)?;
         let footprints: Vec<&Expr> = pcb
@@ -784,6 +800,7 @@ impl<'a> Context<'a> {
             rails,
             zones: zones_of(pcb, &names),
             profile,
+            no_vias_in_pads,
             net_pads,
             parts,
             not_run: std::cell::RefCell::new(Vec::new()),
@@ -911,14 +928,16 @@ fn doc_anchor(rule: &str) -> String {
 
 /// The findings of `pcb` under `settings`, with `extra` findings of the
 /// layer above (the rules it fills in) judged like the others.
+/// `no_vias_in_pads`: the board was routed with `via_in_pad: false`.
 pub fn review_board(
     pcb: &Expr,
     board_id: &str,
     settings: &KiCadReviewSettings,
     profile: KiCadReviewProfile,
+    no_vias_in_pads: bool,
     extra: Vec<KiCadReviewExtra>,
 ) -> Result<KiCadReview, String> {
-    let context = Context::of(pcb, profile)?;
+    let context = Context::of(pcb, profile, no_vias_in_pads)?;
     let mut raw = Vec::new();
     let mut rules = Vec::new();
     let mut off = Vec::new();
@@ -949,6 +968,7 @@ pub fn review_board(
             parts: finding.parts,
             layer: finding.layer,
             at: finding.at.map(|at| [round(at[0]), round(at[1])]),
+            fix: None,
         });
     }
     let mut used = vec![false; settings.accept.len()];
@@ -992,7 +1012,7 @@ pub fn review_board(
             layer: finding.layer,
             at: finding.at,
             why: rule.why.to_string(),
-            fix: rule.fix.to_string(),
+            fix: finding.fix.unwrap_or_else(|| rule.fix.to_string()),
             doc: doc_anchor(rule.id),
         });
     }
@@ -1109,7 +1129,14 @@ pub fn review_kicad_board(
     };
     let profile = profile.or(settings.profile).unwrap_or_default();
     let extra = extra(&pcb);
-    let mut review = review_board(&pcb, board_id, &settings, profile, extra)?;
+    let mut review = review_board(
+        &pcb,
+        board_id,
+        &settings,
+        profile,
+        pcb_kicad_check::native_report::keeps_vias_out_of_pads(directory),
+        extra,
+    )?;
     review.review_file = file.map(|path| path.display().to_string());
     Ok(review)
 }
@@ -1342,7 +1369,14 @@ pub(super) mod tests {
         settings: &KiCadReviewSettings,
     ) -> KiCadReview {
         let pcb = parse(text).unwrap();
-        review_board(&pcb, "t", settings, profile, Vec::new()).unwrap()
+        review_board(&pcb, "t", settings, profile, false, Vec::new()).unwrap()
+    }
+
+    /// The review of a board routed with `via_in_pad: false`.
+    pub(super) fn review_without_vias_in_pads(text: &str) -> KiCadReview {
+        let pcb = parse(text).unwrap();
+        let profile = KiCadReviewProfile::Personal;
+        review_board(&pcb, "t", &settings(&[], &[]), profile, true, Vec::new()).unwrap()
     }
 
     /// The objects of the findings of `rule`.

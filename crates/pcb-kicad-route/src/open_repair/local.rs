@@ -197,7 +197,7 @@ pub(super) fn propose(
     let rules = if let Some(budget) = &budget {
         budget.router.clone()
     } else {
-        project_rules::resolve_project_rules(&path.with_extension("kicad_pro"), path)?
+        project_rules::rules_of_routed_board(path)?
     };
     let (rules, board) = lower_for_local(pcb, rules)?;
     let names = NetNames::of(pcb);
@@ -682,7 +682,7 @@ pub fn propose_generated_branch(
     let names = NetNames::of(pcb);
     let name = names.normalize(native_net);
     let moved = names.normalize(moved_net);
-    let mut rules = project_rules::resolve_project_rules(&path.with_extension("kicad_pro"), path)?;
+    let mut rules = project_rules::rules_of_routed_board(path)?;
     if rules.length_rules.iter().any(|rule| {
         rule.nets
             .iter()
@@ -838,7 +838,7 @@ pub fn lower_for_local(
     mut rules: KiCadBoardRouterConfig,
 ) -> Result<(KiCadBoardRouterConfig, core::Board), String> {
     rules.bga_fanout = Some(false);
-    rules.via_in_pad = Some(KiCadViaInPad::All(false));
+    rules.plan_no_pad_vias();
     let mut board = board_router::lower(pcb, &rules, false)?.board;
     board_router::keep_existing_copper(&mut board, true);
     Ok((rules, board))
@@ -852,9 +852,9 @@ pub fn propose_direct_pad_path(
     native_net: &str,
     pads: [(&str, core::Point, core::LayerMask); 2],
 ) -> Result<(Vec<Expr>, Option<LocalSearch>), String> {
-    let mut rules = project_rules::resolve_project_rules(&path.with_extension("kicad_pro"), path)?;
+    let mut rules = project_rules::rules_of_routed_board(path)?;
     rules.bga_fanout = Some(false);
-    rules.via_in_pad = Some(KiCadViaInPad::All(false));
+    rules.plan_no_pad_vias();
     rules.tuning.sub_board_nets = Some(false);
     let board = board_router::lower(pcb, &rules, false)?.board;
     let layers = board_router::LayerTable::from_pcb(pcb)?;
@@ -926,10 +926,7 @@ pub fn same_as_standalone(
             return Ok((false, 0.0));
         }
         let compare_models = || -> Result<bool, String> {
-            let standalone = project_rules::resolve_project_rules(
-                &selected.with_extension("kicad_pro"),
-                selected,
-            )?;
+            let standalone = project_rules::rules_of_routed_board(selected)?;
             let (layout, searched) = lower_for_local(&searched, config.clone())?;
             let (standalone, model) = lower_for_local(&published, standalone)?;
             let pieces = Pieces::of_board(&published)?;

@@ -223,6 +223,18 @@ struct BoardVia {
     size: f64,
     drill: f64,
     filled: bool,
+    /// The first and last copper layer it joins, as the board names them.
+    ends: [Option<String>; 2],
+}
+
+impl BoardVia {
+    /// Whether its copper lies on `pad`'s layer (an SMD pad's outer one).
+    fn reaches(&self, pad: &Pad) -> bool {
+        match (pad.outer, &self.ends) {
+            (Some(outer), [Some(first), Some(last)]) => first == outer || last == outer,
+            _ => true,
+        }
+    }
 }
 
 fn board_via(item: &Expr) -> Result<BoardVia, String> {
@@ -233,6 +245,7 @@ fn board_via(item: &Expr) -> Result<BoardVia, String> {
         drill: form_f64(item, "drill", 1).unwrap_or(0.0),
         filled: form_atom(item, "filling", 1) == Some("yes")
             && form_atom(item, "capping", 1) == Some("yes"),
+        ends: [1, 2].map(|end| form_atom(item, "layers", end).map(str::to_string)),
     })
 }
 
@@ -275,6 +288,61 @@ pub(crate) fn vias_in_large_smd_pads(pcb: &Expr) -> Result<Vec<KiCadViaInPadSite
     Ok(sites_of(&parts, &vias, true))
 }
 
+/// How far `at` lies outside a pad's copper (0 or less: inside).
+fn copper_distance(pad: &Pad, at: [f64; 2]) -> f64 {
+    match &pad.copper_shape {
+        Some(shape) => shape.distance_to_point(at),
+        None => {
+            let local = rotate_vector([at[0] - pad.center[0], at[1] - pad.center[1]], pad.angle);
+            let outside = [0, 1]
+                .map(|axis| (local[axis].abs() - (pad.size[axis] / 2.0 - pad.corner)).max(0.0));
+            outside[0].hypot(outside[1]) - pad.corner
+        }
+    }
+}
+
+/// A via's ring this deep in a pad's copper overlaps it; the pad's own
+/// net's via may touch it from outside.
+const RING_OVERLAP_MM: f64 = 0.001;
+
+/// Every via whose ring overlaps an SMD pad's copper, large and exposed
+/// pads included: what `via_in_pad: false` keeps out. A via over several
+/// pieces of one pad is listed once, one over two pads at each.
+fn ring_overlaps(parts: &[Part], vias: &[BoardVia]) -> Vec<KiCadViaInPadSite> {
+    let mut sites: Vec<KiCadViaInPadSite> = Vec::new();
+    for via in vias {
+        let first = sites.len();
+        for part in parts {
+            for pad in part.pads.iter().filter(|pad| {
+                pad.smd
+                    && pad.copper
+                    && via.reaches(pad)
+                    && copper_distance(pad, via.at) < via.size / 2.0 - RING_OVERLAP_MM
+            }) {
+                let name = pad.name.trim_matches('"');
+                if sites[first..]
+                    .iter()
+                    .any(|site| site.part == part.reference && site.pad == name)
+                {
+                    continue;
+                }
+                sites.push(KiCadViaInPadSite {
+                    part: part.reference.clone(),
+                    footprint: part.footprint.clone(),
+                    pad: name.to_string(),
+                    net: pad.net.clone(),
+                    at: via.at,
+                    diameter_mm: via.size,
+                    drill_mm: via.drill,
+                    offset_mm: (distance(via.at, pad.center) * 1.0e4).round() / 1.0e4,
+                    filled: via.filled,
+                });
+            }
+        }
+    }
+    sites
+}
+
 /// The vias in small SMD pads, or with `large` in large ones (the pads
 /// `vias_in_small_smd_pads` leaves out but exposed pads).
 fn sites_of(parts: &[Part], vias: &[BoardVia], large: bool) -> Vec<KiCadViaInPadSite> {
@@ -293,19 +361,7 @@ fn sites_of(parts: &[Part], vias: &[BoardVia], large: bool) -> Vec<KiCadViaInPad
                     .map(move |(_, pad)| (part, pad))
             })
             .find(|(_, pad)| {
-                let distance = match &pad.copper_shape {
-                    Some(shape) => shape.distance_to_point(at),
-                    None => {
-                        let local = rotate_vector(
-                            [at[0] - pad.center[0], at[1] - pad.center[1]],
-                            pad.angle,
-                        );
-                        let outside = [0, 1].map(|axis| {
-                            (local[axis].abs() - (pad.size[axis] / 2.0 - pad.corner)).max(0.0)
-                        });
-                        outside[0].hypot(outside[1]) - pad.corner
-                    }
-                };
+                let distance = copper_distance(pad, at);
                 // Small by the nominal size; a custom pad by its copper's
                 // extent, its anchor not being its copper (d20_pcb's touch
                 // electrode, a die's face on a 1.5 mm anchor, holds its
