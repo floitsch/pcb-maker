@@ -509,10 +509,14 @@ fn enclosed_of(config: &KiCadBoardRouterConfig, pads: &[BoardPad], footprint: us
     let own: Vec<usize> = (0..pads.len())
         .filter(|index| pads[*index].footprint == footprint)
         .collect();
+    // The narrowest track the net may leave a pad with: the board's neck
+    // width, but no narrower than the net's own minimum
+    // (`min_track_width_mm`), which no neck may go under.
     let class = |net: &str| {
-        rules_of(config, Some(net)).map_or((neck.min(0.2), 0.0, 0.6), |rules| {
+        let floor = config.net_width_floor(net);
+        rules_of(config, Some(net)).map_or((neck.min(0.2).max(floor), 0.0, 0.6), |rules| {
             (
-                neck.min(rules.trace_width_mm),
+                neck.min(rules.trace_width_mm).max(floor),
                 rules.clearance_mm,
                 rules.via_size_mm,
             )
@@ -2174,6 +2178,12 @@ mod tests {
         assert_eq!(enclosed_of(&narrow, &pads, 0), direct(&narrow, &pads, 0));
         assert!(direct(&narrow, &pads, 0).is_empty());
         assert!(!direct(&config, &pads, 0).is_empty());
+        // A minimum width holds the neck too: the same narrow rules with a
+        // floor no track between the balls has enclose them again.
+        let mut floored = narrow.clone();
+        floored.min_connection_mm = Some(5.0);
+        assert!(!enclosed_of(&floored, &pads, 0).is_empty());
+        assert!(enclosed_of(&narrow, &pads, 0).is_empty());
     }
 
     #[test]
