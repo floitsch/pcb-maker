@@ -80,8 +80,15 @@ Entry point and cookbook: [../agents.md](../agents.md).
     (a reference or a footprint name, with or without its library), or
     `[{"part": "U106", "via_mm": [0.35, 0.25]}]` for a via size of your
     fab's. `true` lets vias into every SMD pad (all vias filled and
-    capped) and puts one in every such enclosed pad; `false` none, the
-    designer's neither. board-router.json's `vias_in_pads` says what was
+    capped) and puts one in every such enclosed pad. `false` keeps every
+    via the router places out of every SMD pad, an exposed (thermal) pad
+    and the pieces of a split one included: set it for a board you
+    reflow with a stencil and open vias. The exposed pad is then
+    connected by tracks and the pour on its own layer, so pour its net
+    there; its heat stays on that layer. The design review names each
+    open via that still overlaps a pad (copper the board came with), and
+    an exposed pad the router could not connect stands in the verdict's
+    reason. board-router.json's `vias_in_pads` says what was
     done: `placed`, per footprint the `rule` that admitted it (`the board
     has 10 vias in U106's pads B2, ...` or `via_in_pad: ["U106"]`), the
     `via_mm` and the `pads`, and under `closed` the footprints whose

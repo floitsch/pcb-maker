@@ -190,6 +190,23 @@ pads in `Board::no_via_pads` and every via asks `via_allowed`, so the rule
 holds in every phase. A touch electrode may hold its net's vias inside its
 mask opening. `via_in_pad: true` drops the list (for filled, capped vias).
 
+`via_in_pad: false` lists every SMD pad, the exposed pad (whole or in
+pieces) and the electrode too: for a board reflowed with open vias. The
+rule is the listed pads' own (another net's via keeps its clearance beyond
+the copper, the pad's net's may touch it from outside), so a via may stand
+between the pieces of a split pad where it fits. The pad is then connected
+like any pad, by tracks and the pour on its layer; nothing replaces its
+thermal vias. The local repairs and the passes over a routed board lower it
+with `plan_no_pad_vias` (no new via planned into a pad), which leaves the
+setting itself readable. The two searches off the lattice (`Pocket`: the
+plane escape and the plane landing) ask the list themselves. The report
+says `vias_in_pads.forbidden` with the exposed pads; a repair command and
+the design review of the result read it there
+(`native_report::keeps_vias_out_of_pads`; a repair, which drops
+board-router.json, keeps it in run-settings.json). An exposed pad left open
+under it is named in the verdict's reason.
+(experiments/via-in-pad-false.md)
+
 ### Vias in BGA pads
 
 `board_router/via_in_pad.rs` (`plan`) puts vias into enclosed pads of
