@@ -128,8 +128,9 @@ Quanta75 bare, run on both, are the same bytes on both.
 Quanta75 stamp's refused board of the base run was not kept, so its
 `/USB3+` was not measured from part to part. Its second route is also
 another one now (a link in trouble goes in the route), so its gain is the
-two changes' together; `/USB3+` itself ends single-ended. MIDAS' refusal is
-the measure's alone.
+two changes' together; `/USB3+` itself ends single-ended. MIDAS' new
+board has the refused one's 11.3 mm of whole track and is kept by the new
+measure.
 
 zpn_devboard, 8 coupled pairs in route mode on the nightly's placement, is
 no miss of the pass: on *this* placement route mode's own race (base
