@@ -5,7 +5,6 @@
 mod layer_connections;
 
 use super::*;
-use pcb_kicad_check::net_witness::net_witness_neutral;
 use pcb_kicad_check::verified_fill_cache::VerifiedFillCache;
 use pcb_kicad_file::board_stats::is_rule_area;
 pub(crate) use pcb_kicad_file::fs_util::project_companion_hashes as project_inputs;
@@ -199,9 +198,13 @@ pub(crate) fn has_fillable_zone(board: &Expr) -> bool {
     zones(board).any(fillable)
 }
 
-/// These two KiCad 10.0 providers inspect unchanged footprint-library
-/// inputs and non-copper artwork. The copied fill is copper only. The
-/// full reported finding multiset is still compared before publication.
+/// KiCad 10.0 checks whose findings no copper fill can change: they read
+/// the footprint libraries or texts alone, or silkscreen against
+/// silkscreen, the board's edge and the solder mask's openings (what
+/// `silk_over_copper` measures). The silkscreen ones hold while every zone
+/// of the board is on copper only. A cap on any other type can hide a
+/// finding on the stored fill. The full reported finding multiset is still
+/// compared before publication.
 fn check_finding_caps(
     report: &Value,
     findings: &FillDrcCounts,
@@ -214,8 +217,12 @@ fn check_finding_caps(
                     .as_str()
                     .is_some_and(|version| version.starts_with("10.0."))
                 && match kind.as_str() {
-                    "lib_footprint_issues" => true,
-                    "silk_overlap" => zones(original)
+                    "lib_footprint_issues"
+                    | "text_height"
+                    | "text_thickness"
+                    | "nonmirrored_text_on_back_layer"
+                    | "mirrored_text_on_front_layer" => true,
+                    "silk_overlap" | "silk_over_copper" | "silk_edge_clearance" => zones(original)
                         .filter(|zone| zone.head() == Some("zone") && !is_rule_area(zone))
                         .all(|zone| {
                             let mut layers = layer_names(zone).peekable();
@@ -384,16 +391,21 @@ fn nonempty_fill(copied: (usize, usize)) -> Result<(usize, usize), String> {
     Ok(copied)
 }
 
+/// The net a zone names. A zone on no net is `(net 0) (net_name "")` in an
+/// older file and names no net in KiCad 10's.
+fn zone_net<'a>(zone: &'a Expr, codes: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    item_net(zone, codes).filter(|net| !net.is_empty())
+}
+
 fn copy_identity_matched_fill(
     original: &mut Expr,
     native: &Expr,
 ) -> Result<(usize, usize), String> {
-    let mut fills = BTreeMap::new();
+    // The copies of a panel share their zones' UUIDs: such zones are told
+    // apart by their net, layers and outline.
+    let mut fills = BTreeMap::<&str, Vec<&Expr>>::new();
     for zone in zones(native).filter(|zone| fillable(zone)) {
-        let id = zone_id(zone)?;
-        if fills.insert(id, zone).is_some() {
-            return Err(format!("KiCad saved more than one zone with UUID {id}"));
-        }
+        fills.entry(zone_id(zone)?).or_default().push(zone);
     }
     let old_nets = net_codes(original);
     let new_nets = net_codes(native);
@@ -408,26 +420,36 @@ fn copy_identity_matched_fill(
             return Ok(());
         }
         let id = zone_id(zone)?;
-        let filled = fills
-            .remove(id)
+        let candidates = fills
+            .get_mut(id)
+            .filter(|candidates| !candidates.is_empty())
             .ok_or_else(|| format!("no unambiguous native refill for zone {id}"))?;
         let old_layers = semantic_layers(zone, &old_stack)?;
-        let new_layers = semantic_layers(filled, &new_stack)?;
         let old_outline: Vec<_> = outline(zone).collect();
-        let new_outline: Vec<_> = outline(filled).collect();
-        if old_layers != new_layers
-            || item_net(zone, &old_nets) != item_net(filled, &new_nets)
-            || old_outline.is_empty()
-            || old_outline.len() != new_outline.len()
-            || !old_outline
-                .iter()
-                .zip(new_outline)
-                .all(|(a, b)| outline_eq(a, b))
-        {
-            return Err(format!(
-                "KiCad changed zone {id}'s net, layers or outline while saving"
-            ));
+        let mut matching = Vec::new();
+        for (index, filled) in candidates.iter().enumerate() {
+            let new_outline: Vec<_> = outline(filled).collect();
+            if old_layers == semantic_layers(filled, &new_stack)?
+                && zone_net(zone, &old_nets) == zone_net(filled, &new_nets)
+                && !old_outline.is_empty()
+                && old_outline.len() == new_outline.len()
+                && old_outline
+                    .iter()
+                    .zip(new_outline)
+                    .all(|(a, b)| outline_eq(a, b))
+            {
+                matching.push(index);
+            }
         }
+        let filled = match matching[..] {
+            [index] => candidates.remove(index),
+            [] => {
+                return Err(format!(
+                    "KiCad changed zone {id}'s net, layers or outline while saving"
+                ));
+            }
+            _ => return Err(format!("KiCad saved more than one zone with UUID {id}")),
+        };
         let polygons = apply_zone_payload(zone, filled)?;
         copied.0 += usize::from(polygons > 0);
         copied.1 += polygons;
@@ -447,7 +469,7 @@ fn copy_identity_matched_fill(
             apply(item)?;
         }
     }
-    if !fills.is_empty() {
+    if fills.values().any(|left| !left.is_empty()) {
         return Err("KiCad added fillable zones that have no original board identity".into());
     }
     Ok(copied)
@@ -570,11 +592,11 @@ pub(crate) fn publish_layout_fill(
         if let Some(gate) = trial_gate {
             gate(&refilled)?;
         }
-        // Compared without the items of one-net findings (`net_witness`):
-        // which of a joint's tracks KiCad names follows the checked path.
+        // Compared as `comparable_report` rewrites them: two checks of one
+        // board name some items differently.
         let expected_report =
-            expected_report.map(|expected| net_witness_neutral(&original, expected));
-        let refilled = net_witness_neutral(&original, &refilled);
+            expected_report.map(|expected| comparable_report(&original, expected));
+        let refilled = comparable_report(&original, &refilled);
         if guarded && let Some(expected) = &expected_report {
             compare_reports(expected, expected, &refilled).map_err(|error| {
                 format!("the staged refill differs from the accepted native report: {error}")
@@ -610,7 +632,7 @@ pub(crate) fn publish_layout_fill(
         };
         let findings = counts(&stored);
         check_finding_caps(&stored, &findings, &original)?;
-        let stored = net_witness_neutral(&original, &stored);
+        let stored = comparable_report(&original, &stored);
         if let Some(expected) = &expected_report {
             compare_reports(expected, expected, &stored).map_err(|error| {
                 format!("the saved board differs from its accepted refill: {error}")
@@ -1015,6 +1037,71 @@ mod tests {
         assert!(!has_fillable_zones(&rules));
     }
 
+    /// MIDAS-MK1: `(net 0) (net_name "")` comes back from KiCad 10 without
+    /// a net.
+    #[test]
+    fn a_zone_on_no_net_takes_its_fill() {
+        let named = BOARD.replace(
+            r#"(zone (net 1) (layer "F.Cu")"#,
+            r#"(zone (net 0) (net_name "") (layer "F.Cu")"#,
+        );
+        let refill = |net: &str| {
+            parse(&format!(
+                r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+                (zone {net} (layer "F.Cu") (uuid "plane") (fill yes)
+                (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))) {FILL}))"#
+            ))
+            .unwrap()
+        };
+        let mut board = parse(&named).unwrap();
+        assert_eq!(copy_fill_payload(&mut board, &refill("")).unwrap(), (1, 1));
+        let mut board = parse(&named).unwrap();
+        assert!(copy_fill_payload(&mut board, &refill(r#"(net "GND")"#)).is_err());
+        let mut board = parse(BOARD).unwrap();
+        assert!(copy_fill_payload(&mut board, &refill("")).is_err());
+    }
+
+    /// The panel 0xCB-1337: each copy's zone has the source's UUID.
+    #[test]
+    fn a_panels_zones_of_one_uuid_are_told_apart_by_net_and_outline() {
+        let zone = |net: &str, x: i32, fill: &str| {
+            format!(
+                r#"(zone (net "{net}") (layer "F.Cu") (uuid "plane") (fill yes)
+                (polygon (pts (xy {x} 0) (xy 90 0) (xy 90 5))) {fill})"#
+            )
+        };
+        let fill = |x: i32| {
+            format!(r#"(filled_polygon (layer "F.Cu") (pts (xy {x} 1) (xy 80 1) (xy 80 4)))"#)
+        };
+        let board = |zones: &[String]| {
+            parse(&format!(
+                r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {})"#,
+                zones.concat()
+            ))
+            .unwrap()
+        };
+        let mut original = board(&[zone("A", 1, ""), zone("B", 1, ""), zone("B", 2, "")]);
+        let native = board(&[
+            zone("B", 2, &fill(12)),
+            zone("B", 1, &fill(11)),
+            zone("A", 1, &fill(10)),
+        ]);
+        assert_eq!(copy_fill_payload(&mut original, &native).unwrap(), (3, 3));
+        let expected = board(&[
+            zone("A", 1, &fill(10)),
+            zone("B", 1, &fill(11)),
+            zone("B", 2, &fill(12)),
+        ]);
+        assert_eq!(encode(&original), encode(&expected));
+        // Two alike, or one KiCad did not save: no fill is guessed.
+        let mut twins = board(&[zone("A", 1, ""), zone("A", 1, "")]);
+        let native = board(&[zone("A", 1, &fill(1)), zone("A", 1, &fill(2))]);
+        let error = copy_fill_payload(&mut twins, &native).unwrap_err();
+        assert!(error.contains("more than one zone"), "{error}");
+        let mut lost = board(&[zone("A", 1, ""), zone("B", 1, "")]);
+        assert!(copy_fill_payload(&mut lost, &board(&[zone("A", 1, &fill(1))])).is_err());
+    }
+
     #[test]
     fn only_unchanged_static_warning_caps_allow_publication() {
         let copper = parse(BOARD).unwrap();
@@ -1041,7 +1128,9 @@ mod tests {
             })
         };
         let mut warnings = capped("silk_overlap", "warning");
-        warnings.extend(capped("lib_footprint_issues", "warning"));
+        for kind in ["lib_footprint_issues", "text_height", "silk_over_copper"] {
+            warnings.extend(capped(kind, "warning"));
+        }
         let before = report(warnings);
         let check = |drc: &Value, board| check_finding_caps(drc, &counts(drc), board);
         check(&before, &copper).unwrap();
@@ -1058,7 +1147,9 @@ mod tests {
         for (kind, severity) in [
             ("silk_overlap", "error"),
             ("lib_footprint_issues", "exclusion"),
-            ("silk_over_copper", "warning"),
+            ("silk_over_copper", "error"),
+            ("hole_clearance", "warning"),
+            ("isolated_copper", "warning"),
             ("connection_width", "warning"),
             ("clearance", "error"),
         ] {

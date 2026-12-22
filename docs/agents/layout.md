@@ -338,7 +338,11 @@ KiCad may round outline coordinates to its integer nanometre grid when it
 saves the private copy. The handoff checks the vertices on that grid and
 keeps the original outline coordinates in the returned file. It expands
 copper layer aliases against each board's stack and checks that each
-zone still covers the same layers.
+zone still covers the same layers. The copies in a panel can share their
+zones' UUIDs: net, layers and outline tell them apart. The two checks'
+findings are compared without the identifiers the board does not store
+(KiCad makes one up at each load, for example for the outline a layout
+draws): such an item is told by its description and position.
 `fill_publication` in the layout report and verdict records the outcome,
 both PCB hashes, filled zone and polygon counts, and the native check cost.
 The stored-board report is `result/drc-saved-fill.json`.
@@ -362,13 +366,17 @@ project. Boards without fillable zones incur no handoff checks. Existing
 copper kept byte-for-byte still uses its separate `input_connectivity`
 report and fill command.
 
-On KiCad 10.0, a capped `lib_footprint_issues` warning set can accompany
-published fill. A capped `silk_overlap` warning set can also accompany it
-when every physical zone is on copper only. Publication still compares
+On KiCad 10.0, a capped set of warnings no copper fill can change can
+accompany published fill: `lib_footprint_issues` and the text checks
+(`text_height`, `text_thickness`, `nonmirrored_text_on_back_layer`,
+`mirrored_text_on_front_layer`), and, when every physical zone is on
+copper only, the silkscreen checks (`silk_overlap`, `silk_over_copper`,
+`silk_edge_clearance`). Publication still compares
 every reported finding by identity and records the capped types under
 `fill_publication.saved_as_stored.possibly_capped_types`. Other caps
-block publication, including caps on opens, parity or electrical
-findings. [KiCad silkscreen check](https://github.com/KiCad/kicad-source-mirror/blob/10.0/pcbnew/drc/drc_test_provider_silk_clearance.cpp) · [KiCad footprint library check](https://github.com/KiCad/kicad-source-mirror/blob/10.0/pcbnew/drc/drc_test_provider_library_parity.cpp)
+block publication, including caps on opens, parity, `isolated_copper` or
+electrical findings (`hole_clearance`): the cap can hide a finding on the
+stored fill. [KiCad silkscreen check](https://github.com/KiCad/kicad-source-mirror/blob/10.0/pcbnew/drc/drc_test_provider_silk_clearance.cpp) · [KiCad footprint library check](https://github.com/KiCad/kicad-source-mirror/blob/10.0/pcbnew/drc/drc_test_provider_library_parity.cpp)
 
 Set `"save_zone_fills": false` in the layout config for a faster routing
 iteration. The normal native check still refills in memory. The verdict

@@ -1737,6 +1737,9 @@ pub struct KiCadRunFacts {
     /// KiCad's DRC on the result; `None` when it did not run.
     pub native: Option<DrcTally>,
     pub reference: KiCadReference,
+    /// Whether the run was given a reference board. `reference` is filled
+    /// in only when the result has errors that count.
+    pub has_reference: bool,
     /// What of the result is the input's (`input_items`), for judging it
     /// without a reference (`input_own`); `None`: not known, nothing is
     /// left to the input.
@@ -2983,6 +2986,7 @@ impl KiCadRunFacts {
             command: command.into(),
             native: None,
             reference: KiCadReference::None,
+            has_reference: false,
             input: None,
             source_project: None,
             routable_connections: 0,
@@ -3730,6 +3734,11 @@ fn decide_with_padstacks(
                 ),
             );
         }
+        let no_error = if facts.has_reference || facts.reference != KiCadReference::None {
+            "no error beyond the reference's at the same place"
+        } else {
+            "no error that counts"
+        };
         let native_scope = match &facts.fill_publication {
             Some(fill)
                 if fill.status == "saved"
@@ -3797,12 +3806,12 @@ fn decide_with_padstacks(
             )
         } else if facts.routed_connections < facts.routable_connections {
             format!(
-                "complete: KiCad finds no unconnected item{native_scope} and no error beyond the reference's at the same place (router model: {}/{} connections)",
+                "complete: KiCad finds no unconnected item{native_scope} and {no_error} (router model: {}/{} connections)",
                 facts.routed_connections, facts.routable_connections
             )
         } else {
             format!(
-                "complete: {}/{} connections, KiCad finds no unconnected item{native_scope} and no error beyond the reference's at the same place",
+                "complete: {}/{} connections, KiCad finds no unconnected item{native_scope} and {no_error}",
                 facts.routed_connections, facts.routable_connections
             )
         };
@@ -7916,6 +7925,29 @@ mod tests {
         let reason = judge(&facts).reason;
         assert!(reason.starts_with("complete: 2/2 connections"));
         assert!(!reason.contains("Retained"));
+    }
+
+    #[test]
+    fn a_complete_verdict_names_the_reference_only_where_there_is_one() {
+        let mut facts = routed(DrcTally::default());
+        for routed in [54, 53] {
+            facts.routed_connections = routed;
+            facts.has_reference = false;
+            let reason = judge(&facts).reason;
+            assert!(
+                reason.contains("no unconnected item and no error that counts"),
+                "{reason}"
+            );
+            assert!(!reason.contains("reference"), "{reason}");
+            facts.has_reference = true;
+            let reason = judge(&facts).reason;
+            assert!(
+                reason.contains(
+                    "no unconnected item and no error beyond the reference's at the same place"
+                ),
+                "{reason}"
+            );
+        }
     }
 
     #[test]

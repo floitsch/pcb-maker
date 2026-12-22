@@ -412,6 +412,7 @@ fn check_reference(
     let Some(project) = reference else {
         return;
     };
+    facts.has_reference = true;
     if !facts.needs_reference() {
         return;
     }

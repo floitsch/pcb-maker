@@ -413,10 +413,10 @@ pub fn remove_stale_board_run_reports(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct ReportDirectory(PathBuf);
+pub(crate) struct ReportDirectory(pub(crate) PathBuf);
 
 impl ReportDirectory {
-    fn new(parent: &Path) -> Result<Self, String> {
+    pub(crate) fn new(parent: &Path) -> Result<Self, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -571,6 +571,7 @@ pub fn run_kicad_report(arguments: &[&str], output: &Path, input: &Path) -> Resu
 /// Exports the current schematic through KiCad into private scratch space.
 /// There can also be a .net beside the schematic from a previous revision.
 pub fn export_schematic_netlist(input: &Path) -> Result<crate::Expr, String> {
+    let copy = crate::schematic_copy::SchematicCopy::new(input)?;
     let scratch = ReportDirectory::new(&std::env::temp_dir())?;
     let output = scratch.0.join("schematic.net");
     let mut command = Command::new(kicad_cli());
@@ -584,18 +585,19 @@ pub fn export_schematic_netlist(input: &Path) -> Result<crate::Expr, String> {
             "--output",
         ])
         .arg(&output)
-        .arg(input);
+        .arg(copy.schematic());
     let started = std::time::Instant::now();
     let result = run_bounded(&mut command, &scratch.0);
     note_kicad(started);
     let (status, transcript) = result?;
     if !status.success() {
         return Err(format!(
-            "kicad-cli netlist export failed with {status}: {transcript}"
+            "kicad-cli netlist export failed with {status}: {}",
+            copy.original_paths(&transcript)
         ));
     }
     let text = fs::read_to_string(output).map_err(|error| error.to_string())?;
-    crate::parse(&text)
+    crate::parse(&copy.original_paths(&text))
 }
 
 fn run_kicad_report_untimed(arguments: &[&str], output: &Path, input: &Path) -> Result<(), String> {

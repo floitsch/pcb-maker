@@ -71,8 +71,10 @@ Four things that surprise:
   every part moves but the locked ones and those named in `fixed`: write
   both, so that what stays is what you named.
 - **Budgets count work, not wall time.** `total_seconds` in `layout.json`
-  (default 1500) is seconds of work at rates the binary measures at its
-  start. `RAYON_NUM_THREADS=<n>` caps the threads (default: every core);
+  (default 1500) is seconds of work at the reference machine's fixed
+  rates, on every machine and under any load. The binary measures its own
+  machine at the start only to predict the wall clock and to stretch the
+  wall-clock guards. `RAYON_NUM_THREADS=<n>` caps the threads (default: every core);
   it changes the wall clock, not the result.
 - **Leave the router's `seeds` unset in a layout.** A value above 1 turns
   the layout's placement race off (the log says `layout: router seeds N:

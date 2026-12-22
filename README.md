@@ -448,7 +448,7 @@ verdict: complete (exit 0): complete: every part placed, every constraint kept
 final: routed 68/68 connections, 37 vias, 1841.5 mm of saved track, KiCad: 0 unconnected, 2 DRC findings of any severity (the verdict judges them)
 constraints: 42 of 42 kept
 review (personal): 3 findings (2 worth-a-look, 1 note); by group: emc 2, doc 1
-verdict: complete (exit 0): complete: 68/68 connections, KiCad finds no unconnected item on the PCB as stored and no error beyond the reference's at the same place
+verdict: complete (exit 0): complete: 68/68 connections, KiCad finds no unconnected item on the PCB as stored and no error that counts
 next: schematic parity findings block --reuse-routes (net_conflict 6): a run that continues this board with --reuse-routes lays it out from ... (next_actions[0])
 next: KiCad's current schematic netlist lists U1:31, U1:32, U1:33, U2:31, U2:32, U2:33 on single-pin unconnected nets ... (next_actions[1])
 next: supply nets without a class width were widened where their track had room: 1 at 0.5 mm (class 0.25 mm), 87 % of their 44 mm ... (next_actions[2])

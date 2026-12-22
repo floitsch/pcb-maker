@@ -38,6 +38,7 @@ pub mod native_report;
 pub mod net_witness;
 pub mod open_witness;
 pub mod proc_memory;
+pub mod schematic_copy;
 pub mod verification;
 pub mod verification_preview;
 pub mod verified_fill_cache;
