@@ -2291,6 +2291,39 @@ fn route_mode_the_probe_with_the_pairs_loses_at_more_unfinished_or_a_tie() {
     }
 }
 
+/// The pairs' pass routing a probed board again (`pair_target`): where the
+/// pairs lose the probes the ladder ends there without an attempt, and
+/// the pass is told the work and why; where they lead it goes on.
+#[test]
+fn a_board_routed_again_for_its_pairs_ends_at_the_probes_they_lose() {
+    for (pairs, leads) in [(11, false), (4, true)] {
+        let (mut plain, mut paired) = raced(1000.0);
+        let target = KiCadPairTarget::default();
+        plain.pair_target = Some(target.clone());
+        paired.pair_target = Some(target.clone());
+        let out = output(&format!("pairs-again-{pairs}"));
+        let fake = raced_board(pairs);
+        let mut ladder = ladder(&plain, &out, 4);
+        ladder.pair_config = Some(&paired);
+        assert_eq!(ladder.run(&fake).is_ok(), leads);
+        assert_eq!(ladder.pair_probe, Some((10, pairs)));
+        assert_eq!(ladder.best.is_some(), leads);
+        assert_eq!(!fake.routes().is_empty(), leads);
+        let lost = target.lost.lock().unwrap().clone();
+        if leads {
+            assert_eq!(lost, None);
+        } else {
+            let lost = lost.unwrap();
+            assert_eq!(lost.work_seconds, ladder.work);
+            assert!(lost.work_seconds > 0.0);
+            assert!(
+                lost.why
+                    .contains("left 11 nets unfinished, without them 10")
+            );
+        }
+    }
+}
+
 /// Without recognised pairs to race (`pair_config` unset), or where none
 /// of them has a coupled run planned, the ladder is the one it was: the
 /// same calls, the same work.
@@ -2330,4 +2363,19 @@ fn route_mode_no_pairs_to_race_pays_nothing() {
     };
     assert_eq!(sorted(&no_runs), sorted(&without));
     assert_eq!(no_runs_work, without_work);
+}
+
+/// On a board without probes the pass's route with the pairs planned goes
+/// on past a first attempt with connections open: the pass's budget is no
+/// other route's.
+#[test]
+fn a_board_routed_again_for_its_pairs_goes_on_past_an_open_first_attempt() {
+    let (_, mut paired) = raced(1000.0);
+    paired.pair_target = Some(KiCadPairTarget::default());
+    let out = output("pairs-again-open");
+    let fake = Fake::new(|_| Some(Outcome { open: 2, work: 5.0 }));
+    let mut ladder = ladder(&paired, &out, 2);
+    ladder.first_open = Some(2);
+    ladder.run(&fake).unwrap();
+    assert!(fake.routes().len() > 1);
 }

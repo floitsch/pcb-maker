@@ -24,6 +24,7 @@ mod meander;
 mod memory;
 mod native_kept;
 mod pair_pass;
+mod path_skew;
 mod pour_plan;
 mod pour_quality;
 mod result;

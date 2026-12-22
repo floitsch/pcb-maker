@@ -26,6 +26,18 @@ pub struct KiCadPairTarget {
     pub open: usize,
     /// KiCad's errors on it, by type.
     pub errors: std::collections::BTreeMap<String, usize>,
+    /// What a probed ladder that ended because the pairs did not lead its
+    /// probes spent, and why (`Ladder::pairs_lost`): it has no board, and
+    /// the pass books its work.
+    pub lost: std::sync::Arc<std::sync::Mutex<Option<KiCadPairsLost>>>,
+}
+
+/// A ladder of the pass that ended at its probes (`KiCadPairTarget::lost`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KiCadPairsLost {
+    /// The ladder's work, in seconds.
+    pub work_seconds: f64,
+    pub why: String,
 }
 
 /// The router settings: the keys an agent sets at the top level, the
@@ -193,7 +205,7 @@ pub struct KiCadBoardRouterConfig {
     /// once more, planned as coupled runs (`Ladder::pairs_probe`;
     /// docs/router.md "Pairs first"). Where that probe leaves fewer nets
     /// unfinished than the leader's, or none, the ladder goes on as the
-    /// route with the pairs planned. Set by `pair_pass::route_pairs_first`, not read
+    /// route with the pairs planned. Set by `pair_pass::first_or_race`, not read
     /// from a file.
     #[serde(skip)]
     pub pair_race: Option<Vec<[String; 2]>>,

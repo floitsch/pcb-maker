@@ -93,6 +93,12 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
   ...) to the connector whose lines it guards. An entry in
   `constraints.json` that names the part replaces this. The review's
   `emc.esd-far` says where one still ended far.
+- **Differential pairs.** Nothing to write for them: a layout's routes
+  do not plan the recognised pairs; once the board is complete it is
+  routed again with them coupled where that can gain, and that board is
+  kept only where KiCad finds it no worse and the pairs run more side by
+  side ([routing.md](routing.md), `diff_pairs`; the verdict's
+  `diff_pairs.pairs[].why` says what kept a pair from it).
 - **Output.** `<out-dir>/result/` holds the finished project, copied, with
   the placement and the copper. `<out-dir>/placed/board-placer.json`
   describes the placement in the adjacent board. Each footprint row
