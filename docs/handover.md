@@ -1,4 +1,4 @@
-# Hand-over (state as of 2026-12-21; measured by layout sweep v68, the nightly of 2026-12-21 on main 504b706)
+# Hand-over (state as of 2026-12-22; measured by layout sweep v69, the nightly of 2026-12-22 on main 406eb90)
 
 Read this first. It says what the tool does today, which benchmarks
 count, what is known to be wrong, how to work on the code and what still
@@ -80,22 +80,22 @@ The line below and the next paragraph are rewritten by the nightly;
 [benchmarks.md](benchmarks.md) has the table of the last 14 nights.
 
 <!-- nightly-state:begin -->
-**Nightly** 2026-12-21 (main 504b7068a303, `build/nightly/2026-12-21/summary.md`): fingerprints identical; expansion 28/46 (strict 29), 506 open; short 10/12 (strict 10), 4 open; sweep 73/109 (strict 75), 1120 open; designer 73/109 (strict 73), 2667 open at 0.528; gap placement 54%, routing 46%.
+**Nightly** 2026-12-22 (main 406eb90bc006, `build/nightly/2026-12-22/summary.md`): fingerprints identical; expansion 28/46 (strict 29), 506 open; short 10/12 (strict 10), 4 open; sweep 73/109 (strict 75), 1120 open; designer 73/109 (strict 73), 2667 open at 0.528; gap placement 54%, routing 46%.
 <!-- nightly-state:end -->
 
-**Layout sweep v68** (the nightly of 2026-12-21, main 504b706, written
+**Layout sweep v69** (the nightly of 2026-12-22, main 406eb90, written
 by the nightly): **75 of 109 pass the strict rule** (73 the per-type
 rule), 1120 unconnected in all, strict errors 23, no row cut or killed,
 1 without a result; medians against the designer's board: vias x0.65,
 length x0.94, open 0.000 (mean 0.042), bends x1.07, stair-steps +43.5,
-crossings +1. Against the nightly of 2026-12-20: better 0, same 108,
+crossings +1. Against the nightly of 2026-12-21: better 0, same 108,
 worse 0, strict passes 75 -> 75. The matched designer tier on the same
 binary (budget scale 0.528): 73 strict passes (73 per type); over the
 100 target boards placement 53 %, routing 47 % of the open connections
 (placement 63 %, routing 37 % without MegaDrive).
-`build/nightly/2026-12-21/`; table, gap split, the costliest placements
+`build/nightly/2026-12-22/`; table, gap split, the costliest placements
 and the losers in
-[benchmarks.md](benchmarks.md#layout-sweep-v68-2026-12-21).
+[benchmarks.md](benchmarks.md#layout-sweep-v69-2026-12-22).
 
 The strict rule became rule 5 on 2026-11-11: a track or via against a
 footprint's own copper graphic that walls in a pad of its net counts as
