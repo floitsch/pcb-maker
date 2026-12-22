@@ -40,8 +40,8 @@ Written in Rust, MIT. It is a research project at its first release
 - **Layout.** `layout-kicad-board` places and routes; `route-kicad-board`
   routes a placement and keeps the copper the board has. KiCad's DRC on
   the result decides pass or fail, not the router's own count.
-- **A verdict an agent can act on.** Stdout ends with one `verdict:` line
-  and ranked `next:` lines; the exit code says the same (0 complete,
+- **A verdict an agent can act on.** A place check, a route, a layout and
+  a release end stdout with one `verdict:` line and ranked `next:` lines; the exit code says the same (0 complete,
   1 incomplete, 2 input error, 3 cut by the wall clock, 4 internal
   error); `verdict.json` has the details. `status.json` in the output
   directory shows phase and progress while a run lasts.
@@ -52,7 +52,8 @@ Written in Rust, MIT. It is a research project at its first release
   clock, not the result (under load too since 2026-12-04; before, the
   load at a run's start decided how much work its budget bought); the
   run measures the machine at its start and says how long the budget
-  will take there.
+  will take there. Where the tool sizes the outline, each attempt on the
+  compact size gets a third of the budget.
 - **Defaults a designer would expect.** Ground and supply nets without a
   class width are widened to twice their class's width where the track
   has room, and nets on a power path (a regulator's output, a switch
@@ -67,17 +68,23 @@ Written in Rust, MIT. It is a research project at its first release
   none.
 - **Differential pairs.** USB, Ethernet, HDMI, LVDS, CAN and other pairs
   are recognised by their nets' names or by a part's pins (a receptacle's
-  `D+` and `D-`) and coupled without a setting: the board is routed as
-  always, then the tool tries the pairs coupled and keeps that board only
-  where KiCad finds it no worse, so a pair that does not fit stays
-  single-ended and the board stays complete. The verdict says per pair
-  what happened (the coupled share, the skew, or why it stayed as it
-  was). Width and gap are the project's; the impedance is not controlled
-  ([docs/agents/routing.md](docs/agents/routing.md), `diff_pairs`).
+  `D+` and `D-`) and tried coupled without a setting: `route-kicad-board`
+  plans them with the board when it routes from nothing, and a route and a
+  layout try them once more after routing and keep that board only where
+  KiCad finds it no worse. A pair that does not couple is routed as two
+  single tracks; most pairs of the nightly's layouts are
+  ([Limits](#limits)). A coupled pair over its interface's skew gets a
+  meander on the shorter line where KiCad finds the board no worse for it.
+  The verdict says per pair what happened (the coupled share, the skew, or
+  why it stayed as it was). Width and gap are the project's; the impedance
+  is not controlled ([docs/agents/routing.md](docs/agents/routing.md),
+  `diff_pairs`).
 - **On request.** Pours, net classes, vias in pads, blind vias
   ([docs/agents/routing.md](docs/agents/routing.md)). Parts go on the
   back where `constraints.json` puts them, and by themselves where the
-  front is over-full (`front` entries keep them there:
+  front of a given outline is over-full, or where the layout on the
+  tool's own compact outline did not complete with every part on the
+  front (`front` entries keep them there:
   [docs/constraints.md](docs/constraints.md#allow-additional-parts-on-the-back)).
 - **Change requests.** `--reuse-routes <previous board>` continues a
   finished board after a change: the outline, the untouched parts and
@@ -89,8 +96,8 @@ Written in Rust, MIT. It is a research project at its first release
   price; `fab-kicad-board` writes Gerbers, drill files, placement, BOM,
   netlists, a STEP model and a manifest, and refuses while KiCad finds
   copper errors or unconnected items.
-- **Design review.** `review-kicad-board` lists the questionable design
-  choices it can tell from a board, a designer's or its own: a
+- **Design review.** `review-kicad-board` (29 rules) lists the questionable
+  design choices it can tell from a board, a designer's or its own: a
   decoupling capacitor far from its IC, a fast signal over a gap in its
   reference plane, USB-C CC pins on one resistor, a debug port that
   reaches nothing. Each finding says why and what to do, and can be
@@ -167,7 +174,6 @@ connection or a copper error.
 | [antmicro/hdmi-mipi-bridge](https://github.com/antmicro/hdmi-mipi-bridge): 4 layers, two 0.65 mm BGA-64 | 2026-11-29 | From the schematic to a released board with 0 unconnected and 0 DRC errors in 13 minutes, on defaults, first try. 2460 mm of track against the designer's 1545 mm; 28 % of the capacitors within 3 mm of a supply pin against 72 %; differential pairs routed as single nets. |
 | [machdyne/eis](https://github.com/machdyne/eis): 4 layers, BGA-121, RP2040, 12 differential pairs | 2026-11-30 | Defaults left 1 unconnected; the seed the verdict named completed it. 3570 mm of track against 2362 mm; capacitors a median 6.0 mm from their rail pin against 3.7 mm; with `diff_pairs` on, 40 % of the pair track runs beside its partner against the designer's 85 %. |
 
-
 The trial of 2026-12-09 (binary df859d9, seven boards of 49 to 359 parts
 on 2 to 6 layers, defaults throughout): **2 of 7 complete on the first
 run, 5 of 7 after following the tool's own advice** (three imports needed
@@ -182,6 +188,15 @@ imports and passes the place check on the designer's outline, rerun
 that completed the track length was 0.98 to 1.23 times the designer's
 and the vias 0.36 to 1.09 times.
 
+The trial of 2026-12-10 (binary 8ded3bf6, eight boards of 25 to 227 parts
+on 2 and 4 layers, defaults): from the schematic, on an outline the tool
+sized, **6 of 8 complete on the first run**, on 1.6 to 3.4 times the
+designer's area (before the tool tried a compact outline first, which it
+does since 2026-12-15); from the schematic on the designer's outline 3 of
+the 7 tried; from the designer's board with the constraints template 1 of
+8, and 2 of 8 after up to three rounds of the tool's advice. Two of the
+eight completed on no path. The trials have not been repeated since.
+
 What the trial agents named as working: the import (seconds, a clear
 list of what is missing), the place check as a quick answer, the one-line
 verdict with its exit code, KiCad as the judge, the fab gate's refusals
@@ -190,17 +205,17 @@ and releases, and the ready-to-run seed command.
 ## Limits
 
 Read this before you rely on a board. The counts are of the nightly of
-2026-12-10 (109 harvested boards, each placed from stacked parts and
+2026-12-22 (109 harvested boards, each placed from stacked parts and
 routed on defaults within 1500 s of work, judged by KiCad's DRC) unless
 another date is given. The tool is developed against these 109 boards:
 they are not held out, and outside boards do worse (the trials above).
 
 **What works.** Boards of up to about 200 parts on two or four layers
 with little fine pitch: 56 of the 62 boards of up to 200 footprints come
-out complete and clean. By layers: 45 of 58 two-layer boards, 26 of 39
-four-layer boards. Above that the rate falls: 13 of 33 boards of 201 to
-400 footprints, 6 of 14 above 400, 4 of 12 boards with six or eight
-layers, 3 of the 10 boards with more than 300 fine pads (pads 0.3 mm
+out complete and clean. By layers: 44 of 58 two-layer boards, 27 of 39
+four-layer boards. Above that the rate falls: 14 of 33 boards of 201 to
+400 footprints, 5 of 14 above 400, 4 of 12 boards with six or eight
+layers, 1 of the 10 boards with more than 300 fine pads (pads 0.3 mm
 wide or narrower). A complete board is one KiCad finds nothing wrong
 with; it is not a board a designer would sign off without review (see
 "Quality" below).
@@ -251,24 +266,32 @@ with; it is not a board a designer would sign off without review (see
   be told which part belongs to which board where the parts do not say
   ([docs/agents/panels.md](docs/agents/panels.md)). On the 18 boards of
   the nightly where the tool finds copies of a circuit or an outline in
-  several pieces, 7 come out complete (1 of the 9 with copies), and one
+  several pieces, 8 come out complete (2 of the 9 with copies), and one
   has no result at all (its two boards' parts cannot be told apart). The
   tool makes no panel: no tabs, no mouse bites, no V-cuts.
-- **High-speed and RF.** No impedance control, no return-path or
-  crosstalk check, no RF structures (antenna feeds, coplanar lines,
-  via fences). Length and skew constraints of the project's custom rules
-  get meanders and are reported per net (`lengths` in the verdict), but
-  no completed length-matched bus has been measured against a designer's
-  board. Treat such a board as unsupported.
+- **High-speed and RF.** No impedance control, no crosstalk check, no RF
+  structures (antenna feeds, coplanar lines, via fences). Of the return
+  path only the design review looks: it reports a net it takes for fast
+  by its name that runs over a gap in the plane beside it, where the
+  zones' fill is stored; the router does not avoid such gaps. Length and
+  skew constraints of the project's custom rules get meanders and are
+  reported per net (`lengths` in the verdict); without a rule only a
+  coupled differential pair is matched, and a bus (MIPI or HDMI lanes, SD,
+  RGMII) is reported in `length_groups`, not lengthened. No completed
+  length-matched bus has been measured against a designer's board. Treat
+  such a board as unsupported.
 - **Differential pairs** couple only where the placement lets them:
   between two parts whose pads of the pair lie side by side. On the
+  nightly's layouts most do not: of 395 recognised pairs on 61 boards 32
+  are coupled, 45 partly and 318 routed as two single tracks. A layout
+  tries the pairs only after its routes. On the
   tool's own placements a pair's series resistors often stand apart and
   the pair then stays single-ended (the verdict says so per pair);
   `"pair_rows": true` in the layout's placer config places them side by
   side, which took one keyboard from 0 to 2 of its 3 USB pairs coupled
   ([docs/experiments/pairs-default.md](docs/experiments/pairs-default.md)).
   The impedance is not controlled: width and gap are the project's, and
-  no stackup is read. Pairs whose names do not say the interface (an
+  no impedance is computed from the stackup. Pairs whose names do not say the interface (an
   FPGA bank's `Z0_P`/`Z0_N`) are not recognised.
 - **Rules the router does not keep.** Custom rules it does not model
   (creepage, rules on areas, conditions it cannot parse) are listed in
@@ -280,25 +303,33 @@ with; it is not a board a designer would sign off without review (see
 object):
 
 - **Decoupling** capacitors end farther from their supply pins than a
-  designer puts them (27 % of the supply pins with a capacitor within
-  3 mm against the designer's 82 % on one board of the trial of
-  2026-12-09; tens of millimetres on some boards of the nightly). The
-  verdict reports the distances; a `near` entry holds one capacitor at
-  one pin.
+  designer puts them (a capacitor within 3 mm of 24 % of the supply pins
+  against the designers' 32 %, the mean of 92 boards of the nightly; 27 %
+  against 82 % on one board of the trial of 2026-12-09). The placement
+  pulls each capacitor to a supply pin of some IC on its rail and does
+  not see to it that every IC gets one: of the 852 ICs the nightly's
+  verdicts list, 280 (on 57 boards) have no capacitor that ended nearest
+  to them, some because the schematic has fewer capacitors than ICs, and
+  41 have one more than 10 mm away. The verdict reports this per IC
+  (`decoupling_at_pins`); a `near` entry holds one capacitor at one pin.
 - **Power copper.** Since 2026-12-09 supply nets and nets on a power
   path are widened and a two-layer board gets ground pours; before, the
   trial of that day found a 24 V supply on 0.127 to 0.25 mm tracks where
   the designer has 2.75 to 4 mm. A designer's wide pours for a switch
-  node or a motor phase are not reproduced, and the widening has not
-  been judged on outside boards yet. Give power nets a net class with
-  the width they need.
-- **Parts on the back.** Where the front is over-full, surface-mount
-  parts go to the back by themselves (29 of 49 parts on one trial board
-  whose designer has 3 there). The verdict says so and prints the
+  node or a motor phase are not reproduced, and a track stays narrow
+  where it has no room: the review finds a power path with a stretch
+  under 0.19 mm on 54 of the nightly's 108 layouts (on 29 of the 109
+  designers' boards, measured 2026-12-16). The verdict and the release
+  name such nets. Give power nets a net class with the width they need.
+- **Parts on the back.** Where the front of a given outline is over-full,
+  surface-mount parts go to the back by themselves (29 of 49 parts on one
+  board of the trial of 2026-12-09 whose designer has 3 there). On an
+  outline the tool sizes they do so only after the compact layout with
+  every part on the front did not complete. The verdict says so and prints the
   `front` entries that undo it.
 - **Track length and vias** are near the designers' on the harvested
   boards (medians in the first bullet of [Results](#results)) and were
-  up to 1.6 times the designer's length on the outside boards of the
+  up to 1.8 times the designer's length on the outside boards of the
   trials.
 
 **What is not checked:** signal integrity, current capacity, thermal
@@ -333,7 +364,8 @@ The [snapshot release](https://github.com/floitsch/pcb-maker/releases/tag/snapsh
 holds `pcb-maker-linux-x86_64.tar.gz`, `pcb-maker-macos-aarch64.tar.gz`,
 `pcb-maker-windows-x86_64.zip`, `VERSION` and `SHA256SUMS`. Each archive has the binary, this README,
 `LICENSE`, `VERSION`, `docs/agents.md` with `docs/agents/`,
-`docs/constraints.md` and the agent skill. It is rebuilt on every push to
+`docs/constraints.md`, `docs/config-reference.md`, `docs/release-notes/`
+and the agent skill. It is rebuilt on every push to
 `main` that passes `scripts/check.sh --fast` and replaces the previous
 one; to pin a version, keep the archive and the commit in its `VERSION`.
 
@@ -407,16 +439,19 @@ pcb-maker place-kicad-board work main place work/layout.json      # the constrai
 pcb-maker layout-kicad-board work main out auto work/layout.json  # place, route, check
 ```
 
-The place check, then the layout (output of main 474b0f8, trimmed):
+The place check, then the layout (output of main ee92758e, 2026-12-22,
+trimmed; the layout used 60 s of work):
 
 ```
 verdict: complete (exit 0): complete: every part placed, every constraint kept
 
-final: routed 68/68 connections, 36 vias, 1853.9 mm of saved track, KiCad: 0 unconnected, 2 DRC findings of any severity (the verdict judges them)
+final: routed 68/68 connections, 37 vias, 1841.5 mm of saved track, KiCad: 0 unconnected, 2 DRC findings of any severity (the verdict judges them)
 constraints: 42 of 42 kept
-verdict: complete (exit 0): complete: 68/68 connections, KiCad finds no unconnected item and no error beyond the reference's at the same place
+review (personal): 3 findings (2 worth-a-look, 1 note); by group: emc 2, doc 1
+verdict: complete (exit 0): complete: 68/68 connections, KiCad finds no unconnected item on the PCB as stored and no error beyond the reference's at the same place
 next: schematic parity findings block --reuse-routes (net_conflict 6): a run that continues this board with --reuse-routes lays it out from ... (next_actions[0])
-next: supply nets without a class width were widened where their track had room: 2 at 0.5 mm (class 0.25 mm), 100 % of their 75 mm ... (next_actions[2])
+next: KiCad's current schematic netlist lists U1:31, U1:32, U1:33, U2:31, U2:32, U2:33 on single-pin unconnected nets ... (next_actions[1])
+next: supply nets without a class width were widened where their track had room: 1 at 0.5 mm (class 0.25 mm), 87 % of their 44 mm ... (next_actions[2])
 ```
 
 The finished project is `out/result/`; `out/verdict.json` has every
@@ -429,9 +464,9 @@ pcb-maker fab-kicad-board out/result main release --profile jlcpcb --input work
 ```
 
 ```
-drc: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic; ...
+drc: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic (2 of them errors by the project's severities, not blocking: footprint_type_mismatch 2); ...
 erc: 42 errors, 0 warnings (counted, not blocking)
-verdict: complete (exit 0): released: 24 files, main-gerbers.zip; KiCad's DRC: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic
+verdict: complete (exit 0): released: 24 files, main-gerbers.zip; KiCad's DRC: 0 errors, 0 unconnected items, 0 warnings, 82 cosmetic ...
 ```
 
 The same five commands for any schematic, with what each answers and what
