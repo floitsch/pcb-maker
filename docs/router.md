@@ -716,9 +716,8 @@ errors, `repair_connection_width` (`crates/pcb-kicad-route/src/necks.rs`, via
 `repair_necks`) has kicad-cli refill a copy, finds narrow passages on a
 4 µm raster and lays minimum-width tracks across them, kept while necks
 drop and nothing else gets worse; skipped past the deadline or without
-KiCad. `pcb-maker repair-kicad-necks` runs it alone. The router itself
-routes at the neck width within `neck_reach` (1.5 mm) of a net's narrow
-pads; `neck_width_mm` defaults to the project's minimum track width.
+KiCad. `pcb-maker repair-kicad-necks` runs it alone. The router's own
+necks at narrow pads are the next section's.
 In route mode its KiCad checks count as no work. Where a check counts as
 work (a layout: its final ladder and the board it keeps), the repair makes
 only the checks the work left pays for: inside the ladder its budget or
@@ -1806,6 +1805,7 @@ twice the width did (the expansion tier 569 to 744 unconnected,
   spokes' reach of a pad that joins another net's pour (the gap and the
   bridge width, the track's half width, its clearance and 0.1 mm: KiCad's
   fill keeps back from a wider track and starves the spoke), the necks
+  that found no room for the class's width ("Necks at narrow pads")
   and escape stubs (narrower than the class already) and length-tuned
   nets. So a supply necks down at its narrow pads and wherever other
   copper, a rule area or the board's edge leaves the wider track no room.
@@ -1862,6 +1862,39 @@ verdict stays `complete`. `fab-kicad-board` computes the same line from
 the board it releases (the project's rules and the board's parts give
 the nets, `board_power_widths_action`) and shows it as its first next
 action (`fab-manifest.json`'s `thin_power_paths`).
+
+## Necks at narrow pads
+
+The search has two widths per net: its class's, and the neck width
+(`neck_width_mm`, by default the project's minimum track width) within
+`neck_reach` (1.5 mm) of the centre of every pad of the net that is
+narrower than the class's track plus its clearance. The zone does not ask
+whether the class's track would fit there; it keeps the search's maps to
+two widths, and a net leaves a fine-pitch row where its class would not.
+
+So every track under its class's width is widened again on the emitted
+copper (`board_router/neck_widen.rs`, before the supplies; route mode's
+`write_attempt`, a layout's `write_kept_board`), for every net and board:
+
+- in pieces of 0.25 mm, each to the widest that keeps every clearance of
+  the final model check (`check_copper`), at most the class's width. A
+  finding says by how much the copper is too close; the piece gives that
+  up, two pieces half each. A width under the class's is written down to
+  0.01 mm, and neighbouring pieces within 0.05 mm of each other at one
+  width.
+- nothing is routed, so the width costs no connection.
+- **What holds a neck narrow besides clearances**: the pour model counted
+  the pours with the narrow track. A piece comes no closer to the thermal
+  spokes of another net's pad than the net's copper (its tracks and its
+  pads) already is, and leaves open a passage of another net's fill beside
+  it (twice the pour's clearance and its minimum width) that was open.
+  Copper the net joins within 3 mm bounds no passage: the fill between is
+  a pocket.
+- length-tuned nets and coupled pairs stay as routed.
+
+The log's `necks:` line counts the track under its class's width, what
+took the class's width and what was widened in part
+([experiments/neck-width.md](experiments/neck-width.md)).
 
 ## The router inside a layout
 

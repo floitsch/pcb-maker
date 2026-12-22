@@ -28,6 +28,9 @@ const STEP_MM: f64 = 0.05;
 /// How far beyond its clearance a widened piece stays from the thermal
 /// spokes of another net's pad in its pour (`guards.rs`, `supply_widen.rs`).
 const SPOKE_MARGIN_MM: f64 = 0.1;
+/// The way along a net's copper within which what lies between two of its
+/// places is a pocket: too small to hold a pad of the pour beside it.
+const POCKET_MM: f64 = 3.0;
 /// Rounds of the check before every piece of a finding goes back to the
 /// width it was routed at.
 const ROUNDS: usize = 12;
@@ -150,6 +153,7 @@ pub fn widen_necks(
                     segment.start[1] + (segment.end[1] - segment.start[1]) * share,
                 ]
             };
+            let joined = Joined::to(board, route, net, segment);
             for step in 0..count {
                 let (start, end) = (at(step), at(step + 1));
                 let mut piece = Piece {
@@ -161,7 +165,7 @@ pub fn widen_necks(
                     width: full,
                     length: length / count as f64,
                 };
-                let limit = pour_limit(board, routes, net, segment, [start, end], full);
+                let limit = pour_limit(board, routes, net, segment, &joined, [start, end], full);
                 piece.narrow(limit);
                 segments.push(core::Segment {
                     layer: segment.layer,
@@ -307,6 +311,81 @@ fn write_widths(pieces: &mut [Piece]) {
     }
 }
 
+/// The copper of a net that a segment of it is joined to on its layer
+/// within `POCKET_MM` of its ends. No fill flows through between the two:
+/// what lies there is a pocket that their joint closes.
+struct Joined {
+    /// Into the net's segments, the segment itself among them.
+    segments: BTreeSet<usize>,
+    /// The net's pads, into the board's obstacles.
+    obstacles: BTreeSet<usize>,
+    /// The ends reached.
+    points: Vec<core::Point>,
+}
+
+impl Joined {
+    fn to(
+        board: &core::Board,
+        route: &core::NetRoute,
+        net: usize,
+        segment: &core::Segment,
+    ) -> Self {
+        let mut joined = Self {
+            segments: BTreeSet::new(),
+            obstacles: BTreeSet::new(),
+            points: Vec::new(),
+        };
+        // The ends to go on from, with the way there: the nearest first.
+        let mut open: Vec<(f64, core::Point)> = vec![(0.0, segment.start), (0.0, segment.end)];
+        while let Some(next) = open
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(index, _)| index)
+        {
+            let (way, point) = open.swap_remove(next);
+            let known = |at: &core::Point| distance_squared(*at, point) < 1.0e-12;
+            if way > POCKET_MM || joined.points.iter().any(known) {
+                continue;
+            }
+            joined.points.push(point);
+            for terminal in &board.nets[net].terminals {
+                if terminal.layers & (1 << segment.layer) != 0
+                    && board.obstacles[terminal.pad].shape.contains(point)
+                {
+                    joined.obstacles.insert(terminal.pad);
+                }
+            }
+            for (index, track) in route.segments.iter().enumerate() {
+                if track.layer != segment.layer || !(known(&track.start) || known(&track.end)) {
+                    continue;
+                }
+                joined.segments.insert(index);
+                let along = way + distance_squared(track.start, track.end).sqrt();
+                let other = if known(&track.start) {
+                    track.end
+                } else {
+                    track.start
+                };
+                open.push((along, other));
+            }
+        }
+        joined
+    }
+}
+
+/// How far two pads lie apart, by their boxes (0 where they overlap):
+/// never more than the copper does.
+fn gap_between(a: &core::Shape, b: &core::Shape) -> f64 {
+    let (a, b) = (a.aabb(), b.aabb());
+    let axis = |axis: usize| {
+        (a.minimum[axis] - b.maximum[axis])
+            .max(b.minimum[axis] - a.maximum[axis])
+            .max(0.0)
+    };
+    axis(0).hypot(axis(1))
+}
+
 /// The widest a piece of `net` from `start` to `end`, routed as part of
 /// `segment`, may be for the pours of other nets, at most `full`
 /// (`widen_necks`).
@@ -315,6 +394,7 @@ fn pour_limit(
     routes: &[core::NetRoute],
     net: usize,
     segment: &core::Segment,
+    joined: &Joined,
     [start, end]: [core::Point; 2],
     full: f64,
 ) -> f64 {
@@ -348,6 +428,8 @@ fn pour_limit(
                 if distance - full / 2.0 >= reach {
                     continue;
                 }
+                // The net's copper nearest the pad: its tracks, and its
+                // pads, which take the fill beside them whatever the track.
                 let routed = routes[net]
                     .segments
                     .iter()
@@ -355,6 +437,13 @@ fn pour_limit(
                     .map(|routed| {
                         pad.distance_to_segment(routed.start, routed.end) - routed.width / 2.0
                     })
+                    .chain(
+                        board.nets[net]
+                            .terminals
+                            .iter()
+                            .filter(|own| own.layers & (1 << layer) != 0)
+                            .map(|own| gap_between(&board.obstacles[own.pad].shape, pad)),
+                    )
                     .fold(f64::INFINITY, f64::min);
                 leave(&mut limit, distance, reach.min(routed));
             }
@@ -376,6 +465,7 @@ fn pour_limit(
             if obstacle.layers & (1 << layer) != 0
                 && obstacle.net != Some(plane.net)
                 && obstacle.shape.aabb().intersects(near)
+                && !joined.obstacles.contains(&index)
                 && board.fill_passes.binary_search(&index).is_err()
             {
                 beside(&mut limit, obstacle.shape.distance_to_segment(start, end));
@@ -385,7 +475,10 @@ fn pour_limit(
             if other == plane.net as usize {
                 continue;
             }
-            for track in route.segments.iter().filter(|track| track.layer == layer) {
+            for (index, track) in route.segments.iter().enumerate() {
+                if track.layer != layer || other == net && joined.segments.contains(&index) {
+                    continue;
+                }
                 let box_of = core::geometry::Aabb {
                     minimum: [
                         track.start[0].min(track.end[0]),
@@ -407,7 +500,12 @@ fn pour_limit(
                 }
             }
             for via in &route.vias {
-                if via.mask(board.layer_count) & (1 << layer) != 0 {
+                let own = other == net
+                    && joined
+                        .points
+                        .iter()
+                        .any(|point| distance_squared(*point, via.at) < 1.0e-12);
+                if via.mask(board.layer_count) & (1 << layer) != 0 && !own {
                     let distance = core::geometry::point_segment_distance(via.at, start, end);
                     beside(&mut limit, distance - via.diameter / 2.0);
                 }
@@ -545,5 +643,10 @@ mod tests {
         let (segments, _) = necks([5.0, 5.0], [15.0, 5.0], &format!("{pour}{ground}"));
         assert_eq!(at_x(&segments, 10.0), 0.127, "{segments:?}");
         assert_eq!(at_x(&segments, 7.0), 0.5);
+        // The same pad beside the net's own: on its pad the neck is as wide
+        // as the pad, whose copper keeps the fill off already.
+        let ground = r#"(footprint "c" (at 5 5.85) (pad "1" smd rect (at 0 0) (size 0.4 0.4) (layers "F.Cu") (net "GND")))"#;
+        let (segments, _) = necks([5.0, 5.0], [15.0, 5.0], &format!("{pour}{ground}"));
+        assert!((segments[0].width - 0.4).abs() < 0.011, "{segments:?}");
     }
 }
