@@ -452,14 +452,28 @@ fn pour_limit(
         if !plane.connect || !core::geometry::point_in_polygon(middle, &plane.polygon) {
             continue;
         }
+        // A point just off the piece's middle to each side.
+        let along = distance_squared(segment.start, segment.end)
+            .sqrt()
+            .max(1.0e-9);
+        let off = [
+            (segment.end[1] - segment.start[1]) / along * 1.0e-3,
+            (segment.start[0] - segment.end[0]) / along * 1.0e-3,
+        ];
+        let sides = [
+            [middle[0] + off[0], middle[1] + off[1]],
+            [middle[0] - off[0], middle[1] - off[1]],
+        ];
         let pour = &board.classes[plane.class];
         let passage = 2.0 * pour.clearance + pour.trace_width;
         let near = bounds.inflated(passage + full / 2.0);
-        // A passage the fill had beside the routed track stays open.
-        let beside = |limit: &mut f64, distance: f64| {
-            if distance - segment.width / 2.0 >= passage {
-                leave(limit, distance, passage);
-            }
+        // The copper nearest to the piece on each side of it: a passage the
+        // fill had between the two stays open. Where that copper is too
+        // close for one, what lies behind it bounds none either.
+        let mut nearest = [f64::INFINITY; 2];
+        let mut beside = |distance: f64, to: &dyn Fn(core::Point) -> f64| {
+            let side = usize::from(to(sides[0]) > to(sides[1]));
+            nearest[side] = nearest[side].min(distance);
         };
         for (index, obstacle) in board.obstacles.iter().enumerate() {
             if obstacle.layers & (1 << layer) != 0
@@ -468,7 +482,9 @@ fn pour_limit(
                 && !joined.obstacles.contains(&index)
                 && board.fill_passes.binary_search(&index).is_err()
             {
-                beside(&mut limit, obstacle.shape.distance_to_segment(start, end));
+                beside(obstacle.shape.distance_to_segment(start, end), &|point| {
+                    obstacle.shape.distance_to_point(point)
+                });
             }
         }
         for (other, route) in routes.iter().enumerate() {
@@ -496,7 +512,9 @@ fn pour_limit(
                         track.start,
                         track.end,
                     );
-                    beside(&mut limit, distance - track.width / 2.0);
+                    beside(distance - track.width / 2.0, &|point| {
+                        core::geometry::point_segment_distance(point, track.start, track.end)
+                    });
                 }
             }
             for via in &route.vias {
@@ -507,15 +525,22 @@ fn pour_limit(
                         .any(|point| distance_squared(*point, via.at) < 1.0e-12);
                 if via.mask(board.layer_count) & (1 << layer) != 0 && !own {
                     let distance = core::geometry::point_segment_distance(via.at, start, end);
-                    beside(&mut limit, distance - via.diameter / 2.0);
+                    beside(distance - via.diameter / 2.0, &|point| {
+                        core::geometry::distance(point, via.at)
+                    });
                 }
             }
         }
         for (a, b) in core::geometry::polygon_edges(&board.outline) {
             beside(
-                &mut limit,
                 core::geometry::segment_segment_distance(start, end, a, b),
+                &|point| core::geometry::point_segment_distance(point, a, b),
             );
+        }
+        for distance in nearest {
+            if distance - segment.width / 2.0 >= passage && distance.is_finite() {
+                leave(&mut limit, distance, passage);
+            }
         }
     }
     limit
@@ -634,6 +659,11 @@ mod tests {
         let beside = at_x(&segments, 10.0);
         assert!((0.25..=0.31).contains(&beside), "{segments:?}");
         assert_eq!(at_x(&segments, 7.0), 0.5);
+        // A pad of another signal in between closes the passage already:
+        // what lies behind it holds nothing open.
+        let between = r#"(footprint "e" (at 10 5.55) (pad "1" smd rect (at 0 0) (size 0.8 0.1) (layers "F.Cu") (net "SIG2")))"#;
+        let (segments, _) = necks([5.0, 5.0], [15.0, 5.0], &format!("{pour}{signal}{between}"));
+        assert_eq!(at_x(&segments, 10.0), 0.5, "{segments:?}");
         // Without the pour it is a neck for no reason.
         let (segments, _) = necks([5.0, 5.0], [15.0, 5.0], signal);
         assert_eq!(at_x(&segments, 10.0), 0.5);
