@@ -1138,13 +1138,21 @@ recognised pairs are tried on it:
    recognised pairs as negotiated links (`pair_filter`) and checked by
    KiCad; one that leaves a coupled pair's lengths too far apart is
    routed once more without those pairs, where the work is left. That
-   route's ladder ends early (`Ladder::pair_gate`, from the routed
-   board's KiCad report in `pair_target`): at the first attempt KiCad
-   finds no worse than the routed board (the judgement asks no more of
-   it; an ordinary ladder goes on while KiCad reports any error).
+   route plans the pairs as route mode does ("Pairs first": a link in
+   trouble goes in the route), and on a board whose ladder probes its rungs
+   the pairs race the leading rung (`first_or_race`): where they lose, the
+   ladder ends at its probes (`Ladder::pairs_lost`), since the board
+   without the pairs is the routed board itself. Else its ladder ends early
+   (`Ladder::pair_gate`, from the routed board's KiCad report in
+   `pair_target`): at the first attempt KiCad finds no worse than the
+   routed board (the judgement asks no more of it; an ordinary ladder goes
+   on while KiCad reports any error). Length patterns that tune tracks of
+   the routed board keep it from being routed again; the patterns of a
+   source whose tracks were taken off do not (`tuned`).
    (Ending it after its first attempts where they left more unconnected
    than the routed board has, or coupled nothing new, was tried and
-   removed: a seed round wins such boards back.) Where the board routed again is not kept,
+   removed twice: a later attempt wins such boards back, Quanta75's stamp
+   board with six coupled pairs.) Where the board routed again is not kept,
    **the commit**: the pairs the probe coupled lose their copper and are
    routed coupled between the other tracks, the others keeping the
    copper they had; KiCad checks it. A commit that is not kept is tried
@@ -1159,8 +1167,12 @@ recognised pairs are tried on it:
    by the copper: a pair's coupled route must run at least 25 points more
    of each net's track beside the other than the board had (`GAIN`; the
    share is measured on the same layer, within 20 degrees of parallel, the
-   copper at most max(0.3 mm, 1.5 widths) apart), with the two track
-   lengths no further apart than before or than 3.8 mm; the board routed again must also not lose
+   copper at most max(0.3 mm, 1.5 widths) apart), with the two
+   lengths no further apart than before or than 3.8 mm. The lengths are the nets' ways from part to part where the tracks of both
+   boards can be followed (`path_skew.rs`: the branch to a USB-C
+   receptacle's second row is no skew;
+   docs/experiments/pair-pass-layout.md), else their whole track. The
+   board routed again must also not lose
    side-by-side share over all recognised pairs. Else the board stays as
    routed: a board that completes without pairs completes with the default.
 

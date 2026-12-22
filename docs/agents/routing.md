@@ -375,7 +375,12 @@ Entry point and cookbook: [../agents.md](../agents.md).
     constraints.json) and near one end. The board is routed a second
     time with the pairs only where that can gain (no unconnected item on
     it, and a pair whose coupled run does not fail at its own pads); else
-    the line says why not.
+    the line says why not. On a large multilayer board that second route
+    races the pairs too and ends at its probes where they lose (`was not
+    kept (the leading rung's probe with the pairs left 9 nets unfinished,
+    without them 2)`). Its lengths are compared from part to part, so a
+    USB-C receptacle's second row does not count as skew there, while
+    `track_skew_mm` is of the whole tracks and counts it.
     **Width and gap** are the project's: a custom rule's, else the net
     class's differential pair width and gap, else the net's track width
     and clearance. The impedance is not controlled (`diff_pairs.impedance`
