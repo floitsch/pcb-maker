@@ -79,13 +79,13 @@ fn within_wider(piece: &Piece, all: &[Piece]) -> bool {
 /// the router's finding from the parts (`rules.supply_widths`); a net in
 /// a class of the project with a width of its own is the project's.
 fn thin_tracks(directory: &Path, board_id: &str, pcb: &Expr) -> Vec<KiCadReviewExtra> {
-    let Some(supplies) = crate::resolve_project_rules(
+    let Some((supplies, floors)) = crate::resolve_project_rules(
         &directory.join(format!("{board_id}.kicad_pro")),
         &directory.join(format!("{board_id}.kicad_pcb")),
     )
     .ok()
     .and_then(|config| config.project_rules)
-    .map(|rules| rules.supply_widths) else {
+    .map(|rules| (rules.supply_widths, rules.class_width_floors)) else {
         return Vec::new();
     };
     let names = crate::NetNames::of(pcb);
@@ -138,7 +138,13 @@ fn thin_tracks(directory: &Path, board_id: &str, pcb: &Expr) -> Vec<KiCadReviewE
             continue;
         };
         let amps = amps_at_10_k(narrow);
-        if amps >= LEAST_AMPS {
+        // A width the net's class was given as its minimum is what was
+        // asked for (`net_classes[].min_track_width_mm`).
+        if amps >= LEAST_AMPS
+            || floors
+                .get(&supply.net)
+                .is_some_and(|floor| narrow >= floor - 1.0e-6)
+        {
             continue;
         }
         let longest = open[..=last]

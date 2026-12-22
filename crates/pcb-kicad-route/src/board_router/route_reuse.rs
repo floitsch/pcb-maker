@@ -1362,7 +1362,7 @@ fn check_route_geometry(
         form_f64(item, field, 1).is_ok_and(|actual| (actual - required).abs() <= 0.000001)
     };
     let mut legacy_segments = 0;
-    let floor = config.width_floor();
+    let floor = config.net_width_floor(net);
     // A supply's track may have its supply width (`supply_widen`).
     let supply_widths = config
         .project_rules
@@ -2417,6 +2417,7 @@ mod tests {
             name: "Wide".into(),
             nets: vec!["Signal".into()],
             track_width_mm: Some(0.2),
+            min_track_width_mm: None,
             clearance_mm: None,
             via_diameter_mm: None,
             via_drill_mm: None,
@@ -2586,6 +2587,7 @@ mod tests {
             name: "PowerClass".into(),
             nets: vec!["Power".into()],
             track_width_mm: Some(0.09),
+            min_track_width_mm: None,
             clearance_mm: None,
             via_diameter_mm: None,
             via_drill_mm: None,
@@ -2707,6 +2709,7 @@ mod tests {
                 name: "Power".into(),
                 nets: vec!["New".into()],
                 track_width_mm: Some(0.75),
+                min_track_width_mm: None,
                 clearance_mm: None,
                 via_diameter_mm: None,
                 via_drill_mm: None,

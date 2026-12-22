@@ -1251,6 +1251,18 @@ impl KiCadBoardRouterConfig {
             .unwrap_or(0.0)
     }
 
+    /// The narrowest track `net` may have (0: none of its own):
+    /// `width_floor`, a custom `track_width` minimum of the project that
+    /// matches it, its class's `min_track_width_mm`.
+    pub fn net_width_floor(&self, net: &str) -> f64 {
+        self.net_rules
+            .as_deref()
+            .and_then(|rules| rules.width_floor.get(net))
+            .copied()
+            .unwrap_or(0.0)
+            .max(self.width_floor())
+    }
+
     /// Raises every track width of the configuration to `width_floor`:
     /// the classes, the narrow-signal width and the neck width.
     pub fn apply_width_floor(&mut self) {

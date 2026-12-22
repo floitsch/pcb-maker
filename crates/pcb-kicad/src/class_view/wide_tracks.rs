@@ -169,6 +169,10 @@ pub struct KiCadSupplyTrackWidths {
     /// whatever its name.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub power_path: bool,
+    /// Its net class's `min_track_width_mm`, where the router config gives
+    /// one: track no narrower than that is not named as thin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_track_width_mm: Option<f64>,
     /// The longest run of connected track at its class's width or
     /// narrower, and the narrowest track in that run.
     pub narrow_run_mm: f64,
@@ -357,6 +361,7 @@ pub(crate) fn supply_track_widths(
                 necked_mm: 0.0,
                 least_mm: least(supply),
                 power_path: supply.power_path(),
+                min_track_width_mm: None,
                 narrow_run_mm: 0.0,
                 narrow_run_width_mm: None,
                 narrow_run_at: None,
@@ -462,6 +467,17 @@ pub(crate) fn supply_track_widths(
         .collect()
 }
 
+/// Gives `widths` their net classes' `min_track_width_mm`
+/// (`class_width_floors` of the project's report).
+pub(crate) fn set_track_width_floors(
+    widths: &mut [KiCadSupplyTrackWidths],
+    rules: &KiCadProjectRulesReport,
+) {
+    for width in widths {
+        width.min_track_width_mm = rules.class_width_floors.get(&width.net).copied();
+    }
+}
+
 /// Track under its least supply width this long on a net on a power path
 /// is named in the verdict (`power_widths_action`): more than a pad's
 /// entry.
@@ -480,6 +496,13 @@ pub(crate) fn power_widths_action(widths: &[KiCadSupplyTrackWidths]) -> Option<S
     let mut narrow: Vec<&KiCadSupplyTrackWidths> = widths
         .iter()
         .filter(|width| width.power_path && width.necked_mm >= THIN_MM)
+        // Track no narrower than the minimum its class was given is what
+        // was asked for.
+        .filter(|width| {
+            width.min_track_width_mm.is_none_or(|floor| {
+                width.narrow_run_width_mm.unwrap_or(width.class_width_mm) < floor - 1.0e-6
+            })
+        })
         .collect();
     if narrow.is_empty() {
         return None;
@@ -554,11 +577,12 @@ pub(crate) fn board_power_widths_action(
     board: &Path,
     pcb: &Expr,
 ) -> Option<String> {
-    let supplies = crate::resolve_project_rules(project, board)
+    let rules = crate::resolve_project_rules(project, board)
         .ok()?
-        .project_rules?
-        .supply_widths;
-    power_widths_action(&supply_track_widths(&supplies, pcb))
+        .project_rules?;
+    let mut widths = supply_track_widths(&rules.supply_widths, pcb);
+    set_track_width_floors(&mut widths, &rules);
+    power_widths_action(&widths)
 }
 
 /// How the verdict's line on the widened supplies starts.
@@ -684,6 +708,7 @@ mod tests {
         assert_eq!(
             widths,
             vec![KiCadSupplyTrackWidths {
+                min_track_width_mm: None,
                 net: "bat_+".into(),
                 width_mm: 1.0,
                 class_width_mm: 0.5,

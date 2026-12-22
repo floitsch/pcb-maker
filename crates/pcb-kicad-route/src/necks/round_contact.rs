@@ -68,6 +68,7 @@ fn candidate(
     row: &Value,
     minimum: f64,
     layers: &LayerTable,
+    config: &KiCadBoardRouterConfig,
 ) -> Option<(RoundContactBridge, Expr)> {
     let (layer, measured_mm) = measurement(row, minimum)?;
     let mask = 1 << layers.index(layer)?;
@@ -95,6 +96,11 @@ fn candidate(
     }
     let codes = net_codes(pcb);
     let net = item_net(via, &codes).filter(|net| !net.is_empty())?;
+    // The bridge's width is the contact's: none for a net whose tracks
+    // must be wider.
+    if config.net_width_floor(NetNames::of(pcb).normalize(net)) > width + 1.0e-9 {
+        return None;
+    }
     let tracks: Vec<_> = pcb
         .children()
         .iter()
@@ -342,8 +348,9 @@ pub(super) fn repair(
     board_id: &str,
     native: &Value,
     max_checks: Option<usize>,
-    deadline: Option<Instant>,
+    config: &KiCadBoardRouterConfig,
 ) -> Result<Option<NeckRepair>, String> {
+    let deadline = config.deadline;
     let minimum = minimum_connection(directory, board_id);
     if !(0.0 < minimum && minimum <= 0.25)
         || !directory.join(format!("{board_id}.kicad_sch")).is_file()
@@ -362,7 +369,7 @@ pub(super) fn repair(
         .as_array()
         .into_iter()
         .flatten()
-        .find_map(|row| candidate(&pcb, row, minimum, &layers))
+        .find_map(|row| candidate(&pcb, row, minimum, &layers, config))
     else {
         return Ok(None);
     };
@@ -521,7 +528,14 @@ mod tests {
         let pcb = parse(source).unwrap();
         note_net_names(&pcb);
         let layers = LayerTable::from_pcb(&pcb).unwrap();
-        candidate(&pcb, &warning(other), 0.1, &layers).map(|(bridge, _)| bridge)
+        candidate(
+            &pcb,
+            &warning(other),
+            0.1,
+            &layers,
+            &KiCadBoardRouterConfig::default(),
+        )
+        .map(|(bridge, _)| bridge)
     }
 
     #[test]

@@ -270,7 +270,10 @@ fn plan(
             if class.layers != 0 && class.layers & layer == 0 {
                 return None;
             }
-            let width = board.neck_width.min(class.trace_width);
+            let width = board
+                .neck_width
+                .max(rules.net_width_floor(&board.nets[index].name))
+                .min(class.trace_width);
             if width <= 0.0 || !width.is_finite() {
                 return None;
             }
@@ -287,6 +290,20 @@ fn plan(
                     .unwrap_or(0.1);
                 outward(&row, start, pitch)?
             };
+            // At a minimum width of the net's own the pad may be closed for
+            // good (KiCad judges the board's neck width in the trial).
+            if width > board.neck_width.min(class.trace_width) + 1.0e-9 {
+                let mut routes = vec![pcb_router::NetRoute::default(); board.nets.len()];
+                routes[index].segments.push(pcb_router::Segment {
+                    layer: layer.trailing_zeros() as usize,
+                    start,
+                    end,
+                    width,
+                });
+                if !board_router::check_copper(board, &routes, &rules).is_empty() {
+                    return None;
+                }
+            }
             let layer = if layer == 1 { "F.Cu" } else { "B.Cu" };
             Some(TerminalLaunch {
                 pad: pad.label.clone(),

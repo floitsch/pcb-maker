@@ -33,10 +33,10 @@ The environment variables are indexed in the hand-over
 | [Router settings: tuning.topological](#router-settings-tuningtopological) | 8 | 8 | 0 | 8 | 1 |
 | [Router settings: tuning.pin_swap](#router-settings-tuningpin_swap) | 5 | 5 | 0 | 5 | 1 |
 | [Router settings: add_pours entries](#router-settings-add_pours-entries) | 7 | 7 | 0 | 7 | 6 |
-| [Router settings: net_classes entries](#router-settings-net_classes-entries) | 6 | 6 | 0 | 6 | 1 |
+| [Router settings: net_classes entries](#router-settings-net_classes-entries) | 7 | 7 | 0 | 7 | 2 |
 | [Router settings: connection rules](#router-settings-connection-rules) | 4 | 4 | 0 | 4 | 0 |
 | [Router report: rules](#router-report-rules) | 7 | - | 0 | 7 | - |
-| [Router report: rules from the project](#router-report-rules-from-the-project) | 22 | - | 10 | 22 | - |
+| [Router report: rules from the project](#router-report-rules-from-the-project) | 23 | - | 11 | 23 | - |
 | [Router report: custom_rules entries](#router-report-custom_rules-entries) | 4 | - | 0 | 3 | - |
 | [Router core](#router-core) | 75 | - | 0 | 75 | - |
 | [Placer settings](#placer-settings) | 42 | 29 | 13 | 42 | 24 |
@@ -248,6 +248,7 @@ One entry of `net_classes`. Source: `KiCadNetClassRequest` in [crates/pcb-kicad-
 | `net_classes[].name` | `String` | required | - | The class's name in the `.kicad_pro` (not empty, not `Default`). |
 | `net_classes[].nets` | `Vec<String>` | required | router.md | Net names or KiCad wildcard patterns (`*`, `?`), with or without the sheet path's leading `/`, as KiCad shows the names or as the board spells them (a quote or a backslash escaped: `A\"B`). |
 | `net_classes[].track_width_mm` | `Option<f64>` | optional | - | Track width of the class's nets (unset: what each net had). |
+| `net_classes[].min_track_width_mm` | `Option<f64>` | optional | router.md | The narrowest track the class's nets may have anywhere, their neck-downs at narrow pads too: a rule, not a preference. A pad no track of this width reaches stays open, and the verdict's reason names it. At most the class's track width (exit 2 otherwise); written as a custom rule into the result's `.kicad_dru`, so KiCad's DRC holds it too (unset: the board's `neck_width_mm`). |
 | `net_classes[].clearance_mm` | `Option<f64>` | optional | - | Clearance of the class's nets (unset: what each net had). |
 | `net_classes[].via_diameter_mm` | `Option<f64>` | optional | - | Via diameter of the class's nets (unset: what each net had). |
 | `net_classes[].via_drill_mm` | `Option<f64>` | optional | - | Via drill of the class's nets (unset: what each net had). |
@@ -304,6 +305,7 @@ The fields `project` flattens into `rules`; each is left out when empty. Source:
 | `rules.track_disallowed_layers` | `BTreeMap<String, Vec<String>>` | Per net a custom `disallow track` rule keeps off copper layers: those layers. |
 | `rules.layer_geometry_rules` | `Vec<KiCadLayerGeometryRule>` | The custom rules' track geometry on some copper layers only (a `track_width`, `diff_pair_gap` or `diff_pair_width` constraint whose layer clause or condition names a strict subset of the board's copper layers): a designer's controlled impedance. |
 | `rules.track_width_max` | `BTreeMap<String, f64>` | Per net (as the router names it) a custom `track_width` rule gives a maximum: the smallest over its layers. |
+| `rules.class_width_floors` | `BTreeMap<String, f64>` | Per net (as the router names it) in a net class with a `min_track_width_mm` (the router config's `net_classes`, or the rule an earlier run wrote for it): that width. |
 | `rules.supply_widths` | `Vec<crate::supply_widths::KiCadSupplyWidth>` | The ground and supply nets no class of the project gives a width, each with the width its routed track is widened to where it has the room (`supply_widths::supply_widths`, docs/router.md "Supply widths"). A router file's `net_classes` entry with a width takes its net off the list; a file with `connection_rules` or `default_rules` of its own has none. |
 
 ## Router report: custom_rules entries

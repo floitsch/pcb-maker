@@ -3062,6 +3062,58 @@ mod narrow_step_tests {
     }
 
     #[test]
+    fn a_class_minimum_width_is_kept_or_the_pad_stays_open() {
+        // VCC's 0.25 mm pad between two others at a pitch of 0.5 mm: their
+        // copper is 0.375 mm from its centre, so 0.55 mm of track fits
+        // under a clearance of 0.1.
+        let pcb = parse(
+            r#"(kicad_pcb
+              (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+              (gr_rect (start 0 0) (end 12 8) (layer "Edge.Cuts"))
+              (footprint "a" (at 3 4)
+                (pad "1" smd rect (at -0.5 0) (size 0.25 0.8) (layers "F.Cu") (net "A"))
+                (pad "2" smd rect (at 0 0) (size 0.25 0.8) (layers "F.Cu") (net "VCC"))
+                (pad "3" smd rect (at 0.5 0) (size 0.25 0.8) (layers "F.Cu") (net "B")))
+              (footprint "b" (at 9 4)
+                (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu") (net "VCC"))))"#,
+        )
+        .unwrap();
+        let route = |floor: Option<f64>| {
+            let config = KiCadBoardRouterConfig {
+                default_rules: Some(rules(0.2, 0.1)),
+                neck_width_mm: Some(0.1),
+                net_classes: vec![crate::KiCadNetClassRequest {
+                    name: "Power".into(),
+                    nets: vec!["VCC".into()],
+                    track_width_mm: Some(0.8),
+                    min_track_width_mm: floor,
+                    clearance_mm: None,
+                    via_diameter_mm: None,
+                    via_drill_mm: None,
+                }],
+                ..KiCadBoardRouterConfig::default()
+            };
+            let config = crate::net_classes::with_net_classes(&config, &pcb).unwrap();
+            let board = lower(&pcb, &config, false).unwrap().board;
+            let result = core::route(&board, &core_config(&config));
+            let net = board.nets.iter().position(|net| net.name == "VCC").unwrap();
+            let least = result.routes[net]
+                .segments
+                .iter()
+                .map(|segment| segment.width)
+                .fold(f64::INFINITY, f64::min);
+            (matches!(result.status[net], core::NetStatus::Routed), least)
+        };
+        let (routed, least) = route(None);
+        assert!(routed && (0.1..=0.55).contains(&least), "{least}");
+        let (routed, least) = route(Some(0.4));
+        assert!(routed && least >= 0.4 - 1.0e-9, "{least}");
+        // 0.6 mm lacks 0.025 mm on each side.
+        let (routed, least) = route(Some(0.6));
+        assert!(!routed && least >= 0.6 - 1.0e-9, "{least}");
+    }
+
+    #[test]
     fn the_step_config_narrows_signals_and_relaxes_clearance_once() {
         let mut config = KiCadBoardRouterConfig {
             default_rules: Some(rules(0.2, 0.2)),

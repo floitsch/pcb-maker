@@ -141,6 +141,7 @@ too) lists every key with its default. Three tiers:
 | The default without `diff_pairs`: `route-kicad-board` plans the pairs the tool recognises with the board where it is routed from nothing (the board is routed without them where that route's first attempt leaves an unconnected item; on a large multilayer board an opening probe decides), and a route and a layout try them once more after the route and keep that board where it is no worse; `"diff_pairs": false` leaves them as routed | stable (new on 2026-12-15) |
 | `"diff_pairs": true` (every pair by KiCad's name rule negotiated in the route itself, the board not compared with one without pairs) | experimental in what it does; the key stays |
 | Every other key that [layout.md](layout.md), [routing.md](routing.md) or another file under `docs/agents/` names (for example `length_matching`, `blind_vias`, `bga_fanout`, `pin_lines`, `diff_pair_give_up`, `pad_exits`, `pin_swaps`, `swappable`, `moves`, `polish_seconds`, `wall_guard`) | experimental |
+| `net_classes[].min_track_width_mm` (new on 2026-12-22) | experimental |
 | Every key under `tuning`, and every key the files under `docs/agents/` do not name | internal |
 
 Defaults are not part of the contract: a default changes when a

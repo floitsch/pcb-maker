@@ -241,8 +241,18 @@ fn pair_of_nets(
     );
     let rule = config.diff_pair_rules.get(&p.name);
     let (max_skew, length) = rule.map_or((None, None), |rule| (rule.max_skew, rule.length));
-    let (width, gap, layers, source) =
+    let (width, gap, layers, mut source) =
         pair_geometry(board, config, &p.name, class_p.trace_width, clearance);
+    // Neither net's tracks are narrower than its own minimum.
+    let floor = config
+        .net_width_floor(&p.name)
+        .max(config.net_width_floor(&n.name));
+    let width = if width < floor - 1.0e-9 {
+        source.push_str(", raised to the nets' minimum track width");
+        floor
+    } else {
+        width
+    };
     let uncoupled_limit = rule.and_then(|rule| rule.max_uncoupled);
     let (points, kinds, links) = pair_points(board, parts, [positive, negative], uncoupled_limit);
     Some(Pair {

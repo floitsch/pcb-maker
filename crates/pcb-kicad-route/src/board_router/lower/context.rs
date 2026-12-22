@@ -307,7 +307,7 @@ impl Builder {
         let class = core::RuleClass {
             trace_width: narrow
                 .unwrap_or(rules.trace_width_mm)
-                .max(config.width_floor()),
+                .max(config.net_width_floor(name)),
             clearance: rules.clearance_mm,
             via_diameter: rules.via_size_mm,
             via_drill: rules.via_drill_mm,
