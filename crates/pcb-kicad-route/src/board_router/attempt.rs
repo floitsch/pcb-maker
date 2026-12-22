@@ -609,8 +609,12 @@ pub(super) fn write_attempt(
         .map(|length| length.net.as_str())
         .chain(coupled.iter().map(String::as_str))
         .collect();
-    // The supplies without a width of their own, widened where the wider
-    // track keeps every clearance.
+    // The necks as wide as their place leaves them, then the supplies
+    // without a width of their own, widened where the wider track keeps
+    // every clearance.
+    let widening = std::time::Instant::now();
+    neck_widen::widen_necks(board, &mut result.routes, config, &tuned)
+        .log(widening.elapsed().as_secs_f64());
     let widening = std::time::Instant::now();
     supply_widen::widen_supplies(board, &mut result.routes, config, &tuned)
         .log(widening.elapsed().as_secs_f64());

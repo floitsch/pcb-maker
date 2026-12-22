@@ -107,16 +107,24 @@ pub(super) fn write_kept_board(
         layer_names,
         &coupled,
     );
-    // The supplies without a width of their own, widened on the copper
-    // written as route mode widens an attempt's (`widen_supplies`); the
-    // layout's own routes stay as routed.
-    let widening = std::time::Instant::now();
+    // The necks (`widen_necks`) and the supplies without a width of their
+    // own, widened on the copper written as route mode widens an attempt's
+    // (`widen_supplies`); the layout's own routes stay as routed.
     let mut written_result = result.clone();
     let tuned: BTreeSet<&str> = lengths
         .iter()
         .map(|length| length.net.as_str())
         .chain(coupled.iter().map(String::as_str))
         .collect();
+    let widening = std::time::Instant::now();
+    crate::board_router::widen_necks(
+        &kept.board,
+        &mut written_result.routes,
+        router_config,
+        &tuned,
+    )
+    .log(widening.elapsed().as_secs_f64());
+    let widening = std::time::Instant::now();
     crate::board_router::widen_supplies(
         &kept.board,
         &mut written_result.routes,
