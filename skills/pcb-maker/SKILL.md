@@ -37,9 +37,9 @@ separate steps below.
    an RF module's antenna at an edge where its footprint draws the keepout, and for a bank of parts
    on two nets (bulk capacitors) the `row` to paste in a comment; read its comments).
 3. Say what the user wants in `<project-dir>/constraints.json` (below).
-4. Check the constraints: the layout's placement alone (its budget, seeds and
-   router rules, at the reference's work rates: the layout's placement at the same
-   rates; a no where parts cannot fit in seconds):
+4. Check the constraints with a placement of its own, without routing, so far cheaper than a
+   layout (a no where parts cannot fit in seconds). It places with the layout config's placement
+   budget, seeds and router rules; the layout places again and can end on another placement:
    `pcb-maker place-kicad-board <project-dir> <id> <out> <project-dir>/layout.json`.
    A panel of different boards (pieces joined by tabs, mouse bites or V-cuts) whose
    nets do not tell the boards apart needs `--reference <designer's project>` here and
