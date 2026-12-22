@@ -519,8 +519,8 @@ Entry point and cookbook: [../agents.md](../agents.md).
   - **Length matching without a rule (nothing to set).** After the route
     the tool compares each recognised differential pair's two track
     lengths with what its interface tolerates (USB 2.0 1.1 mm, HDMI
-    0.75 mm, Ethernet 0.25 mm, USB 3 / PCI Express / SATA / MIPI / LVDS /
-    DisplayPort / a lane of unknown speed 0.15 mm; CAN and RS-485 have
+    0.75 mm, Ethernet 0.25 mm, USB 3 / SGMII / PCI Express / SATA / MIPI /
+    LVDS / DisplayPort / a lane of unknown speed 0.15 mm; CAN and RS-485 have
     none). Where a pair that runs side by side is over it, the shorter net
     gets a small meander (a KiCad tuning pattern) and KiCad checks the
     board; the meander is kept only where KiCad finds the board no worse

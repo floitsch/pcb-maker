@@ -1102,7 +1102,7 @@ pub fn couple_pairs_after_route(
     report.on = adopted.is_some() || report.pairs.iter().any(|pair| pair.links_coupled > 0);
     report.default = "recognised".into();
     report.reason = format!(
-        "{} pairs recognised by name or pin; their coupled runs are routed with the board and given up where they cost a connection, then tried once more after the route where the board gets no worse",
+        "{} pairs recognised by name or pin; their coupled runs are tried after the route and kept where the board gets no worse (route-kicad-board also plans them with the board it routes from nothing)",
         pairs.len()
     );
     report.found = pairs.len();

@@ -61,7 +61,7 @@ argument. Positional arguments keep their order for a stable command.
 | `swap-kicad-pins`, `compare-kicad-pour-policies` | experimental | |
 | `repair-kicad-silkscreen`, `repair-kicad-opens`, `repair-kicad-dangling`, `repair-kicad-via-short`, `repair-kicad-necks`, `shorten-kicad-pad-path`, `add-kicad-parallel-feed` | experimental | each makes one checked change to a routed board ([repairs.md](repairs.md)) |
 | `ledger [--json]` | experimental | lists the memory ledger ([machine.md](machine.md)) |
-| every command under "Research and benchmark commands" in `--help` | internal | |
+| every command under "Research and benchmark commands" in `--help` but `ledger` | internal | |
 
 ## Files a run writes
 
@@ -100,7 +100,7 @@ stable ones are those an agent needs to decide what to do next:
 | `sized_outline` (`size_mm`, `pin`, `summary`) | stable; its other fields experimental (among them `compact` and `compact_attempt`, new 2026-12-15) |
 | `alternate_placement_seed` (the seed a `next:` line advises) | experimental |
 | `diff_pairs.summary` and, per recognised pair in `diff_pairs.pairs[]`, `positive`, `negative`, `interface`, `recognised_by`, `outcome` (`coupled`, `partly coupled`, `single-ended`, by the copper), `coupled_share`, `track_skew_mm`, `why`; `diff_pairs.impedance` (what a default run says of the pairs it recognised: [routing.md](routing.md), `diff_pairs`) | experimental (new on 2026-12-15; meant to become stable once a release has carried them) |
-| every other field (about a hundred: `new_findings`, `preexisting_*`, `footprint_findings`, `input_findings`, `walled_pads`, `repairs`, `route_reuse`, `diff_pairs`, `lengths`, `pours`, `supply_widths`, `decoupling_at_pins`, `panel_copies`, `sub_boards`, `race`, the work rates, ...) | experimental |
+| every other field (`new_findings`, `preexisting_*`, `footprint_findings`, `input_findings`, `walled_pads`, `repairs`, `route_reuse`, `diff_pairs`, `lengths`, `length_groups`, `pours`, `supply_widths`, `decoupling_at_pins`, `panel_copies`, `sub_boards`, `race`, the work rates, ...) | experimental |
 
 A field that does not apply is absent or `null`; treat both alike.
 
@@ -132,13 +132,13 @@ key for them and is read as before.
 
 ## Settings files (`layout.json`, the router config, the placer config)
 
-[../config-reference.md](../config-reference.md) (in the repository, not
-in the release archives) lists every key with its default. Three tiers:
+[../config-reference.md](../config-reference.md) (in the release archives
+too) lists every key with its default. Three tiers:
 
 | Keys | Mark |
 | --- | --- |
 | Layout: `total_seconds`, `placer` (the placer settings inside a layout's), `free_dimension` (`edge`, `min`, `max`, `step`). Placer: `constraints`, `allow_back`, `fixed`, `free`. Router: `diff_pairs`, `net_classes[]` (`name`, `nets`, `track_width_mm`, `clearance_mm`, `via_diameter_mm`, `via_drill_mm`), `add_pours[]` (`net`, `layers`, `region`, `keep_whole`), `via_in_pad`, `seeds`, `memory_mb`, `skip_native_verification` | stable |
-| The default without `diff_pairs`: the pairs the tool recognises are routed coupled with the board where it is routed from nothing and is not a large multilayer board (the board is routed without them where that route's first attempt leaves an unconnected item), and coupled after the route where the board gets no worse; a board that completes without them completes with it; `"diff_pairs": false` leaves them as routed | stable (new on 2026-12-15) |
+| The default without `diff_pairs`: `route-kicad-board` plans the pairs the tool recognises with the board where it is routed from nothing (the board is routed without them where that route's first attempt leaves an unconnected item; on a large multilayer board an opening probe decides), and a route and a layout try them once more after the route and keep that board where it is no worse; `"diff_pairs": false` leaves them as routed | stable (new on 2026-12-15) |
 | `"diff_pairs": true` (every pair by KiCad's name rule negotiated in the route itself, the board not compared with one without pairs) | experimental in what it does; the key stays |
 | Every other key that [layout.md](layout.md), [routing.md](routing.md) or another file under `docs/agents/` names (for example `length_matching`, `blind_vias`, `bga_fanout`, `pin_lines`, `diff_pair_give_up`, `pad_exits`, `pin_swaps`, `swappable`, `moves`, `polish_seconds`, `wall_guard`) | experimental |
 | Every key under `tuning`, and every key the files under `docs/agents/` do not name | internal |

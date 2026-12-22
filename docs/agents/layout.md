@@ -115,8 +115,13 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      <router.json>`, default `auto`: the project's rules); a file holding
      only the placer object works too. It places at the reference
      machine's work rates, as the layout does (`work_rate_source`
-     `reference`), so its answer repeats on a loaded machine and its
-     placement is the layout's byte for byte. The check takes what the layout's placement takes (the
+     `reference`), so its answer repeats on a loaded machine. Its
+     placement is the one the layout starts from
+     (`<out-dir>/initial-placement/`) where the outline is given; the
+     layout's race and its moves can end on another. Where the tool sizes
+     the outline the layout places on the compact size with a third of
+     the budget and the check with all of it, so the two can differ from
+     the start. The check takes what the layout's placement takes (the
      seeds' pool), about a minute to several on a large board. What cannot fit is said at once, with exit
      2: a `region` smaller than its part, a `row` longer than the outline
      (as it may turn), a `row` whose pitch puts two of its parts' pads on
@@ -138,10 +143,15 @@ pcb-maker layout-kicad-board <project-dir> <board-id> <out-dir> auto layout.json
      two-pad resistors, capacitors, inductors, ferrites and fuses), then
      the passives around it, held. It runs where a seed's placement work
      is at least `min_work_seconds` (500 s): the layout's default budget
-     gives the placement 600, so a layout or a place check at the
-     defaults places by skeleton, also where the tool sizes the outline
-     (`"outline": {}`, the import's starter: the size is computed from
-     the project and takes none of the placement's work; `sized_outline`
+     gives the placement 600, so a layout on a given outline and every
+     place check at the defaults place by skeleton. A layout whose outline
+     the tool sizes (`"outline": {}`, the import's starter) gives each
+     attempt on the compact size a third of the budget, so 200 s of
+     placement at the defaults: those attempts place plain, and the
+     larger size after them places by skeleton only where they used
+     under 250 s of work together (`total_seconds` of 3750 or more gives
+     every attempt its 500). The size is computed from
+     the project and takes none of the placement's work (`sized_outline`
      in `board-placer.json` and the verdict says the size, what set it,
      how full it is and the `outline` entry that pins it. The compact
      size is tried first, with every part on the front: a place check
