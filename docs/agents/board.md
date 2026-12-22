@@ -292,5 +292,6 @@ Router side (the file passed in place of `auto`):
 | "In1 is a solid ground plane, no traces on it" | `"add_pours": [{"net": "GND", "layers": ["In1.Cu"], "plane": true}]` |
 | "Keep the bottom ground solid under the MCU" | `"add_pours": [{"net": "GND", "layers": ["B.Cu"], "keep_whole": [{"parts": ["U1"]}]}]` |
 | "Our fab fills and caps vias, vias in pads are fine" | `"via_in_pad": true` |
+| "We reflow it by hand, no open vias under the solder" | `"via_in_pad": false` (no via in any SMD pad, a thermal pad included; pour its net on its own layer) |
 | "The BGA's inner balls need vias in their pads" (the verdict names them) | `"via_in_pad": ["U106"]` (only that part's pads no track leaves get a filled and capped via) |
 | "Power traces 0.8 mm wide" | `"net_classes": [{"name": "Power", "nets": ["VBUS", "+5V", "GND"], "track_width_mm": 0.8}]` |

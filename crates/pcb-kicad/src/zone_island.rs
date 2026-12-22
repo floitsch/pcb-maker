@@ -760,6 +760,22 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_pads_copper_beyond_its_anchor_is_found() {
+        let board = parse(
+            r#"(kicad_pcb (footprint "F" (layer "F.Cu") (at 10 10)
+                (pad "1" smd custom (at 0 0) (size 0.5 0.5) (layers "F.Cu")
+                    (options (clearance outline) (anchor rect))
+                    (primitives (gr_poly (pts (xy 0 -0.25) (xy 3 -0.25) (xy 3 0.25) (xy 0 0.25))
+                        (width 0) (fill yes))))))"#,
+        )
+        .unwrap();
+        assert!(overlaps_smd_pad(&board, [12.5, 10.0], 0.2));
+        assert!(overlaps_smd_pad(&board, [13.1, 10.0], 0.2));
+        assert!(!overlaps_smd_pad(&board, [13.3, 10.0], 0.2));
+        assert!(!overlaps_smd_pad(&board, [8.0, 10.0], 0.2));
+    }
+
+    #[test]
     fn candidates_cross_two_fills_and_avoid_via_keepouts() {
         let fill = parse(
             r#"(zone (net "GND")
