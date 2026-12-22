@@ -1187,8 +1187,19 @@ fn schematic_import_copies_the_matching_rules_under_the_board_name() {
     fs::write(source.join("main.kicad_dru"), rules).unwrap();
     fs::write(source.join("other.kicad_dru"), "(version 1)").unwrap();
 
+    let listing = |folder: &Path| -> BTreeSet<_> {
+        let entries = fs::read_dir(folder).unwrap();
+        entries.map(|entry| entry.unwrap().file_name()).collect()
+    };
+    let before = listing(&source);
     let output = directory.join("import");
     import_kicad_netlist(&input, &output, "renamed", 2).unwrap();
+    // KiCad opened a copy: nothing is written beside the user's schematic
+    // (`main.kicad_prl`), and the netlist names their file.
+    assert_eq!(listing(&source), before);
+    let netlist = fs::read_to_string(output.join("renamed.net")).unwrap();
+    let named = std::path::absolute(&input).unwrap();
+    assert!(netlist.contains(&named.display().to_string().replace('\\', "\\\\")));
     assert_eq!(
         fs::read_to_string(output.join("renamed.kicad_dru")).unwrap(),
         rules

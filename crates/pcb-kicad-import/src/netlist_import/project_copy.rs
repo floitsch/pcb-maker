@@ -8,7 +8,8 @@ use std::io::{ErrorKind, Write};
 use std::path::Component;
 
 /// Exports the netlist of the schematic `input` to `<output>/<board_id>.net`
-/// with kicad-cli and copies the project next to it.
+/// with kicad-cli and copies the project next to it. KiCad opens a copy of
+/// the sheets: it writes its local state beside what it opens.
 pub(super) fn export_schematic(
     input: &Path,
     output: &Path,
@@ -16,11 +17,13 @@ pub(super) fn export_schematic(
     project: &Path,
 ) -> Result<PathBuf, String> {
     let path = output.join(format!("{board_id}.net"));
+    let copy = pcb_kicad_check::schematic_copy::SchematicCopy::new(input)
+        .map_err(crate::exit::input_error)?;
     let mut command = Command::new(crate::native_report::kicad_cli());
     command
         .args(["sch", "export", "netlist", "--format", "kicadsexpr", "-o"])
         .arg(&path)
-        .arg(input);
+        .arg(copy.schematic());
     let result = crate::ledger::kicad_check(|| command.output()).map_err(|error| {
         crate::exit::input_error(format!(
             "kicad-cli did not run ({error}): {}",
@@ -32,9 +35,12 @@ pub(super) fn export_schematic(
         return Err(crate::exit::input_error(format!(
             "kicad-cli sch export netlist failed on {}: {}",
             input.display(),
-            String::from_utf8_lossy(&result.stderr)
+            copy.original_paths(&String::from_utf8_lossy(&result.stderr))
         )));
     }
+    let netlist = fs::read_to_string(&path)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    write_atomically(&path, copy.original_paths(&netlist).as_bytes())?;
     let same_project = pcb_kicad_file::fs_util::canonical_path(project)
         .ok()
         .is_some_and(|source| {
