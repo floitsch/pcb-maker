@@ -49,6 +49,7 @@ A finished run also carries it as `verdict` in its report:
 | `class_clearance_warnings` | Route and layout: KiCad's net class clearance findings that the project rates a warning ([layout.md](layout.md#run)). |
 | `decoupling_at_pins` | Placement and layout: per IC how far the decoupling capacitors ended from its supply pins ([verdict.md](verdict.md)). |
 | `fill_publication` | Route and layout: whether the result's zones carry their stored fill (`status` `saved`), or why not (`skipped` with `reason`): KiCad then shows the zones unfilled until they are refilled (B); the DRC and the release refill them ([layout.md](layout.md#saved-zone-copper-on-layouts)). |
+| `race`, `corridors` | A layout: the placements the race probed with what each probe left open and which was kept; route and layout: the router's searches by kind, with counts and work. Diagnosis only. |
 | `outline_from_input` | True where the placement kept the outline of the input board. |
 | `alternate_placement_seed` | The placement seed a `next:` line advises for another try, where it advises one. |
 | `via_cost_retry` | On a multilayer board with many open nets: a `router_config_patch` with another via cost to compare with ([repairs.md](repairs.md)). Advice, not a repair. |
