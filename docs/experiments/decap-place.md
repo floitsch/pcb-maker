@@ -373,3 +373,19 @@ What is left:
 - Not rerun: "no turn" on today's main (the column is the code before
   the merge; the earlier package found the two equal on WLED_Matrix and
   the totals 89 and 90).
+
+## A fourth board on the turn's cost side, 2026-12-22
+
+The nights of 2026-12-20 to 22 (the dealing removed, the turn kept) have
+DSP-ADAU1452 at 15 unconnected items; it was complete on 2026-12-16
+(neither) and on 2026-12-17 to 19 (both). Run on the binaries kept per
+merge with the night's inputs: complete at d66c3fc5 (both), incomplete
+at 578ea339 (the turn alone) and after. So the turn alone costs this
+board, and the dealing had hidden it.
+
+The turn's count against no turn is then three boards gained (0xCB
+pcb-panel, MIDAS-MK1, MIDAS-MK1.1) and four lost (WLED_Matrix, the two
+PolyKybd right halves, DSP-ADAU1452). Not looked at: whether
+DSP-ADAU1452 moves by a whole placement like the three above. The turn
+stays as it is; the lever named above (the race's choice among
+near-complete placements) is unchanged by this.
