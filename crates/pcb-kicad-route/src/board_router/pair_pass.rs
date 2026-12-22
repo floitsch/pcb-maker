@@ -13,6 +13,7 @@
 //! pair and the tool's own. `diff_pairs` true or false in the settings
 //! still decides for the whole route as before.
 
+use super::path_skew::path_skew;
 use super::*;
 use crate::pair_recognition::{RecognisedPair, recognised_pairs};
 use pcb_kicad_file::kicad_nets::{NetNames, node_net};
@@ -184,11 +185,25 @@ fn not_worth(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<Strin
     skew_worse(before, after, pair)
 }
 
+/// How far apart a pair's lengths are on the board routed again, and how
+/// far on the board it had: from part to part where both boards' tracks
+/// can be followed (`path_skew`: a branch to a receptacle's second row is
+/// no skew), else the nets' whole track.
+fn skews(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<(f64, Option<f64>)> {
+    let whole = |pcb| measured(pcb, &pair.positive, &pair.negative).map(|(.., skew)| skew);
+    let path = |pcb| path_skew(pcb, &pair.positive, &pair.negative);
+    let (skew, skew_before) = (whole(after)?, whole(before));
+    Some(match (path(after), path(before)) {
+        (Some(skew), Some(before)) => (skew, Some(before)),
+        (Some(skew), None) if skew_before.is_none() => (skew, None),
+        _ => (skew, skew_before),
+    })
+}
+
 /// Why a coupled pair's lengths are too far apart, if so: further than
 /// before and than the review allows (`SKEW_LIMIT`).
 fn skew_worse(before: &Expr, after: &Expr, pair: &RecognisedPair) -> Option<String> {
-    let (_, _, skew) = measured(after, &pair.positive, &pair.negative)?;
-    let skew_before = measured(before, &pair.positive, &pair.negative).map(|(.., skew)| skew);
+    let (skew, skew_before) = skews(before, after, pair)?;
     (skew > SKEW_LIMIT.max(skew_before.unwrap_or(0.0))).then(|| {
         format!(
             "its coupled route left the nets {skew:.1} mm apart in length{}; kept as routed",
@@ -283,6 +298,37 @@ pub(super) fn pairs_first(
     })
 }
 
+/// The route of `first` (the recognised pairs planned, `pairs_first`),
+/// or, where the board's ladder probes its rungs, the route of `plain` in
+/// which the pairs race the leading rung: one ladder decides there, the
+/// leading rung's probe with the pairs against its probe without
+/// (`Ladder::pairs_probe`). Also returns whether it raced.
+fn first_or_race(
+    source_directory: &Path,
+    board_id: &str,
+    output_directory: &Path,
+    first: &KiCadBoardRouterConfig,
+    plain: &KiCadBoardRouterConfig,
+) -> (Result<KiCadBoardRouterResult, String>, bool) {
+    match route_kicad_board(source_directory, board_id, output_directory, first) {
+        Err(error) if error == PROBED_LADDER => {
+            eprintln!("differential pairs: {error}");
+            let _ = fs::remove_dir_all(output_directory);
+            let raced = route_kicad_board(
+                source_directory,
+                board_id,
+                output_directory,
+                &KiCadBoardRouterConfig {
+                    pair_race: first.pair_filter.clone(),
+                    ..plain.clone()
+                },
+            );
+            (raced, true)
+        }
+        routed => (routed, false),
+    }
+}
+
 /// Route mode's default route of a board with recognised pairs
 /// (docs/router.md, "Pairs first"). `first` (`pairs_first`) plans the
 /// pairs' coupled runs with the board; its ladder ends with its first
@@ -308,23 +354,13 @@ pub(super) fn route_pairs_first(
             .ok()
             .map(|report| errors_of(&report).0)
     };
-    let routed = match route_kicad_board(source_directory, board_id, output_directory, first) {
+    let (routed, raced) =
+        first_or_race(source_directory, board_id, output_directory, first, &plain);
+    if raced {
+        return routed;
+    }
+    let routed = match routed {
         Ok(routed) => routed,
-        Err(error) if error == PROBED_LADDER => {
-            eprintln!("differential pairs: {error}");
-            let _ = fs::remove_dir_all(output_directory);
-            // One ladder decides: the leading rung's probe with the
-            // pairs against its probe without (`Ladder::pairs_probe`).
-            return route_kicad_board(
-                source_directory,
-                board_id,
-                output_directory,
-                &KiCadBoardRouterConfig {
-                    pair_race: first.pair_filter.clone(),
-                    ..plain
-                },
-            );
-        }
         Err(error) => {
             eprintln!(
                 "differential pairs: the route with the recognised pairs' coupled runs failed ({error}); the board is routed without them"
@@ -410,6 +446,51 @@ fn open_to_another_route(found: &KiCadDiffPair) -> bool {
             || found.why.iter().any(|why| {
                 why.contains("existing track") || !AT_THE_PADS.iter().any(|text| why.contains(text))
             }))
+}
+
+/// The settings of the pass's route of the whole board: a route from
+/// nothing with the pairs planned as route mode plans them
+/// (`pairs_first`), and without them (the rungs they race on a probed
+/// board, `first_or_race`).
+fn whole_configs(
+    config: &KiCadBoardRouterConfig,
+    pairs: Vec<[String; 2]>,
+    budget: f64,
+    target: KiCadPairTarget,
+) -> [KiCadBoardRouterConfig; 2] {
+    let plain = KiCadBoardRouterConfig {
+        diff_pairs: config.diff_pairs,
+        diff_pairs_by_need: config.diff_pairs_by_need,
+        pair_filter: None,
+        pair_pass: false,
+        pair_target: Some(target),
+        ..pass_config(config, Vec::new(), budget, true)
+    };
+    let first = KiCadBoardRouterConfig {
+        pairs_first: true,
+        pair_filter: Some(pairs),
+        ..plain.clone()
+    };
+    [first, plain]
+}
+
+/// Whether a length pattern of the board names a track that is there. The
+/// patterns of a source whose tracks were taken off (a layout starts from
+/// one) tune nothing.
+fn tuned(pcb: &Expr) -> bool {
+    let tracks: BTreeSet<&str> = pcb
+        .children()
+        .iter()
+        .filter(|item| matches!(item.head(), Some("segment" | "arc" | "via")))
+        .filter_map(|item| form_atom(item, "uuid", 1))
+        .collect();
+    pcb.children()
+        .iter()
+        .filter(|item| item.head() == Some("generated"))
+        .filter_map(|item| item.child("members"))
+        .flat_map(|members| members.children().iter().skip(1))
+        .filter_map(Expr::atom)
+        .any(|member| tracks.contains(member))
 }
 
 /// The report's entry of a recognised pair as the board has it.
@@ -778,11 +859,8 @@ pub fn couple_pairs_after_route(
     }
     // Then the whole board again, the pairs negotiated with every other
     // net: where the board has room for that it couples the most. Not
-    // with length patterns on the board (they name the tracks they tune).
-    let patterns = pcb
-        .children()
-        .iter()
-        .any(|item| item.head() == Some("generated"));
+    // with length patterns that tune the board's tracks.
+    let patterns = tuned(&pcb);
     // The pairs it plans: all recognised ones, then (once) without those
     // that came out coupled with their lengths further apart, which are
     // ordinary nets of the second try.
@@ -807,18 +885,23 @@ pub fn couple_pairs_after_route(
         );
         staged(directory, &stage, board_id, None)?;
         // What this route must reach: its ladder ends at the first
-        // attempt that does.
+        // attempt that does, and at the probes of a large board where the
+        // pairs lose them (`Ladder::pairs_lost`).
         let (open, errors) = errors_of(before);
-        let whole_config = KiCadBoardRouterConfig {
-            pair_target: Some(KiCadPairTarget { open, errors }),
-            ..pass_config(
-                config,
-                planned.iter().map(|pair| ids(pair)).collect(),
-                left - 2.0 * LEAST_WORK,
-                true,
-            )
+        let target = KiCadPairTarget {
+            open,
+            errors,
+            ..Default::default()
         };
-        let result = route_kicad_board(&stage, board_id, &trial, &whole_config);
+        let lost = target.lost.clone();
+        let [first, plain] = whole_configs(
+            config,
+            planned.iter().map(|pair| ids(pair)).collect(),
+            left - 2.0 * LEAST_WORK,
+            target,
+        );
+        let (result, _) = first_or_race(&stage, board_id, &trial, &first, &plain);
+        let lost = lost.lock().ok().and_then(|mut lost| lost.take());
         let _ = fs::remove_dir_all(&stage);
         let mut skewed: Vec<&RecognisedPair> = Vec::new();
         whole_rejected = None;
@@ -869,7 +952,15 @@ pub fn couple_pairs_after_route(
                     Err(reason) => whole_rejected = Some(reason),
                 }
             }
-            Err(error) => whole_rejected = Some(format!("the route failed: {error}")),
+            Err(error) => {
+                whole_rejected = Some(match lost {
+                    Some(lost) => {
+                        pass.work_seconds += lost.work_seconds;
+                        lost.why
+                    }
+                    None => format!("the route failed: {error}"),
+                });
+            }
         }
         let _ = fs::remove_dir_all(&trial);
         if let Some(reason) = &whole_rejected {
@@ -1338,6 +1429,34 @@ mod tests {
         };
         assert!(pairs_first(&directory, "b", &strip).is_some());
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_board_routed_again_follows_route_modes_rules() {
+        let pairs = vec![["USB_D+".to_string(), "USB_D-".to_string()]];
+        let target = KiCadPairTarget::default();
+        let config = KiCadBoardRouterConfig::default();
+        let [first, plain] = whole_configs(&config, pairs.clone(), 100.0, target);
+        assert!(first.pairs_first_on());
+        assert_eq!(first.pair_filter, Some(pairs));
+        assert!(first.pair_target.is_some() && plain.pair_target.is_some());
+        assert_eq!(first.ladder_budget_seconds, Some(100.0));
+        // The race's other rungs know nothing of the pairs.
+        assert!(!plain.pairs_first_on() && plain.pair_filter.is_none());
+        assert_eq!(plain.diff_pairs, None);
+        assert!(!plain.skip_native_verification);
+    }
+
+    #[test]
+    fn a_pattern_without_its_tracks_tunes_nothing() {
+        let board = |uuid: &str| {
+            parse(&format!(
+                "(kicad_pcb (segment (start 0 0) (end 1 0) (width 0.2) (layer \"F.Cu\") (net \"A\") (uuid \"{uuid}\")) (generated (uuid \"g\") (type tuning_pattern) (members \"t1\" \"t2\")))"
+            ))
+            .unwrap()
+        };
+        assert!(tuned(&board("t2")));
+        assert!(!tuned(&board("other")));
     }
 
     #[test]

@@ -903,6 +903,9 @@ impl<'a> Ladder<'a> {
     pub(crate) fn run<R: LadderRunner>(&mut self, runner: &R) -> Result<(), String> {
         crate::mem_profile::phase("probes");
         self.probes(runner)?;
+        if let Some(why) = self.pairs_lost() {
+            return Err(why);
+        }
         crate::mem_profile::phase("rungs");
         if self.pair_gate() {
             // The probed rung's continuation decided it.
@@ -940,9 +943,13 @@ impl<'a> Ladder<'a> {
         // its first attempt as any ladder does (zpn_devboard's first
         // attempt leaves one item either way and its narrow-signal step
         // closes it; routed again without the pairs on what was left, the
-        // board stayed open).
+        // board stayed open). Nor in the pass after the route
+        // (`pair_target`): its budget is no other route's, and a later
+        // attempt gives Quanta75's stamp board six coupled pairs where the
+        // first leaves an item open (docs/experiments/pair-pass-layout.md).
         if self.config.pairs_first_on()
             && self.pair_config.is_none()
+            && self.config.pair_target.is_none()
             && self.first_open.is_some_and(|open| open > 0)
             && self.best.is_some()
         {
@@ -970,6 +977,32 @@ impl<'a> Ladder<'a> {
             self.pair_stopped = true;
         }
         true
+    }
+
+    /// The pairs' pass routing a probed board again (`pair_target` with
+    /// `pair_race`): why the ladder ends at its probes, where the pairs do
+    /// not lead them. The board without the pairs is the routed board
+    /// itself, so nothing is left to route. The work goes to the pass
+    /// (`KiCadPairTarget::lost`).
+    fn pairs_lost(&self) -> Option<String> {
+        let target = self.config.pair_target.as_ref()?;
+        // Where the pairs lead, `config` is the settings with them
+        // planned, which have no race.
+        self.config.pair_race.as_ref()?;
+        let why = match self.pair_probe {
+            Some((without, with)) => format!(
+                "the leading rung's probe with the pairs left {with} nets unfinished, without them {without}"
+            ),
+            None => "no probe with the pairs ran".to_string(),
+        };
+        eprintln!("ladder: the board routed again for its pairs: {why}: no further attempts");
+        if let Ok(mut lost) = target.lost.lock() {
+            *lost = Some(KiCadPairsLost {
+                work_seconds: self.work,
+                why: why.clone(),
+            });
+        }
+        Some(why)
     }
 
     /// The ladder's work as the budget counts it: the work, or the wall
@@ -2315,6 +2348,11 @@ impl<'a> Ladder<'a> {
         crate::mem_profile::note("the probes' idle search arrays freed:", idle);
         let leader = leader.map(|leader| self.lines_probe(runner, leader, probe_work));
         let leader = leader.map(|leader| self.pairs_probe(runner, leader, probe_work));
+        // The pass's route ends here where the pairs do not lead
+        // (`pairs_lost`).
+        if self.config.pair_target.is_some() && self.config.pair_race.is_some() {
+            return Ok(());
+        }
         if let Some((_, mode, router, board, mut attempt)) = leader {
             // The continuation and the attempts that vary it count their
             // search (the ladder's shares by the proportion of search).
