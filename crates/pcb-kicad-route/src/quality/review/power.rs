@@ -450,22 +450,29 @@ pub(super) fn exposed_pad_no_vias(context: &Context, out: &mut Vec<Raw>) {
         if !ground(net) && !context.rails.contains(net) {
             continue;
         }
-        out.push(
-            Raw::new(
-                "power.exposed-pad-no-vias",
-                // Whether the part runs warm is not on the board.
-                Note,
-                part.reference.clone(),
-                format!(
-                    "{}'s exposed pad ({} mm2, {net}) has no via in it: its heat stays on one layer",
-                    part.reference,
-                    mm(area)
-                ),
-            )
-            .parts([part.reference.clone()])
-            .nets([net.clone()])
-            .at(first.center),
-        );
+        let asked = if context.no_vias_in_pads {
+            ", as the router config asks (via_in_pad: false keeps vias out of pads)"
+        } else {
+            ""
+        };
+        let mut finding = Raw::new(
+            "power.exposed-pad-no-vias",
+            // Whether the part runs warm is not on the board.
+            Note,
+            part.reference.clone(),
+            format!(
+                "{}'s exposed pad ({} mm2, {net}) has no via in it{asked}: its heat stays on one layer",
+                part.reference,
+                mm(area)
+            ),
+        )
+        .parts([part.reference.clone()])
+        .nets([net.clone()])
+        .at(first.center);
+        if context.no_vias_in_pads {
+            finding = finding.fix("Nothing for a part that stays cool. For one that runs warm, give the pad more copper on its own layer with vias beside the part, or let vias into the pad: leave via_in_pad unset for open ones, or true where the fab fills and caps them.");
+        }
+        out.push(finding);
     }
 }
 
@@ -935,6 +942,23 @@ mod tests {
         );
         let bare = review(&board(&qfn), Personal);
         assert_eq!(objects(&bare, "power.exposed-pad-no-vias"), ["U1"]);
+        // Where the config keeps vias out, the finding says it was asked.
+        let asked = review_without_vias_in_pads(&board(&qfn));
+        let finding = asked
+            .findings
+            .iter()
+            .find(|finding| finding.rule == "power.exposed-pad-no-vias")
+            .expect("still noted");
+        assert!(
+            finding.what.contains("via_in_pad: false"),
+            "{}",
+            finding.what
+        );
+        assert!(
+            finding
+                .fix
+                .starts_with("Nothing for a part that stays cool")
+        );
         let with_via = review(&board(&(qfn + &via("GND", [120.5, 115.5]))), Personal);
         assert!(objects(&with_via, "power.exposed-pad-no-vias").is_empty());
     }

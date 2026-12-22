@@ -6,8 +6,12 @@
 
 use super::*;
 
-/// Open (not filled and capped) vias in small SMD pads, per part.
+/// Open (not filled and capped) vias in small SMD pads, per part; with
+/// `via_in_pad: false` in the run's config, `forbidden_vias`.
 pub(super) fn via_in_pad(context: &Context, out: &mut Vec<Raw>) {
+    if context.no_vias_in_pads {
+        return forbidden_vias(context, out);
+    }
     // Nothing is soldered at a test point or an unfitted part.
     let soldered: BTreeSet<&str> = context
         .parts
@@ -69,6 +73,38 @@ pub(super) fn via_in_pad(context: &Context, out: &mut Vec<Raw>) {
                     .collect::<BTreeSet<_>>(),
             )
             .at(sites[0].at),
+        );
+    }
+}
+
+/// Every open via whose ring overlaps an SMD pad of a board whose config
+/// says `via_in_pad: false`, each a finding of its own with the pad as its
+/// object: large and exposed pads too, and those of unfitted parts and
+/// test points, as the setting makes no exception. The router puts none
+/// there, so they are copper the board came with or that was added since.
+fn forbidden_vias(context: &Context, out: &mut Vec<Raw>) {
+    for site in ring_overlaps(&context.parts, &context.board_vias) {
+        if site.filled {
+            continue;
+        }
+        out.push(
+            Raw::new(
+                "dfm.via-in-pad",
+                LikelyProblem,
+                format!("{}.{}", site.part, site.pad),
+                format!(
+                    "an open via at ({}, {}) with a {} mm drill overlaps {}'s SMD pad {}, and the router config keeps vias out of pads (via_in_pad: false)",
+                    fine(site.at[0]),
+                    fine(site.at[1]),
+                    fine(site.drill_mm),
+                    site.part,
+                    site.pad,
+                ),
+            )
+            .parts([site.part.clone()])
+            .nets(site.net.clone())
+            .at(site.at)
+            .fix("Move the via beside the pad. The router puts none there with via_in_pad: false: this one is copper the board came with (kept or pre-routed) or that was added after the run."),
         );
     }
 }
@@ -427,6 +463,57 @@ mod tests {
                 ("2", "smd", 0.8, 0.0, 0.8, 0.9, "B", ""),
             ],
         )
+    }
+
+    #[test]
+    fn with_vias_in_pads_forbidden_each_open_via_over_any_pad_is_found() {
+        let qfn = footprint(
+            "Package_DFN_QFN:QFN-16",
+            "U1",
+            "DRIVER",
+            120.0,
+            115.0,
+            &[
+                ("1", "smd", -3.0, -2.0, 0.3, 0.8, "A", ""),
+                ("2", "smd", 3.0, -2.0, 0.3, 0.8, "B", ""),
+                ("3", "smd", 3.0, 2.0, 0.3, 0.8, "C", ""),
+                ("4", "smd", -3.0, 2.0, 0.3, 0.8, "D", ""),
+                ("17", "smd", -0.8, 0.0, 1.5, 3.0, "GND", ""),
+                ("17", "smd", 0.8, 0.0, 1.5, 3.0, "GND", ""),
+            ],
+        );
+        // Over both pieces of the exposed pad (one finding), over the
+        // edge of one, touching one from outside, and a filled one.
+        let filled = via("GND", [121.0, 114.5])
+            .replace("(drill 0.3)", "(drill 0.3) (capping yes) (filling yes)");
+        let text = board(
+            &(qfn
+                + &via("GND", [120.0, 115.0])
+                + &via("GND", [118.25, 115.0])
+                + &via("GND", [121.85, 115.0])
+                + &filled),
+        );
+        let found = review_without_vias_in_pads(&text);
+        let vias: Vec<_> = found
+            .findings
+            .iter()
+            .filter(|finding| finding.rule == "dfm.via-in-pad")
+            .collect();
+        assert_eq!(vias.len(), 2, "{vias:?}");
+        for (finding, at) in vias.iter().zip([[118.25, 115.0], [120.0, 115.0]]) {
+            assert_eq!(finding.object, "U1.17");
+            assert_eq!(finding.severity, LikelyProblem);
+            assert_eq!(finding.at, Some(at));
+            assert!(
+                finding.what.contains("0.3 mm drill")
+                    && finding.what.contains("U1's SMD pad 17")
+                    && finding.what.contains(&format!("({}, 115)", at[0])),
+                "{}",
+                finding.what
+            );
+        }
+        // Without the setting an exposed pad's vias are the designer's.
+        assert!(objects(&review(&text, Personal), "dfm.via-in-pad").is_empty());
     }
 
     #[test]

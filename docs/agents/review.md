@@ -191,7 +191,7 @@ A two-pad inductor with one pad on a node that is no rail and no ground, and an 
 <a id="power-exposed-pad-no-vias"></a>
 **`power.exposed-pad-no-vias`**: an exposed pad has no vias to the other layers. Severity: note. Object: the part.
 
-An IC's exposed pad (the large pad inside its pin ring) of 4 mm2 or more on a ground or supply, on a board of two layers or more, with no via and no through-hole pad inside it. Whether the part runs warm is not on the board, hence a note.
+An IC's exposed pad (the large pad inside its pin ring) of 4 mm2 or more on a ground or supply, on a board of two layers or more, with no via and no through-hole pad inside it. Whether the part runs warm is not on the board, hence a note. On a board routed with `via_in_pad: false` the finding says that the config keeps the vias out: it is no defect of the route, and the choice is yours.
 
 *Why:* A power part's exposed pad sheds its heat into the board; on one layer alone it has a fraction of the copper its datasheet assumes. *Do:* Put a grid of vias in the pad (0.3 mm drill at about 1.2 mm pitch, per the datasheet) to a pour on the other side or an inner plane.
 
@@ -279,9 +279,11 @@ An ESD protector (by its value: `USBLC6`, `TPD4E`, `PESD`, `TVS`, ...) whose sig
 ### Manufacturing and assembly
 
 <a id="dfm-via-in-pad"></a>
-**`dfm.via-in-pad`**: an open via sits in a small SMD pad. Severity: note. Object: the part; `board` where more than five parts have them.
+**`dfm.via-in-pad`**: an open via sits in a small SMD pad, or in any SMD pad where the router config forbids it. Severity: note; likely-problem with `via_in_pad: false`. Object: the part, `board` where more than five parts have them; with `via_in_pad: false` the pad (`U1.39`).
 
 A via that is not marked filled and capped, with its hole in an SMD pad under 2 mm of a fitted part (no test point, no exposed pad). More than five such parts are one finding.
+
+On a board routed with `"via_in_pad": false` in the router config, every open via whose ring overlaps an SMD pad is a finding of its own, with the part, the pad's number, the via's position and its drill: large and exposed pads, unfitted parts and test points included. The router puts none there, so such a via came with the board (kept or pre-routed copper) or was added later. The review knows the setting from the board-router.json beside the board (`vias_in_pads.forbidden`), or the run-settings.json a repair command leaves in its place; a board without either is reviewed by the rule above.
 
 *Why:* Solder runs down the hole during reflow and leaves the joint starved or the part tilted. *Do:* Move the via beside the pad, or have the fab fill and cap it (via_in_pad in the router config writes such vias).
 
