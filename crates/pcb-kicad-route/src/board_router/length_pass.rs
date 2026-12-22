@@ -408,7 +408,7 @@ fn lengthened(
     }
     let mut rules = config.clone();
     rules.bga_fanout = Some(false);
-    rules.via_in_pad = Some(KiCadViaInPad::All(false));
+    rules.plan_no_pad_vias();
     let mut board = lower(&stripped, &rules, false)?.board;
     keep_existing_copper(&mut board, true);
     let mut routes = vec![core::NetRoute::default(); board.nets.len()];

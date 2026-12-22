@@ -258,7 +258,8 @@ pub(super) struct Builder {
     pub padstack_copper: Vec<(usize, usize)>,
     /// SMD pads no via may overlap (`core::Board::no_via_pads`): every SMD
     /// pad's copper but an exposed pad's, unless the board's vias are
-    /// filled and capped (`via_in_pad`).
+    /// filled and capped (`via_in_pad: true`), and the exposed pad's too
+    /// with `via_in_pad: false`.
     pub no_via_pads: Vec<usize>,
     /// With prepared fan-outs (`bga_fanout`): every footprint's SMD pads,
     /// for the plan once the board's copper is lowered.

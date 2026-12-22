@@ -532,10 +532,19 @@ pub struct KiCadBoardRouterConfig {
     /// diameter and drill) admits those footprints' enclosed pads besides
     /// the designer's; `true` lets vias into every SMD pad (a board whose
     /// vias are all filled and capped) and the enclosed pads of every
-    /// footprint; `false` none, the designer's neither. Through-hole pads
-    /// hold no via either way (docs/router.md, "Vias in BGA pads").
+    /// footprint; `false` lets no via overlap any SMD pad, an exposed pad
+    /// (whole or in pieces) and a designer's via-in-pad footprint
+    /// included: for a board reflowed with open vias. Such a pad is
+    /// connected by tracks and the pour on its own layer, and the design
+    /// review names each open via of the board that overlaps an SMD pad.
+    /// Through-hole pads hold no via either way (docs/router.md, "Vias in
+    /// pads" and "Vias in BGA pads").
     #[serde(default)]
     pub via_in_pad: Option<KiCadViaInPad>,
+    /// A repair's or a pass's lowering plans no new via into a pad
+    /// (`plan_no_pad_vias`), whatever `via_in_pad` admits.
+    #[serde(skip)]
+    pub no_planned_pad_vias: bool,
     /// What route-kicad-board does with the board's own tracks and vias
     /// (`keep`, the default, or `strip`). Kept, they stay exactly as they
     /// are and other nets keep clear of them; pads they join count as

@@ -343,14 +343,20 @@ impl Builder {
     }
 
     /// The footprint's SMD pads no via may overlap: all but its exposed pad
-    /// and a touch electrode's, unless every via is filled and capped.
+    /// and a touch electrode's, unless every via is filled and capped
+    /// (`via_in_pad: true`; a repair's lowering keeps the rule there too,
+    /// `plan_no_pad_vias`); with `via_in_pad: false` all of them.
     fn footprint_no_via_pads(&mut self, ctx: &Context, footprint: &Footprint) {
-        if ctx.config.via_in_pad != Some(KiCadViaInPad::All(true)) {
-            let exposed = exposed_pad(&footprint.pads);
-            for (index, pad) in footprint.pads.iter().enumerate() {
-                if pad.smd && !exposed.contains(&index) && !footprint.electrode {
-                    self.no_via_pads.extend(&footprint.copper[index]);
-                }
+        let every = ctx.config.vias_out_of_every_pad();
+        if ctx.config.via_in_pad == Some(KiCadViaInPad::All(true))
+            && !ctx.config.no_planned_pad_vias
+        {
+            return;
+        }
+        let exposed = exposed_pad(&footprint.pads);
+        for (index, pad) in footprint.pads.iter().enumerate() {
+            if pad.smd && (every || !exposed.contains(&index) && !footprint.electrode) {
+                self.no_via_pads.extend(&footprint.copper[index]);
             }
         }
     }

@@ -549,6 +549,21 @@ pub(crate) fn copper_layer_names(pcb: &Expr) -> Vec<String> {
     names
 }
 
+/// The project's rules for work on a routed board without the router's
+/// config (a local repair, a feed): `resolve_project_rules` beside the
+/// board at `board`, and `via_in_pad: false` where the run that routed it
+/// had it (`native_report::keeps_vias_out_of_pads`).
+pub fn rules_of_routed_board(board: &Path) -> Result<KiCadBoardRouterConfig, String> {
+    let mut rules = resolve_project_rules(&board.with_extension("kicad_pro"), board)?;
+    if board
+        .parent()
+        .is_some_and(pcb_kicad_check::native_report::keeps_vias_out_of_pads)
+    {
+        rules.via_in_pad = Some(crate::board_router::KiCadViaInPad::All(false));
+    }
+    Ok(rules)
+}
+
 /// Resolves per-connection rules for every net on `pcb` from the project
 /// file next to it. Classes come from `net_settings`; a net takes every
 /// class assigned to it (explicitly, by a KiCad 6/7 class's net list, by

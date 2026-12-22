@@ -23,7 +23,7 @@ pub(super) fn propose(
     }) else {
         return Ok(None);
     };
-    let rules = project_rules::resolve_project_rules(&path.with_extension("kicad_pro"), path)?;
+    let rules = project_rules::rules_of_routed_board(path)?;
     let choice = rules.diff_pairs_choice();
     if (choice.default == "explicit" && !choice.on)
         || project_rules::LocalPairRequirements::read(path).is_none()

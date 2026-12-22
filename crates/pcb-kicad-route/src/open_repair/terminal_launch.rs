@@ -199,7 +199,7 @@ fn plan(
     let explicit = !requested.is_empty();
     let mut rules = config.clone();
     rules.bga_fanout = Some(false);
-    rules.via_in_pad = Some(KiCadViaInPad::All(false));
+    rules.plan_no_pad_vias();
     rules.apply_width_floor();
     let lower = board_router::lower(initial, &rules, true)?;
     let board = &lower.board;

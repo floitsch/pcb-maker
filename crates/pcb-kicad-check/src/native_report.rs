@@ -301,9 +301,42 @@ pub fn remove_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Settings of the run that made a board which hold for whatever is done
+/// to the board next (`keeps_vias_out_of_pads`), written where the run's
+/// own board-router.json goes.
+const RUN_SETTINGS: &str = "run-settings.json";
+
+/// Whether the board in `directory` was routed with `via_in_pad: false`:
+/// by its board-router.json (`vias_in_pads.forbidden`), else by what a
+/// repair kept of it (`RUN_SETTINGS`). A local repair and the design
+/// review of a routed board read it here, without the router's config.
+pub fn keeps_vias_out_of_pads(directory: &Path) -> bool {
+    let read = |name: &str| -> Option<Value> {
+        serde_json::from_str(&fs::read_to_string(directory.join(name)).ok()?).ok()
+    };
+    match read("board-router.json") {
+        Some(report) => {
+            report
+                .pointer("/vias_in_pads/forbidden")
+                .and_then(Value::as_bool)
+                == Some(true)
+        }
+        None => read(RUN_SETTINGS).is_some_and(|settings| settings["via_in_pad"] == false),
+    }
+}
+
 /// Removes reports and previews for the prior board from a staged project
 /// copy. Placement constraints, configuration and libraries are inputs.
+/// That the board keeps vias out of its pads outlives its report
+/// (`RUN_SETTINGS`).
 pub fn remove_stale_board_run_reports(directory: &Path) -> Result<(), String> {
+    let settings = directory.join(RUN_SETTINGS);
+    if keeps_vias_out_of_pads(directory) {
+        fs::write(&settings, "{\"via_in_pad\": false}\n")
+            .map_err(|error| format!("failed to write {}: {error}", settings.display()))?;
+    } else {
+        remove_if_present(&settings)?;
+    }
     for name in [
         "drc.json",
         "erc.json",
@@ -1756,6 +1789,26 @@ mod tests {
         for name in preserved {
             assert_eq!(fs::read_to_string(directory.0.join(name)).unwrap(), name);
         }
+    }
+
+    #[test]
+    fn a_board_that_keeps_vias_out_of_pads_says_so_after_its_report_is_gone() {
+        let directory = ReportDirectory::new(&std::env::temp_dir()).unwrap();
+        let write = |text: &str| fs::write(directory.0.join("board-router.json"), text).unwrap();
+        assert!(!keeps_vias_out_of_pads(&directory.0));
+        write(r#"{"vias_in_pads": {"forbidden": true, "placed": 0}}"#);
+        assert!(keeps_vias_out_of_pads(&directory.0));
+        // A repair drops the report, a second one finds none.
+        for _ in 0..2 {
+            remove_stale_board_run_reports(&directory.0).unwrap();
+            assert!(!directory.0.join("board-router.json").exists());
+            assert!(keeps_vias_out_of_pads(&directory.0));
+        }
+        // A run without the setting has the last word.
+        write(r#"{"unconnected_terminals": 0}"#);
+        assert!(!keeps_vias_out_of_pads(&directory.0));
+        remove_stale_board_run_reports(&directory.0).unwrap();
+        assert!(!directory.0.join(RUN_SETTINGS).exists());
     }
 
     fn report(kind: ReportKind) -> Value {
