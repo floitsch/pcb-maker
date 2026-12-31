@@ -68,6 +68,40 @@ pub(super) fn match_skew(
             continue;
         }
         let shape = MeanderShape::of(need, cap, spacing, pair);
+        // Prefer meandering uncoupled pad approaches before placing bumps
+        // inside the coupled run so the pair stays coupled wherever room
+        // exists near the pins.
+        if tune_pad_approaches && skewed && !short {
+            let approach_spacing = (w + pair.gap).max(2.0 * w);
+            let added = need - 0.2 * target;
+            if added >= 0.005 {
+                let mut placed_on_approach = false;
+                for scale in [1.0, 0.75, 0.5, 2.0, 4.0] {
+                    let approach_shape =
+                        MeanderShape::of(added, cap * scale, approach_spacing, pair);
+                    let tracks = skew.meander_tracks(
+                        copper_out,
+                        polarity,
+                        &approach_shape,
+                        TuneTracks::Approaches,
+                    );
+                    if skew.place_meander(
+                        restored,
+                        copper_out,
+                        entry,
+                        polarity,
+                        (&approach_shape, tracks),
+                        true,
+                    ) {
+                        placed_on_approach = true;
+                        break;
+                    }
+                }
+                if placed_on_approach {
+                    continue;
+                }
+            }
+        }
         if need + shape.span <= uncoupled_room
             && skew.place_meander(
                 restored,
@@ -84,21 +118,19 @@ pub(super) fn match_skew(
             continue;
         }
         if tune_pad_approaches && skewed && !short {
-            // The run can be boxed in where the pads' approach still has
-            // room to tune. Keep most of the tolerance for differences in
-            // KiCad's measurement of the generated track ends.
+            // Fall back to scanning all tracks (coupled run included) when
+            // neither approaches nor standard run placement succeeded.
             let spacing = (w + pair.gap).max(2.0 * w);
             for scale in [1.0, 0.75, 0.5, 2.0, 4.0] {
                 let added = need - 0.2 * target;
+                if added < 0.005 {
+                    break;
+                }
                 let shape = MeanderShape::of(added, cap * scale, spacing, pair);
-                // A meander in the coupled run spends its replaced
-                // span as well as the extra copper against the limit.
-                let tracks = if added + shape.span <= uncoupled_room {
-                    TuneTracks::All
-                } else {
-                    TuneTracks::Approaches
-                };
-                let tracks = skew.meander_tracks(copper_out, polarity, &shape, tracks);
+                if added + shape.span > uncoupled_room {
+                    continue;
+                }
+                let tracks = skew.meander_tracks(copper_out, polarity, &shape, TuneTracks::All);
                 if skew.place_meander(
                     restored,
                     copper_out,

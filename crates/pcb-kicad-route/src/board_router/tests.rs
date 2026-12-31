@@ -3087,9 +3087,7 @@ mod narrow_step_tests {
                     nets: vec!["VCC".into()],
                     track_width_mm: Some(0.8),
                     min_track_width_mm: floor,
-                    clearance_mm: None,
-                    via_diameter_mm: None,
-                    via_drill_mm: None,
+                    ..Default::default()
                 }],
                 ..KiCadBoardRouterConfig::default()
             };

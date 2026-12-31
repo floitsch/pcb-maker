@@ -37,17 +37,41 @@ impl Router {
     /// Node bounds (x0, y0, x1, y1) of a pour net's planes on all layers.
     pub(super) fn plane_bounds(&self, net: NetId) -> Option<(usize, usize, usize, usize)> {
         let mut bounds: Option<(usize, usize, usize, usize)> = None;
-        for mask in &self.nets[net as usize].plane {
-            for (cell, inside) in mask.iter().enumerate() {
-                if *inside {
-                    let (x, y) = self.grid.xy(cell);
-                    bounds = Some(bounds.map_or((x, y, x, y), |(x0, y0, x1, y1)| {
-                        (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
-                    }));
-                }
-            }
+        for layer_bounds in self.plane_layer_bounds(net).into_iter().flatten() {
+            bounds = Some(bounds.map_or(layer_bounds, |(x0, y0, x1, y1)| {
+                (
+                    x0.min(layer_bounds.0),
+                    y0.min(layer_bounds.1),
+                    x1.max(layer_bounds.2),
+                    y1.max(layer_bounds.3),
+                )
+            }));
         }
         bounds
+    }
+
+    /// Per-layer node bounds (x0, y0, x1, y1) of a pour net's planes.
+    /// `None` on layers where the net has no plane.
+    pub(super) fn plane_layer_bounds(
+        &self,
+        net: NetId,
+    ) -> Vec<Option<(usize, usize, usize, usize)>> {
+        self.nets[net as usize]
+            .plane
+            .iter()
+            .map(|mask| {
+                let mut bounds: Option<(usize, usize, usize, usize)> = None;
+                for (cell, inside) in mask.iter().enumerate() {
+                    if *inside {
+                        let (x, y) = self.grid.xy(cell);
+                        bounds = Some(bounds.map_or((x, y, x, y), |(x0, y0, x1, y1)| {
+                            (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+                        }));
+                    }
+                }
+                bounds
+            })
+            .collect()
     }
 
     /// Which pads of pour net `net` its pour no longer joins to the main

@@ -68,18 +68,15 @@ impl Router {
             return;
         }
         let mut budget = (self.config.via_reduction_budget * self.negotiation_seconds)
-            .max(60.0)
+            .max(25.0)
             .min(self.config.via_reduction_seconds);
         if let Some((total, left_at_start)) = self.config.run_work {
             let left = left_at_start - self.work_seconds();
             if left > total / 2.0 {
-                // At most 300 s: doubling the quick tier's via-reduction
-                // time for 100 vias was too much; k30-SBC's 182 s round fits.
-                let mut allowance = (left / 3.0).min(300.0);
-                // A third of what is left before the deadline: of its work
-                // when the caller counts it (the wall clock left would make
-                // the budget depend on the machine's load), else of its
-                // wall clock.
+                // At most a third of what is left (capped at 300 s), and
+                // bounded by the board's own negotiation-proportional
+                // budget so fast boards do not spend minutes polishing.
+                let mut allowance = (left / 3.0).min(300.0).min(budget);
                 if let Some(limit) = self.config.deadline_work {
                     allowance = allowance.min((limit - self.deadline_used()).max(0.0) / 3.0);
                 } else if let Some(deadline) = self.config.deadline {
@@ -87,8 +84,6 @@ impl Router {
                         .saturating_duration_since(std::time::Instant::now())
                         .as_secs_f64()
                         / 3.0;
-                    // The wall clock left decides the budget: noted as a
-                    // cut, the vias that come out depend on the load.
                     if wall < allowance && allowance > budget {
                         note_wall_cut(
                             "deadline",
@@ -99,12 +94,7 @@ impl Router {
                     }
                     allowance = allowance.min(wall);
                 }
-                if allowance > budget && self.config.verbose {
-                    eprintln!(
-                        "via reduction: {left:.0}s of the run's {total:.0}s left, a budget of {allowance:.0}s"
-                    );
-                }
-                budget = budget.max(allowance);
+                budget = budget.min(allowance.max(25.0));
             }
         }
         // A caller reserving work to verify and save fills needs the
@@ -204,21 +194,30 @@ impl Router {
             );
             self.resolve_remaining(order);
             self.config.heuristic_weight = weight;
-            if strict {
-                // The clean-up gets what the negotiation left.
+            // Clean-up only reroutes complete nets and cannot close open
+            // terminals; skip it when this round already lost connectivity.
+            if self.quality().0 <= before.0 {
                 let left = (budget - (self.budget_work() - started.0)).max(0.0);
-                self.config.cleanup_seconds = self.config.cleanup_seconds.min(left);
+                if strict {
+                    // The clean-up gets what the negotiation left.
+                    self.config.cleanup_seconds = self.config.cleanup_seconds.min(left);
+                } else {
+                    self.config.cleanup_seconds = self
+                        .config
+                        .cleanup_seconds
+                        .min(left.max(self.negotiation_seconds.max(5.0)));
+                }
+                // Only the nets this round touched can have got worse.
+                let touched: Vec<NetId> = order
+                    .iter()
+                    .copied()
+                    .filter(|net| {
+                        self.nets[*net as usize].reroutes > snapshot.nets[*net as usize].reroutes
+                            || pending.contains(net)
+                    })
+                    .collect();
+                self.clean_up(&touched);
             }
-            // Only the nets this round touched can have got worse.
-            let touched: Vec<NetId> = order
-                .iter()
-                .copied()
-                .filter(|net| {
-                    self.nets[*net as usize].reroutes > snapshot.nets[*net as usize].reroutes
-                        || pending.contains(net)
-                })
-                .collect();
-            self.clean_up(&touched);
             (
                 self.config.negotiation_seconds,
                 self.config.negotiation_expansions,

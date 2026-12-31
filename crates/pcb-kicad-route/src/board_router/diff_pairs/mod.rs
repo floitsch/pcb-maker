@@ -67,6 +67,7 @@ mod launch;
 mod link_copper;
 mod measure;
 mod pair_copper;
+mod piecewise;
 mod plan;
 mod plan_link;
 mod prune;
@@ -84,8 +85,9 @@ pub(crate) use self::plan::{isolated_pair_plan_failure, link_name, plan_pairs};
 pub use self::report::*;
 use self::{
     candidates::*, centreline::*, check::*, clearance::*, crossover::*, detect::*, diagnosis::*,
-    fallback::*, finish::*, give_up::*, launch::*, link_copper::*, pair_copper::*, plan::*,
-    plan_link::*, prune::*, reach::*, repair::*, return_vias::*, skew::*, stubs::*, work::*,
+    fallback::*, finish::*, give_up::*, launch::*, link_copper::*, pair_copper::*, piecewise::*,
+    plan::*, plan_link::*, prune::*, reach::*, repair::*, return_vias::*, skew::*, stubs::*,
+    work::*,
 };
 pub use self::{
     fallback::{pairs_fallback_short, pairs_fallback_work},

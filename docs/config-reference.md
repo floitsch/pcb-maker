@@ -33,7 +33,7 @@ The environment variables are indexed in the hand-over
 | [Router settings: tuning.topological](#router-settings-tuningtopological) | 8 | 8 | 0 | 8 | 1 |
 | [Router settings: tuning.pin_swap](#router-settings-tuningpin_swap) | 5 | 5 | 0 | 5 | 1 |
 | [Router settings: add_pours entries](#router-settings-add_pours-entries) | 7 | 7 | 0 | 7 | 6 |
-| [Router settings: net_classes entries](#router-settings-net_classes-entries) | 7 | 7 | 0 | 7 | 2 |
+| [Router settings: net_classes entries](#router-settings-net_classes-entries) | 11 | 11 | 0 | 11 | 2 |
 | [Router settings: connection rules](#router-settings-connection-rules) | 4 | 4 | 0 | 4 | 0 |
 | [Router report: rules](#router-report-rules) | 7 | - | 0 | 7 | - |
 | [Router report: rules from the project](#router-report-rules-from-the-project) | 23 | - | 11 | 23 | - |
@@ -247,7 +247,11 @@ One entry of `net_classes`. Source: `KiCadNetClassRequest` in [crates/pcb-kicad-
 |---|---|---|---|---|
 | `net_classes[].name` | `String` | required | - | The class's name in the `.kicad_pro` (not empty, not `Default`). |
 | `net_classes[].nets` | `Vec<String>` | required | router.md | Net names or KiCad wildcard patterns (`*`, `?`), with or without the sheet path's leading `/`, as KiCad shows the names or as the board spells them (a quote or a backslash escaped: `A\"B`). |
-| `net_classes[].track_width_mm` | `Option<f64>` | optional | - | Track width of the class's nets (unset: what each net had). |
+| `net_classes[].track_width_mm` | `Option<f64>` | optional | - | Track width of the class's nets (unset: what each net had). Cannot be combined with `impedance_ohm` or `diff_impedance_ohm`. |
+| `net_classes[].impedance_ohm` | `Option<f64>` | optional | - | Single-ended controlled-impedance target in ohms (e.g. `50`), solved per copper layer from the board's stackup (Hammerstad-Jensen microstrip on outer layers, Wheeler stripline on inner layers). Implies `no_neckdown` unless `min_track_width_mm` is set explicitly. |
+| `net_classes[].diff_impedance_ohm` | `Option<f64>` | optional | - | Differential controlled-impedance target in ohms (e.g. `90` for USB, `100` for Ethernet), solved per copper layer from the board's stackup with IPC-2141 edge coupling. Implies `no_neckdown` unless `min_track_width_mm` is set explicitly. |
+| `net_classes[].diff_pair_gap_mm` | `Option<f64>` | optional | - | Edge-to-edge pair gap (mm) for `diff_impedance_ohm` (unset: solves with gap equal to track width). |
+| `net_classes[].no_neckdown` | `bool` | optional | - | Hold the class's full track width everywhere, including pad entries (no neck-down). Equivalent to setting `min_track_width_mm` equal to the class's track width. |
 | `net_classes[].min_track_width_mm` | `Option<f64>` | optional | router.md | The narrowest track the class's nets may have anywhere, their neck-downs at narrow pads too: a rule, not a preference. A pad no track of this width reaches stays open, and the verdict's reason names it. At most the class's track width (exit 2 otherwise); written as a custom rule into the result's `.kicad_dru`, so KiCad's DRC holds it too (unset: the board's `neck_width_mm`). |
 | `net_classes[].clearance_mm` | `Option<f64>` | optional | - | Clearance of the class's nets (unset: what each net had). |
 | `net_classes[].via_diameter_mm` | `Option<f64>` | optional | - | Via diameter of the class's nets (unset: what each net had). |

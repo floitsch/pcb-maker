@@ -947,10 +947,7 @@ mod tests {
             name: "Rail".into(),
             nets: vec!["+3V3".into()],
             track_width_mm: Some(0.25),
-            min_track_width_mm: None,
-            clearance_mm: None,
-            via_diameter_mm: None,
-            via_drill_mm: None,
+            ..Default::default()
         }];
         let file = crate::net_classes::with_net_classes(&file, &pcb).unwrap();
         assert_eq!(file.connection_rules["+3V3"].trace_width_mm, 0.25);

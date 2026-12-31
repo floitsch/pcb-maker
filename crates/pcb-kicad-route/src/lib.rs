@@ -44,6 +44,7 @@ pub mod board_router;
 pub mod check_work;
 pub mod cost;
 mod dangling_repair;
+pub mod impedance;
 pub mod necks;
 pub mod net_classes;
 pub mod open_repair;
@@ -76,6 +77,10 @@ pub use board_router::{
 };
 pub use cost::{KiCadCost, KiCadFabQuote};
 pub use dangling_repair::{DanglingRepair, repair_kicad_dangling};
+pub use impedance::{
+    ImpedanceTarget, LayerGeometry, LayerImpedanceWidth, StackupLayer, StackupLayerKind,
+    solve_class_widths,
+};
 pub use necks::{
     HatchedNeckRepair, NeckRepair, RoundContactBridge, SupplementalNeckRepair, repair_kicad_necks,
     widen_kicad_neck_tracks,

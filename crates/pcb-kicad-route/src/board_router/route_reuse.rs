@@ -2417,10 +2417,7 @@ mod tests {
             name: "Wide".into(),
             nets: vec!["Signal".into()],
             track_width_mm: Some(0.2),
-            min_track_width_mm: None,
-            clearance_mm: None,
-            via_diameter_mm: None,
-            via_drill_mm: None,
+            ..Default::default()
         });
         assert!(!offered("0.1", &classes));
     }
@@ -2587,10 +2584,7 @@ mod tests {
             name: "PowerClass".into(),
             nets: vec!["Power".into()],
             track_width_mm: Some(0.09),
-            min_track_width_mm: None,
-            clearance_mm: None,
-            via_diameter_mm: None,
-            via_drill_mm: None,
+            ..Default::default()
         });
         rejected(&genuine, &explicit);
         fs::write(current_path.with_extension("kicad_dru"), "(version 1)").unwrap();
@@ -2709,10 +2703,7 @@ mod tests {
                 name: "Power".into(),
                 nets: vec!["New".into()],
                 track_width_mm: Some(0.75),
-                min_track_width_mm: None,
-                clearance_mm: None,
-                via_diameter_mm: None,
-                via_drill_mm: None,
+                ..Default::default()
             }],
             ..Default::default()
         };

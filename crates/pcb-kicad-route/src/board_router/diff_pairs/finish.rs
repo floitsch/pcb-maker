@@ -127,6 +127,14 @@ pub fn finish_pairs(
     }
     finish.close_given_up(result, &kept_nets);
     finish.fall_back(result, &kept_nets);
+    finish.report.work_seconds += couple_uncoupled_pairs(
+        &finish.restored,
+        result,
+        &plan.pairs,
+        &mut finish.entries,
+        finish.config,
+        heights,
+    );
     let prune_started = tests_so_far();
     for (link, _) in &kept.links {
         let pair = &plan.pairs[link.pair];

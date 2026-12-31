@@ -60,6 +60,9 @@ impl Router {
         let profile_started = std::time::Instant::now();
         // The via reduction negotiates too: its time is its own phase.
         let nested = self.in_via_reduction;
+        if restarted {
+            self.negotiation_seconds = 0.0;
+        }
         let work_before = self.work_seconds();
         let phase_mark = self.phase_mark();
         let mut restart = false;
@@ -329,8 +332,13 @@ impl Router {
             }
         }
         // In work seconds: the budgets of the repair, the clean-up and the
-        // via reduction follow from it.
-        self.negotiation_seconds = self.work_seconds() - work_before;
+        // via reduction follow from it. Accumulate across probe + resume
+        // continuations so a zero-iteration resume does not zero out the
+        // probe's negotiation time, and leave it unchanged inside via
+        // reduction's nested negotiations.
+        if !nested {
+            self.negotiation_seconds += self.work_seconds() - work_before;
+        }
         self.present_reached = present;
         if !nested {
             if !restart {

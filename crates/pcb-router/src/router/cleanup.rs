@@ -70,7 +70,10 @@ impl Router {
         let mut pour_analyses = 0usize;
         let (pour_nets, pour_bounds) = if pour_stranded.is_some() {
             let nets = self.pour_net_ids();
-            let bounds: Vec<_> = nets.iter().map(|net| self.plane_bounds(*net)).collect();
+            let bounds: Vec<_> = nets
+                .iter()
+                .map(|net| self.plane_layer_bounds(*net))
+                .collect();
             (nets, bounds)
         } else {
             (Vec::new(), Vec::new())
@@ -92,7 +95,7 @@ impl Router {
         let budget = self
             .config
             .cleanup_seconds
-            .min(self.negotiation_seconds.max(60.0));
+            .min((2.5 * self.negotiation_seconds).max(15.0));
         'passes: for _ in 0..self.config.cleanup_passes {
             let mut improved = false;
             let complete: Vec<NetId> = order
@@ -190,43 +193,105 @@ impl Router {
                     && accepted.iter().any(|kept| *kept)
                 {
                     let checked = std::time::Instant::now();
-                    // Only pour nets whose planes come within a stamp's
-                    // reach of the copper that changed can count otherwise
-                    // than before; the others keep their count.
-                    let mut changed: Option<(usize, usize, usize, usize)> = None;
+                    // Only pour nets whose planes on a changed layer come
+                    // within a stamp's reach of copper that changed (track
+                    // nodes on their own layer, or changed vias on all
+                    // layers) can count otherwise than before; the others
+                    // keep their count.
+                    let layers = self.board.layer_count;
+                    let mut changed: Vec<Option<(usize, usize, usize, usize)>> = vec![None; layers];
+                    let expand =
+                        |slot: &mut Option<(usize, usize, usize, usize)>, x: usize, y: usize| {
+                            *slot = Some(slot.map_or((x, y, x, y), |(x0, y0, x1, y1)| {
+                                (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+                            }));
+                        };
+                    let collect_vias = |branches: &[Branch]| -> Vec<(u32, u8, u8)> {
+                        let mut vias: Vec<(u32, u8, u8)> = branches
+                            .iter()
+                            .flat_map(|branch| branch.nodes.windows(2))
+                            .filter(|pair| pair[0].cell == pair[1].cell)
+                            .map(|pair| {
+                                (
+                                    pair[0].cell,
+                                    pair[0].layer.min(pair[1].layer),
+                                    pair[0].layer.max(pair[1].layer),
+                                )
+                            })
+                            .collect();
+                        vias.sort_unstable();
+                        vias.dedup();
+                        vias
+                    };
                     for (index, net) in batch.iter().enumerate() {
                         if !accepted[index] {
                             continue;
                         }
+                        let new_branches = &self.nets[*net as usize].branches;
                         for node in saved[index]
                             .iter()
-                            .chain(&self.nets[*net as usize].branches)
+                            .chain(new_branches)
                             .flat_map(|branch| &branch.nodes)
                         {
                             let (x, y) = self.grid.xy(node.cell as usize);
-                            changed = Some(changed.map_or((x, y, x, y), |(x0, y0, x1, y1)| {
-                                (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
-                            }));
+                            expand(&mut changed[node.layer as usize], x, y);
+                        }
+                        // A via that moved, appeared or disappeared can
+                        // punch through every copper layer (through-hole
+                        // or blind/buried spans). Unchanged vias leave
+                        // inner planes untouched.
+                        let old_vias = collect_vias(&saved[index]);
+                        let new_vias = collect_vias(new_branches);
+                        if old_vias != new_vias {
+                            let (mut i, mut j) = (0, 0);
+                            while i < old_vias.len() || j < new_vias.len() {
+                                let cell = match (old_vias.get(i), new_vias.get(j)) {
+                                    (Some(a), Some(b)) if a == b => {
+                                        i += 1;
+                                        j += 1;
+                                        continue;
+                                    }
+                                    (Some(a), Some(b)) if a < b => {
+                                        i += 1;
+                                        a.0
+                                    }
+                                    (_, Some(b)) => {
+                                        j += 1;
+                                        b.0
+                                    }
+                                    (Some(a), None) => {
+                                        i += 1;
+                                        a.0
+                                    }
+                                    (None, None) => break,
+                                };
+                                let (x, y) = self.grid.xy(cell as usize);
+                                for slot in &mut changed {
+                                    expand(slot, x, y);
+                                }
+                            }
                         }
                     }
                     let now: Vec<usize> = pour_nets
                         .iter()
                         .zip(&pour_bounds)
                         .zip(stranded.iter())
-                        .map(|((net, bounds), before)| {
+                        .map(|((net, layer_bounds), before)| {
                             let near = batch
                                 .iter()
                                 .enumerate()
                                 .any(|(index, other)| accepted[index] && other == net)
-                                || match (changed, bounds) {
-                                    (Some((x0, y0, x1, y1)), &Some((px0, py0, px1, py1))) => {
-                                        x0 <= px1 + pour_reach
-                                            && px0 <= x1 + pour_reach
-                                            && y0 <= py1 + pour_reach
-                                            && py0 <= y1 + pour_reach
-                                    }
-                                    _ => false,
-                                };
+                                || changed.iter().zip(layer_bounds.iter()).any(
+                                    |(layer_changed, plane_box)| match (layer_changed, plane_box) {
+                                        (Some((x0, y0, x1, y1)), Some((px0, py0, px1, py1))) => {
+                                            *x0 <= *px1 + pour_reach
+                                                && *px0 <= *x1 + pour_reach
+                                                && *y0 <= *py1 + pour_reach
+                                                && *py0 <= *y1 + pour_reach
+                                        }
+                                        _ => false,
+                                    },
+                                );
                             if near {
                                 pour_analyses += 1;
                                 self.pour_stranded_of(*net)
