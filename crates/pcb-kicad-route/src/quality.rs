@@ -1355,7 +1355,10 @@ fn connectors_of(parts: &[Part], outline: Option<[f64; 4]>) -> KiCadConnectors {
 }
 
 /// Small two-pad SMD parts whose pads get very unequal track widths: a
-/// tombstoning risk.
+/// tombstoning risk. A track counts for a pad where it ends in the pad's
+/// box on the pad's layer (the one it lists, else the side its part is
+/// on) and on the pad's net: a wide track of another net or on an inner
+/// layer that ends under the pad is no copper of it.
 fn tombstone_risks(parts: &[Part], tracks: &[Track]) -> Vec<String> {
     let ends = TrackEnds::of(tracks);
     let mut tombstone_risk = Vec::new();
@@ -1370,9 +1373,11 @@ fn tombstone_risks(parts: &[Part], tracks: &[Track]) -> Vec<String> {
             continue;
         }
         let width_into = |pad: &Pad| -> f64 {
+            let layer = pad.outer.unwrap_or(if part.back { "B.Cu" } else { "F.Cu" });
             ends.near(pad.center, pad.half)
                 .into_iter()
                 .map(|index| &tracks[index])
+                .filter(|track| track.layer == layer && track.net.is_some() && track.net == pad.net)
                 .filter(|track| {
                     [track.start, track.end].iter().any(|end| {
                         (end[0] - pad.center[0]).abs() <= pad.half[0]
@@ -1833,24 +1838,54 @@ mod tests {
 
     #[test]
     fn a_small_part_with_unequal_track_widths_is_a_tombstone_risk() {
-        let part = Part {
+        let part = |back: bool| Part {
             reference: "C1".into(),
             value: "100n".into(),
             footprint: "Capacitor_SMD:C_0402_1005Metric".into(),
             angle: 0.0,
-            back: false,
+            back,
             through_hole: false,
             body: [-1.0, -0.5, 2.0, 0.5],
             pads: vec![smd_pad(0.0), smd_pad(1.0)],
             mouth: None,
             unfitted: false,
         };
-        let parts = [part];
+        let parts = [part(false)];
         assert_eq!(
             tombstone_risks(&parts, &[track_at(0.0, 0.5), track_at(1.0, 0.2)]),
             vec!["C1".to_string()]
         );
         assert!(tombstone_risks(&parts, &[track_at(0.0, 0.3), track_at(1.0, 0.2)]).is_empty());
+        // A wide track that ends under a pad on another net, on an inner
+        // layer or without a net is no copper of the pad.
+        for stray in [
+            Track {
+                net: Some("P".into()),
+                ..track_at(0.0, 1.0)
+            },
+            Track {
+                layer: "In1.Cu".into(),
+                ..track_at(0.0, 1.0)
+            },
+            Track {
+                net: None,
+                ..track_at(0.0, 1.0)
+            },
+        ] {
+            let tracks = [track_at(0.0, 0.2), track_at(1.0, 0.2), stray];
+            assert!(tombstone_risks(&parts, &tracks).is_empty());
+        }
+        // A part on the back: its pads' tracks are the back's.
+        let back = [part(true)];
+        let on_back = |x, width| Track {
+            layer: "B.Cu".into(),
+            ..track_at(x, width)
+        };
+        assert!(tombstone_risks(&back, &[track_at(0.0, 0.5), track_at(1.0, 0.2)]).is_empty());
+        assert_eq!(
+            tombstone_risks(&back, &[on_back(0.0, 0.5), on_back(1.0, 0.2)]),
+            vec!["C1".to_string()]
+        );
     }
 
     #[test]

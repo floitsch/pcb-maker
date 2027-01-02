@@ -336,7 +336,9 @@ mechanically legal board is a sensible one. ERC errors are counted but
 do not block a release. Review the board before you order it.
 
 **Platforms.** Developed and measured on Linux x86_64 with KiCad 10.0.8;
-KiCad 10 is required (older `kicad-cli` is refused). The macOS (Apple
+KiCad 10 is required (older `kicad-cli` is refused), and the boards it
+writes are KiCad 10 files: KiCad 9 and older do not open them, and KiCad
+has no export to an older format. The macOS (Apple
 silicon) binary is built by CI on every push, and no test runs on macOS
 in CI. The Windows binary is built and its tests that need no KiCad run
 in CI on every push; nothing that launches `kicad-cli` or KiCad's Python
