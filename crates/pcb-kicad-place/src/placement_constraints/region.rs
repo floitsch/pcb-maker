@@ -45,7 +45,7 @@ fn region_holds(
     }
     let quarter = |angle: f64| {
         let turns = angle.rem_euclid(360.0) / 90.0;
-        ((turns - turns.round()).abs() < 1.0e-6).then(|| turns.round() as i64 % 2)
+        ((turns - turns.round()).abs() < 1.0e-6).then_some(turns.round() as i64 % 2)
     };
     let mut turns = Vec::new();
     for angle in &component.angle_options {

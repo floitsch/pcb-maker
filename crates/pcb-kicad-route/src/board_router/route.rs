@@ -676,71 +676,6 @@ pub(super) fn publish_new_route(stage: &Path, output: &Path) -> Result<(), Strin
     Ok(())
 }
 
-#[cfg(test)]
-mod output_tests {
-    use super::*;
-
-    #[test]
-    fn routing_refuses_an_existing_directory_even_when_it_is_the_source() {
-        let root = temporary_next_to(&std::env::temp_dir().join("pcb-maker-route-output"));
-        let source = root.join("source");
-        let occupied = root.join("occupied");
-        for directory in [&source, &occupied] {
-            fs::create_dir_all(directory).unwrap();
-            fs::write(directory.join("marker"), directory.display().to_string()).unwrap();
-        }
-        for directory in [&source, &occupied] {
-            let error =
-                route_kicad_board(&source, "board", directory, &Default::default()).unwrap_err();
-            assert!(crate::exit::is_input_error(&error), "{error}");
-            assert!(error.contains("already exists"));
-            assert_eq!(
-                fs::read_to_string(directory.join("marker")).unwrap(),
-                directory.display().to_string()
-            );
-        }
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn concurrent_route_publications_have_one_winner() {
-        let root = temporary_next_to(&std::env::temp_dir().join("pcb-maker-route-race"));
-        let stages = [root.join("stage-a"), root.join("stage-b")];
-        let output = root.join("output");
-        for stage in &stages {
-            fs::create_dir_all(stage).unwrap();
-            fs::write(stage.join("marker"), stage.display().to_string()).unwrap();
-        }
-        let barrier = std::sync::Barrier::new(2);
-        let results = std::thread::scope(|scope| {
-            stages
-                .each_ref()
-                .map(|stage| {
-                    let barrier = &barrier;
-                    let output = &output;
-                    scope.spawn(move || {
-                        barrier.wait();
-                        publish_new_route(stage, output)
-                    })
-                })
-                .map(|run| run.join().unwrap())
-        });
-        let winner = results.iter().position(Result::is_ok).unwrap();
-        assert!(
-            results[1 - winner]
-                .as_ref()
-                .unwrap_err()
-                .contains("already exists")
-        );
-        assert_eq!(
-            fs::read_to_string(output.join("marker")).unwrap(),
-            stages[winner].display().to_string()
-        );
-        assert!(stages[1 - winner].join("marker").is_file());
-        fs::remove_dir_all(root).unwrap();
-    }
-}
-
 /// The ladder's runner on a KiCad board (`LadderRunner`): the rungs'
 /// boards lowered from `parsed`, every attempt routed from the project in
 /// `source_directory`.
@@ -1938,4 +1873,69 @@ pub(super) fn solid_kept(
         after.selected_net_unconnected_items <= before.selected_net_unconnected_items
             && after.drc_design_violations < before.drc_design_violations
     })
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn routing_refuses_an_existing_directory_even_when_it_is_the_source() {
+        let root = temporary_next_to(&std::env::temp_dir().join("pcb-maker-route-output"));
+        let source = root.join("source");
+        let occupied = root.join("occupied");
+        for directory in [&source, &occupied] {
+            fs::create_dir_all(directory).unwrap();
+            fs::write(directory.join("marker"), directory.display().to_string()).unwrap();
+        }
+        for directory in [&source, &occupied] {
+            let error =
+                route_kicad_board(&source, "board", directory, &Default::default()).unwrap_err();
+            assert!(crate::exit::is_input_error(&error), "{error}");
+            assert!(error.contains("already exists"));
+            assert_eq!(
+                fs::read_to_string(directory.join("marker")).unwrap(),
+                directory.display().to_string()
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_route_publications_have_one_winner() {
+        let root = temporary_next_to(&std::env::temp_dir().join("pcb-maker-route-race"));
+        let stages = [root.join("stage-a"), root.join("stage-b")];
+        let output = root.join("output");
+        for stage in &stages {
+            fs::create_dir_all(stage).unwrap();
+            fs::write(stage.join("marker"), stage.display().to_string()).unwrap();
+        }
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            stages
+                .each_ref()
+                .map(|stage| {
+                    let barrier = &barrier;
+                    let output = &output;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        publish_new_route(stage, output)
+                    })
+                })
+                .map(|run| run.join().unwrap())
+        });
+        let winner = results.iter().position(Result::is_ok).unwrap();
+        assert!(
+            results[1 - winner]
+                .as_ref()
+                .unwrap_err()
+                .contains("already exists")
+        );
+        assert_eq!(
+            fs::read_to_string(output.join("marker")).unwrap(),
+            stages[winner].display().to_string()
+        );
+        assert!(stages[1 - winner].join("marker").is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

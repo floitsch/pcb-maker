@@ -173,7 +173,7 @@ pub(crate) fn designer_entries(pcb: &Expr, board: &str) -> Vec<KiCadViaInPadEntr
                 part: Some(part.clone()),
                 footprint: Some(footprint),
                 via_mm: (drill > 0 && diameter > drill)
-                    .then(|| [diameter as f64 / 1.0e6, drill as f64 / 1.0e6]),
+                    .then_some([diameter as f64 / 1.0e6, drill as f64 / 1.0e6]),
                 source: Some(format!(
                     "{board} has {} via{} in {part}'s pads {}",
                     sites.len(),

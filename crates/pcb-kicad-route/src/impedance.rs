@@ -228,7 +228,7 @@ pub fn layer_geometry(stackup: &[StackupLayer], layer_name: &str) -> Option<Laye
         while j >= 0 && (j as usize) < stackup.len() {
             let entry = &stackup[j as usize];
             if entry.kind == StackupLayerKind::Copper {
-                return (h > 0.0).then(|| (h, weighted_er / h));
+                return (h > 0.0).then_some((h, weighted_er / h));
             }
             h += entry.thickness_mm;
             weighted_er += entry.thickness_mm * entry.epsilon_r;

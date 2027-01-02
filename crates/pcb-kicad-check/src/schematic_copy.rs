@@ -156,9 +156,11 @@ mod tests {
     fn a_copy_holds_the_sheets_at_their_places_and_names_the_originals() {
         let scratch = ReportDirectory::new(&std::env::temp_dir()).unwrap();
         let base = std::path::absolute(&scratch.0).unwrap();
-        let project = base.join("work/board");
+        // Joined by component: the copy names the original with the
+        // platform's separators throughout.
+        let project = base.join("work").join("board");
         fs::create_dir_all(project.join("sub")).unwrap();
-        fs::create_dir(base.join("work/common")).unwrap();
+        fs::create_dir(base.join("work").join("common")).unwrap();
         let sheet = |key: &str, file: &str| format!(r#"(sheet (property "{key}" "{file}"))"#);
         let schematic = |sheets: &str| format!("(kicad_sch {sheets})");
         let write = |file: &str, text: &str| fs::write(project.join(file), text).unwrap();
